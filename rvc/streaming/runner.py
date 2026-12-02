@@ -10,8 +10,8 @@
     stage_f0：F0 同步/截断 + 后处理 + 特征上采样（pipeline.postprocess_features）
     stage_synthesis：合成器推理 + 模型→工作采样率重采样 + formant + 长度对齐
     stage_output：RMS 混合 + SOLA + 气流声 + 硬件输出
-- formant 是重启生效参数：启动时全量程档位预捕获（prewarm_formant），运行中
-  只回放已捕获的图；改 formant 由 GUI 停流重启引擎生效，没有运行中切档抓图路径
+- formant 下次启动生效：启动时全量程档位预捕获（prewarm_formant），运行中
+  只回放已捕获的图；改 formant 由 GUI 停止转换，新值下次启动生效，无运行中抓图
 """
 import logging
 import time
@@ -84,8 +84,8 @@ class InferenceRunner:
         state.skip_head = geo.skip_head
         state.return_length = geo.return_length
 
-        # 启动时以配置值初始化，会话内不再改写：formant 是重启生效参数，
-        # 改值由 GUI 停流重启引擎（新 runner 重新从这里取配置值）。
+        # 启动时以配置值初始化，会话内不再改写：formant 下次启动才生效，
+        # 改值由 GUI 停止转换，下次启动的新 runner 重新从这里取配置值。
         # 每换一个 formant 档位就是另一张合成器图（输出形状随 return_length2 变），
         # 全量程档位在 prewarm_formant 里预捕获，运行中只回放。
         state.formant_factor = 2.0 ** (float(self.runtime_params.voice.formant) / 12.0)
@@ -185,9 +185,9 @@ class InferenceRunner:
         formant 经 return_length2 决定合成器输出形状，每换一个整数帧数就是另一
         张图，各持一份私有显存池。缺图时捕获发生在音频回调线程里，单张捕获约 1s
         （实测，首张含 cuDNN 冷启更贵），对听者就是一次断音。实时启动传入全量程
-        （FORMANT_MIN..FORMANT_MAX，见 VoiceEngine._make_runner）：formant 是重启
-        生效参数，运行中只回放，量程内每一档都必须在开流前备好。图挂在共享缓存
-        的模型上，同模型同几何的重启直接回放复用，不再重新捕获。
+        （FORMANT_MIN..FORMANT_MAX，见 VoiceEngine._make_runner）：formant 下次
+        启动才生效，运行中只回放，量程内每一档都必须在开流前备好。图挂在共享缓存
+        的模型上，同模型同几何的再次启动直接回放复用，不再重新捕获。
 
         只在流启动前调用：此刻没有在途回放，捕获不会与回放互相干扰。各档位用
         静音输入，调用方随后 reset_buffers() 清掉静音上下文。

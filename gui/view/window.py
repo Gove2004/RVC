@@ -99,7 +99,7 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         self._loading = False
         self._lt = None
         # 当前运行中引擎已生效的 formant 值（_on_loaded 成功启动后记录）。
-        # 滑条提交时与它比对：值没变不重启（单纯点击滑条也会发 sliderReleased）。
+        # 滑条提交时与它比对：值没变不停流（单纯点击滑条也会发 sliderReleased）。
         self._applied_formant = None
         self._last_delay_tooltip = None
         # 遥测文本缓存：内容未变时跳过 setText/show/hide（定时器每 tick 都会跑）
@@ -290,10 +290,10 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         #    下拉项来自运行时探测的显卡列表）。
         self.gpu_combo.currentIndexChanged.connect(self._on_gpu_changed)
 
-        # 7. 性别因子 — formant 是重启生效参数：BINDINGS 的 valueChanged 只写
-        #    runtime_params（供持久化与下次启动读）；滑条**提交**（松开鼠标/键盘
-        #    调整结束）才触发停流重启，拖动过程中不重启、不下发。运行中切档没有
-        #    任何现场抓图路径——全量程图已在启动时预捕获，重启只是回放。
+        # 7. 性别因子 — BINDINGS 的 valueChanged 只写 runtime_params（供持久化
+        #    与下次启动读）；滑条**提交**（松开鼠标/键盘调整结束）时若正在运行
+        #    则停止转换（与缓冲参数一致，不自动重启），新值下次启动生效。
+        #    拖动过程中不停流、不下发；运行中没有任何切档抓图路径。
         self.formant_slider.sliderReleased.connect(self._on_formant_committed)
 
     def _on_output2_changed(self, text: str) -> None:
@@ -405,8 +405,8 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         else:
             mode = "stop"
         self.mode_toggle.set_mode(mode)
-        # 性别因子不随运行状态禁用：formant 是重启生效参数，运行中拖动只改
-        # 配置值，松开滑条（提交）才停流重启引擎（见 _on_formant_committed）。
+        # 性别因子不随运行状态禁用：运行中拖动只改配置值，松开滑条（提交）
+        # 停止转换，新值下次启动生效（见 _on_formant_committed）。
 
     def _reset_runtime_ui(self):
         self._timer.stop()

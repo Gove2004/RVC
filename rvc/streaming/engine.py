@@ -230,7 +230,7 @@ class VoiceEngine:
             )
             self.running = True
             # 本次 setup 已为该几何捕获全部图（warmup + 全量程 formant 预捕获）。
-            # 记下签名：同几何重启（如 formant 提交后的自动重启）warmup 退化为
+            # 记下签名：同几何再次启动（如停止后重新点「变声」）warmup 退化为
             # 少量 replay，不再付 10 次爬频的等待。
             self._prewarm_sig = sig
 
@@ -243,7 +243,8 @@ class VoiceEngine:
 
         后台预暖与点击 setup 用同一签名比对：一致说明预暖捕获的图可直接复用。
         formant 不入签名——启动时全量程档位都已预捕获（prewarm_formant），
-        切档走「重启引擎 + 回放已捕获的图」，几何签名与 formant 取值无关。
+        改 formant 只走「停止转换 → 下次启动回放已捕获的图」，几何签名与
+        formant 取值无关。
         """
         return (work_sr, channels, block_time, crossfade_time, extra_time,
                 self.pipeline.model_sr, self.pth_path, self.pipeline.hubert_variant)
@@ -301,9 +302,9 @@ class VoiceEngine:
             model_sr: 模型原生采样率
             reset_buffers: 是否在预热后重置缓冲区（实时需要，离线不需要）
             prewarm_formant: 是否预捕获合成器图（只有实时需要）。预捕获**全量程**
-                档位（FORMANT_MIN..FORMANT_MAX）：formant 是重启生效参数，运行中
+                档位（FORMANT_MIN..FORMANT_MAX）：formant 下次启动才生效，运行中
                 没有任何切档抓图路径，启动时必须把滑条量程内每一档的图都备好。
-                图挂在共享缓存的模型上，引擎重启（同模型同几何）直接回放复用。
+                图挂在共享缓存的模型上，再次启动（同模型同几何）直接回放复用。
             warmup_iters: 预热块数。图已预捕获时调用方传少量（纯 replay 爬频即可），
                 否则用默认 10 次（含首块现场捕获图）。
         """
@@ -315,7 +316,7 @@ class VoiceEngine:
         # 与次数无关；图跨重启复用后预热已是纯 replay，见 _WARMUP_ITERATIONS 注释）。
         runner.warmup(warmup_iters)
         if prewarm_formant:
-            # 全量程预捕获：formant 改为重启生效参数后，运行中不再有切档抓图
+            # 全量程预捕获：formant 下次启动才生效，运行中不再有切档抓图
             # 路径，滑条量程内每一档的图都必须在流启动前备好（缺档 = 首块在
             # 回调线程现场捕获，对听者就是一次断音）。
             runner.prewarm_formant(FORMANT_MIN, FORMANT_MAX)

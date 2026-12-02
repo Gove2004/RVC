@@ -82,12 +82,12 @@ def build_timbre_tab(win: "InferWindowHost"):
 
     # ── 性别因子（formant）──
     # 量程经 controller 下发（单源 rvc.core.config，View 不直接 import rvc 常量）。
-    # formant 是重启生效参数：启动时全量程预捕获合成器图，运行中松开滑条（提交）
-    # 会停流并自动重启引擎（见 lifecycle._on_formant_committed），拖动过程不重启。
+    # 与缓冲参数同为「下次启动生效」：启动时全量程预捕获合成器图，运行中松开
+    # 滑条（提交）停止转换、不自动重启（见 lifecycle._on_formant_committed）。
     f_min, f_max = win.controller.formant_range
     win.formant_slider, formant_label = create_slider_row(f_min, f_max, 0.05, params.voice.formant, fmt="+.2f")
     win.formant_slider.setToolTip(
-        "性别因子（共振峰偏移）：松开滑条后生效。变声运行中修改会短暂中断音频并自动重启引擎。"
+        "性别因子（共振峰偏移）：下次启动生效。变声运行中松开滑条会停止转换，需再点「变声」应用新值。"
         "数值为半音，正数偏女、负数偏男。")
     g.addWidget(QLabel("性别因子"), r, 0)
     g.addWidget(win.formant_slider, r, 1)

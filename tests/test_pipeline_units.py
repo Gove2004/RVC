@@ -274,14 +274,14 @@ class TestPitchMapBackends(unittest.TestCase):
 
 
 class TestFormantRestartSemantics(unittest.TestCase):
-    """性别因子（formant）是重启生效参数，运行中只回放已捕获的图。
+    """性别因子（formant）下次启动生效，运行中只回放已捕获的图。
 
     formant 经 return_length2 决定合成器输出形状，每换一个整数帧数就是另一张图；
     全量程档位由 prewarm_formant 在流启动前预捕获（实测每档 0.19~0.30s），
-    运行中没有任何切档抓图路径——改值由 GUI 停流重启引擎生效。
+    运行中没有任何切档抓图路径——改值由 GUI 停止转换，下次启动生效。
 
     配置（runtime_params）与运行态（state）之间没有隐式同步：改配置不会
-    悄悄改运行态，新值只在下一次 init_processing（重启）时被读取。
+    悄悄改运行态，新值只在下一次 init_processing（启动）时被读取。
     """
 
     def _runner(self, formant: float = 0.0):
@@ -304,7 +304,7 @@ class TestFormantRestartSemantics(unittest.TestCase):
         self.assertAlmostEqual(runner.state.formant_factor, 2 ** (1.5 / 12), places=6)
 
     def test_config_change_alone_does_not_touch_state(self):
-        """拖滑块只写 runtime_params；运行态要等停流重启（init_processing）才取新值。"""
+        """拖滑块只写 runtime_params；运行态要等下次启动（init_processing）才取新值。"""
         runner, params = self._runner(1.5)
         before = runner.state.formant_factor
         params.voice.formant = -2.5
@@ -368,7 +368,7 @@ class TestFormantDoesNotShiftPitch(unittest.TestCase):
 class TestNoLiveFormantPath(unittest.TestCase):
     """运行中切档抓图路径已整体移除：engine/runner 都不再暴露 formant 实时写入点。
 
-    formant 改为重启生效参数后，任何「运行中改 state.formant_factor」的通路
+    formant 改为下次启动生效后，任何「运行中改 state.formant_factor」的通路
     都可能让音频回调撞上未捕获的图（一次 ~1s 断音）。这里把「没有这条路」
     钉成契约，防止实时下发接口被顺手加回来。
     """
@@ -398,7 +398,7 @@ class TestRunnerPrewarmWiring(unittest.TestCase):
         from rvc.core.config import FORMANT_MAX, FORMANT_MIN
         runner = self._make(reset_buffers=True, prewarm_formant=True)
         runner.warmup.assert_called_once()
-        # 全量程预捕获：formant 是重启生效参数，运行中只回放，每一档都得备好。
+        # 全量程预捕获：formant 下次启动才生效，运行中只回放，每一档都得备好。
         runner.prewarm_formant.assert_called_once_with(FORMANT_MIN, FORMANT_MAX)
 
     def test_offline_skips_prewarm(self):

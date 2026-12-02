@@ -270,26 +270,30 @@ class WindowLifecycle:
     # ── 启动/停止 ──
 
     def _on_formant_committed(self):
-        """性别因子提交（滑条松开/键盘调整结束）：运行中 → 停流并自动重启引擎。
+        """性别因子提交（滑条松开/键盘调整结束）：与缓冲参数同为「下次启动生效」。
 
-        formant 是重启生效参数：全量程合成器图已在启动时预捕获，运行中没有任何
-        切档抓图路径，改值只走「停流 → 重启 → 回放已捕获的图」。重启复用 _start
-        的完整链路（模型缓存命中 + 加载线程 + _on_loaded/_on_err 守卫）：失败时
-        _on_err 收敛到停止档并弹错误提示，不会半启动。
+        运行中提交新值 → 只停流（**不自动重启**），停在停止档，用户自己再点
+        「变声」时新值经 init_processing 生效；未运行时提交 → 只更新配置并
+        持久化，不启动。全量程合成器图已在启动时预捕获，运行中没有任何切档
+        抓图路径。
 
-        值未变不重启：sliderReleased 在单纯点击滑条（未拖动）时也会发射。
-        加载中不重启：_on_loaded 会重新 collect_gui_state，新值自然被采用。
+        值未变不动引擎：sliderReleased 在单纯点击滑条（未拖动）时也会发射。
+        加载中不动引擎：_on_loaded 会重新 collect_gui_state，新值自然被采用。
         """
-        if self._loading or not self.controller.is_running:
+        if self._loading:
             return
         value = self.formant_slider.value()
-        if value == self._applied_formant:
-            return
-        logger.info("性别因子 %.2f → %.2f，停流重启引擎生效",
-                    self._applied_formant, value)
-        self.statusBar().showMessage("性别因子变更：正在重启引擎，音频短暂中断…", 5000)
-        self._stop()
-        self._start()
+        if self.controller.is_running:
+            if value == self._applied_formant:
+                return
+            logger.info("性别因子 %.2f → %.2f，停止转换（新值下次启动生效）",
+                        self._applied_formant, value)
+            self._stop()
+        # 持久化新值（运行中停止后 / 未运行时都保存）
+        try:
+            self._save_gui_config()
+        except Exception as e:
+            logger.warning("保存配置失败：%s", e)
 
     def _start(self):
         pth = self.model_path_btn.path().strip()
