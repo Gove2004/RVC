@@ -273,15 +273,15 @@ class TestPitchMapBackends(unittest.TestCase):
                          "同参数同设备只该有一份常量张量")
 
 
-class TestFormantRuntimeAdjust(unittest.TestCase):
-    """性别因子（formant）可在变声运行中调整。
+class TestFormantRestartSemantics(unittest.TestCase):
+    """性别因子（formant）是重启生效参数，运行中只回放已捕获的图。
 
     formant 经 return_length2 决定合成器输出形状，每换一个整数帧数就是另一张图；
-    量程内的全部档位由 prewarm_formant 在流启动前预捕获（实测每档 0.19~0.30s，
-    全量程 ~2s），所以运行中切换只是回放另一张图，不阻塞音频回调。
+    全量程档位由 prewarm_formant 在流启动前预捕获（实测每档 0.19~0.30s），
+    运行中没有任何切档抓图路径——改值由 GUI 停流重启引擎生效。
 
-    配置（runtime_params）与运行态（state）之间没有隐式同步：只有显式的
-    engine.set_formant 才会改运行态，避免"改了配置就悄悄生效"这条通路。
+    配置（runtime_params）与运行态（state）之间没有隐式同步：改配置不会
+    悄悄改运行态，新值只在下一次 init_processing（重启）时被读取。
     """
 
     def _runner(self, formant: float = 0.0):
@@ -304,16 +304,11 @@ class TestFormantRuntimeAdjust(unittest.TestCase):
         self.assertAlmostEqual(runner.state.formant_factor, 2 ** (1.5 / 12), places=6)
 
     def test_config_change_alone_does_not_touch_state(self):
-        """拖滑块只写 runtime_params；运行态由 engine.set_formant 显式下发。"""
+        """拖滑块只写 runtime_params；运行态要等停流重启（init_processing）才取新值。"""
         runner, params = self._runner(1.5)
         before = runner.state.formant_factor
         params.voice.formant = -2.5
         self.assertEqual(runner.state.formant_factor, before)
-
-    def test_set_formant_factor_updates_state(self):
-        runner, _ = self._runner(0.0)
-        runner.set_formant_factor(2 ** (2.0 / 12))
-        self.assertAlmostEqual(runner.state.formant_factor, 2 ** (2.0 / 12), places=9)
 
     def test_stage_formant_uses_quantized_ratio(self):
         """重采样比例取量化后的 formant_ratio，而不是原始 formant_factor。"""
@@ -370,20 +365,21 @@ class TestFormantDoesNotShiftPitch(unittest.TestCase):
                                    msg="formant 比例不许进入 pitchf，否则音高会跟着走")
 
 
-class TestEngineSetFormant(unittest.TestCase):
-    """engine.set_formant 是运行态的唯一写入点（GUI 经 controller 调用）。"""
+class TestNoLiveFormantPath(unittest.TestCase):
+    """运行中切档抓图路径已整体移除：engine/runner 都不再暴露 formant 实时写入点。
 
-    def test_running_engine_receives_factor(self):
-        engine = _bare_engine(mock.Mock(), "x.pth")
-        engine._runner = mock.Mock()
-        engine.set_formant(2.0)
-        factor = engine._runner.set_formant_factor.call_args[0][0]
-        self.assertAlmostEqual(factor, 2 ** (2 / 12), places=9)
+    formant 改为重启生效参数后，任何「运行中改 state.formant_factor」的通路
+    都可能让音频回调撞上未捕获的图（一次 ~1s 断音）。这里把「没有这条路」
+    钉成契约，防止实时下发接口被顺手加回来。
+    """
 
-    def test_not_running_is_noop(self):
+    def test_engine_has_no_live_setter(self):
         engine = _bare_engine(mock.Mock(), "x.pth")
-        engine._runner = None
-        engine.set_formant(2.0)  # 未启动：不抛、不构造引擎
+        self.assertFalse(hasattr(engine, "set_formant"))
+
+    def test_runner_has_no_live_setter(self):
+        from rvc.streaming.runner import InferenceRunner
+        self.assertFalse(hasattr(InferenceRunner, "set_formant_factor"))
 
 
 class TestRunnerPrewarmWiring(unittest.TestCase):
@@ -398,11 +394,12 @@ class TestRunnerPrewarmWiring(unittest.TestCase):
             engine._make_runner(40000, 1, 0.25, 0.05, 2.5, 40000, **kwargs)
             return ctor.return_value
 
-    def test_realtime_prewarms_only_current_gear(self):
+    def test_realtime_prewarms_full_range(self):
+        from rvc.core.config import FORMANT_MAX, FORMANT_MIN
         runner = self._make(reset_buffers=True, prewarm_formant=True)
         runner.warmup.assert_called_once()
-        # 只预捕获当前档位（min==max==current），其余档位拖滑条时现场补捕获。
-        runner.prewarm_formant.assert_called_once_with(1.5, 1.5)
+        # 全量程预捕获：formant 是重启生效参数，运行中只回放，每一档都得备好。
+        runner.prewarm_formant.assert_called_once_with(FORMANT_MIN, FORMANT_MAX)
 
     def test_offline_skips_prewarm(self):
         runner = self._make(reset_buffers=False)

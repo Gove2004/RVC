@@ -25,7 +25,7 @@ import torch
 from rvc.streaming import offline
 from rvc.streaming.runner import InferenceRunner
 from rvc.streaming.stream import AudioStreams
-from rvc.core.config import HUBERT_DEFAULT, InferenceParams
+from rvc.core.config import FORMANT_MAX, FORMANT_MIN, HUBERT_DEFAULT, InferenceParams
 from rvc.runtime import RuntimeDeviceConfig
 
 logger = logging.getLogger(__name__)
@@ -229,6 +229,10 @@ class VoiceEngine:
                 in_dev=in_dev, out_dev=out_dev,
             )
             self.running = True
+            # 本次 setup 已为该几何捕获全部图（warmup + 全量程 formant 预捕获）。
+            # 记下签名：同几何重启（如 formant 提交后的自动重启）warmup 退化为
+            # 少量 replay，不再付 10 次爬频的等待。
+            self._prewarm_sig = sig
 
             # 启动副输出（如果指定）
             if out2_dev_idx is not None:
@@ -238,8 +242,8 @@ class VoiceEngine:
         """runner 几何签名：决定图缓存键的全部输入（含模型与特征器）。
 
         后台预暖与点击 setup 用同一签名比对：一致说明预暖捕获的图可直接复用。
-        formant 不入签名——它只影响合成器图（prewarm_formant 单独按当前档位捕获），
-        HuBERT/F0 图与 formant 无关，预暖后即便切档 warmup 仍是 replay。
+        formant 不入签名——启动时全量程档位都已预捕获（prewarm_formant），
+        切档走「重启引擎 + 回放已捕获的图」，几何签名与 formant 取值无关。
         """
         return (work_sr, channels, block_time, crossfade_time, extra_time,
                 self.pipeline.model_sr, self.pth_path, self.pipeline.hubert_variant)
@@ -296,9 +300,10 @@ class VoiceEngine:
             extra_time: 额外上下文时长（秒）
             model_sr: 模型原生采样率
             reset_buffers: 是否在预热后重置缓冲区（实时需要，离线不需要）
-            prewarm_formant: 是否预捕获合成器图（只有实时需要：省首块的现场捕获
-                断音）。只捕获当前 formant 档位——每档各持一份私有显存池，全量程
-                预捕获常驻占用远高于单档；其余档位拖滑条时现场补捕获（一次性顿一下）
+            prewarm_formant: 是否预捕获合成器图（只有实时需要）。预捕获**全量程**
+                档位（FORMANT_MIN..FORMANT_MAX）：formant 是重启生效参数，运行中
+                没有任何切档抓图路径，启动时必须把滑条量程内每一档的图都备好。
+                图挂在共享缓存的模型上，引擎重启（同模型同几何）直接回放复用。
             warmup_iters: 预热块数。图已预捕获时调用方传少量（纯 replay 爬频即可），
                 否则用默认 10 次（含首块现场捕获图）。
         """
@@ -310,9 +315,10 @@ class VoiceEngine:
         # 与次数无关；图跨重启复用后预热已是纯 replay，见 _WARMUP_ITERATIONS 注释）。
         runner.warmup(warmup_iters)
         if prewarm_formant:
-            # 只预捕获当前档位：全量程每档各持一份私有显存池，常驻占用远高于单档位；其余档位拖滑条时现场补捕获。
-            current = self.runtime_params.voice.formant
-            runner.prewarm_formant(current, current)
+            # 全量程预捕获：formant 改为重启生效参数后，运行中不再有切档抓图
+            # 路径，滑条量程内每一档的图都必须在流启动前备好（缺档 = 首块在
+            # 回调线程现场捕获，对听者就是一次断音）。
+            runner.prewarm_formant(FORMANT_MIN, FORMANT_MAX)
         if reset_buffers:
             runner.reset_buffers()
         # 预热完成后推理用固定张量尺寸，归还 PyTorch GPU 内存池中未用的缓存。
@@ -320,18 +326,6 @@ class VoiceEngine:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
         return runner
-
-    def set_formant(self, formant: float) -> None:
-        """运行中调整性别因子（半音，即滑条值），下一块生效。
-
-        只改 runner 的 formant 因子，不碰缓冲区。当前档位的合成器图在 setup 时
-        已预捕获，切回它就是纯图回放；切到未预捕获的新档位则现场补捕获一次
-        （该块一次性顿一下），之后常驻。
-        未启动时直接忽略——下次 setup 的 init_processing 会从配置取当前值。
-        """
-        if self._runner is None:
-            return
-        self._runner.set_formant_factor(2.0 ** (float(formant) / 12.0))
 
     def setup_out2(self, dev_idx):
         """启动副输出流。"""

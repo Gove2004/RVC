@@ -84,7 +84,7 @@ class TestTimbreTabFormant(unittest.TestCase):
         self.assertAlmostEqual(slider.value(), FORMANT_MAX, places=6)
 
     def test_running_mode_does_not_disable_slider(self):
-        """变声中必须能拖性别因子——各档位的合成器图已在启动时预捕获。"""
+        """变声中必须能拖性别因子——提交（松开）时停流重启引擎生效。"""
         from types import SimpleNamespace
 
         from gui.view.window import MainWindow
@@ -344,6 +344,54 @@ class TestStopDuringLoadingAlsoStopsEngine(unittest.TestCase):
         lc.controller.is_running = True
         lc._stop()
         self.assertEqual(lc.controller.stop_calls, 1)
+
+
+class TestFormantCommitRestart(unittest.TestCase):
+    """性别因子提交（sliderReleased）才重启引擎，且只在值真正变化时。
+
+    formant 是重启生效参数：运行中提交新值 → 停流 + 自动重启（_stop → _start）；
+    值未变（单纯点击滑条也会发 sliderReleased）、未运行、加载中都不动引擎。
+    """
+
+    def _lifecycle(self, *, running=True, loading=False, applied=0.0, value=0.5):
+        from unittest import mock
+
+        from gui.view.lifecycle import WindowLifecycle
+
+        lc = WindowLifecycle.__new__(WindowLifecycle)
+        lc._loading = loading
+        lc._applied_formant = applied
+        lc.controller = SimpleNamespace(is_running=running)
+        lc.formant_slider = SimpleNamespace(value=lambda: value)
+        lc.statusBar = lambda: SimpleNamespace(showMessage=lambda *_a: None)
+        lc._stop = mock.Mock()
+        lc._start = mock.Mock()
+        return lc
+
+    def test_changed_value_restarts(self):
+        lc = self._lifecycle(applied=0.0, value=0.5)
+        lc._on_formant_committed()
+        lc._stop.assert_called_once()
+        lc._start.assert_called_once()
+
+    def test_unchanged_value_does_not_restart(self):
+        lc = self._lifecycle(applied=0.5, value=0.5)
+        lc._on_formant_committed()
+        lc._stop.assert_not_called()
+        lc._start.assert_not_called()
+
+    def test_not_running_does_not_restart(self):
+        lc = self._lifecycle(running=False, applied=None, value=0.5)
+        lc._on_formant_committed()
+        lc._stop.assert_not_called()
+        lc._start.assert_not_called()
+
+    def test_loading_does_not_restart(self):
+        """加载中：_on_loaded 会重新 collect_gui_state，新值自然被采用。"""
+        lc = self._lifecycle(loading=True, applied=0.0, value=0.5)
+        lc._on_formant_committed()
+        lc._stop.assert_not_called()
+        lc._start.assert_not_called()
 
 
 if __name__ == "__main__":

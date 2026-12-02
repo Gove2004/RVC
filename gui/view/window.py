@@ -98,6 +98,9 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         self.gpu_list_ready.connect(self._populate_gpu_combo)
         self._loading = False
         self._lt = None
+        # 当前运行中引擎已生效的 formant 值（_on_loaded 成功启动后记录）。
+        # 滑条提交时与它比对：值没变不重启（单纯点击滑条也会发 sliderReleased）。
+        self._applied_formant = None
         self._last_delay_tooltip = None
         # 遥测文本缓存：内容未变时跳过 setText/show/hide（定时器每 tick 都会跑）
         self._last_pitch_text = None
@@ -287,14 +290,11 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         #    下拉项来自运行时探测的显卡列表）。
         self.gpu_combo.currentIndexChanged.connect(self._on_gpu_changed)
 
-        # 7. 性别因子 — BINDINGS 只负责写 runtime_params（供下次启动读），运行中
-        #    还要当场下发到引擎。未运行时什么都不做：启动路径的 init_processing
-        #    会从 runtime_params 取当前值，这里再下发一次是多余的。
-        def _on_formant_changed(_v, slider=self.formant_slider):
-            if self.controller.is_running:
-                self.controller.set_formant(slider.value())
-
-        self.formant_slider.valueChanged.connect(_on_formant_changed)
+        # 7. 性别因子 — formant 是重启生效参数：BINDINGS 的 valueChanged 只写
+        #    runtime_params（供持久化与下次启动读）；滑条**提交**（松开鼠标/键盘
+        #    调整结束）才触发停流重启，拖动过程中不重启、不下发。运行中切档没有
+        #    任何现场抓图路径——全量程图已在启动时预捕获，重启只是回放。
+        self.formant_slider.sliderReleased.connect(self._on_formant_committed)
 
     def _on_output2_changed(self, text: str) -> None:
         """副输出选择变化时同步派生字段 enable_out2。"""
@@ -405,9 +405,8 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         else:
             mode = "stop"
         self.mode_toggle.set_mode(mode)
-        # 性别因子不随运行状态禁用：当前档位的合成器图启动时已预捕获
-        # （见 InferenceRunner.prewarm_formant），拖到未预捕获的新档位会现场
-        # 补捕获一次（该块一次性顿一下），之后常驻。
+        # 性别因子不随运行状态禁用：formant 是重启生效参数，运行中拖动只改
+        # 配置值，松开滑条（提交）才停流重启引擎（见 _on_formant_committed）。
 
     def _reset_runtime_ui(self):
         self._timer.stop()

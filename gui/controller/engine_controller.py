@@ -211,15 +211,6 @@ class InferController:
         if self._engine is not None:
             self.engine.stop()
 
-    def set_formant(self, formant: float) -> None:
-        """运行中调整性别因子（半音），下一块音频即生效。
-
-        引擎未构造时直接返回——不为了下发一个参数去加载 torch。
-        """
-        if self._engine is None:
-            return
-        self.engine.set_formant(formant)
-
     # ── 原声直通 ──
 
     def start_passthrough(self, in_dev: int, out_dev: int) -> None:

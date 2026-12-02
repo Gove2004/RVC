@@ -10,8 +10,8 @@
     stage_f0：F0 同步/截断 + 后处理 + 特征上采样（pipeline.postprocess_features）
     stage_synthesis：合成器推理 + 模型→工作采样率重采样 + formant + 长度对齐
     stage_output：RMS 混合 + SOLA + 气流声 + 硬件输出
-- formant 因子可运行中调整（state.formant_factor → formant_ratio），当前档位的
-  合成器图在启动时预捕获（prewarm_formant），切到未预捕获的档位则现场补捕获一次
+- formant 是重启生效参数：启动时全量程档位预捕获（prewarm_formant），运行中
+  只回放已捕获的图；改 formant 由 GUI 停流重启引擎生效，没有运行中切档抓图路径
 """
 import logging
 import time
@@ -84,9 +84,10 @@ class InferenceRunner:
         state.skip_head = geo.skip_head
         state.return_length = geo.return_length
 
-        # 启动时以配置值初始化；运行中由 set_formant_factor 改写（滑条实时生效）。
+        # 启动时以配置值初始化，会话内不再改写：formant 是重启生效参数，
+        # 改值由 GUI 停流重启引擎（新 runner 重新从这里取配置值）。
         # 每换一个 formant 档位就是另一张合成器图（输出形状随 return_length2 变），
-        # 当前档位在 prewarm_formant 里预捕获，其余档位切到时现场补捕获。
+        # 全量程档位在 prewarm_formant 里预捕获，运行中只回放。
         state.formant_factor = 2.0 ** (float(self.runtime_params.voice.formant) / 12.0)
         state.formant_ratio = 1.0
 
@@ -183,15 +184,16 @@ class InferenceRunner:
 
         formant 经 return_length2 决定合成器输出形状，每换一个整数帧数就是另一
         张图，各持一份私有显存池。缺图时捕获发生在音频回调线程里，单张捕获约 1s
-        （实测，首张含 cuDNN 冷启更贵），对听者就是一次断音。传入的量程越大、
-        预捕获的档位越多，运行中拖滑条越不会顿，但常驻显存也越高——量程由调用方
-        按这个取舍决定（实时只传当前档位，见 VoiceEngine._make_runner）。
+        （实测，首张含 cuDNN 冷启更贵），对听者就是一次断音。实时启动传入全量程
+        （FORMANT_MIN..FORMANT_MAX，见 VoiceEngine._make_runner）：formant 是重启
+        生效参数，运行中只回放，量程内每一档都必须在开流前备好。图挂在共享缓存
+        的模型上，同模型同几何的重启直接回放复用，不再重新捕获。
 
         只在流启动前调用：此刻没有在途回放，捕获不会与回放互相干扰。各档位用
         静音输入，调用方随后 reset_buffers() 清掉静音上下文。
 
         Args:
-            formant_min / formant_max: 量程（半音）；两者相等即只捕获当前一档
+            formant_min / formant_max: 量程（半音）；两者相等即只捕获一档
         """
         state = self.state
         if self.pipeline is None or state.input_wav_16k is None or state.return_length <= 0:
@@ -211,17 +213,9 @@ class InferenceRunner:
             if torch.cuda.is_available():
                 torch.cuda.synchronize()
         except Exception as exc:
-            logger.warning("formant 图预捕获失败，运行中切档会在回调线程补捕获: %s", exc)
+            logger.warning("formant 图预捕获失败，缺图档位的首块将在回调线程现场捕获: %s", exc)
         finally:
             state.formant_factor = saved
-
-    def set_formant_factor(self, factor: float) -> None:
-        """更新性别因子（共振峰比例），下一块即生效。
-
-        单次属性赋值：音频回调线程每块读一次 state.formant_factor，Python 赋值
-        原子，不需要锁。目标档位若已预捕获则是纯回放，否则该块现场补捕获一次。
-        """
-        self.state.formant_factor = float(factor)
 
     def reset_buffers(self) -> None:
         """重置所有缓冲区（warmup 后调用，避免静音数据污染）。"""

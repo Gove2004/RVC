@@ -34,8 +34,9 @@ VOLUME_MIN = 0.0
 VOLUME_MAX = 2.5
 
 # 性别因子（formant）量程，单位半音：GUI 滑条量程取这里（controller.formant_range）。
-# 实时启动只预捕获当前档位（省常驻显存，见 engine.prewarm_formant），不按本量程
-# 全量枚举；运行中拖到别的档位会在音频回调线程现场补捕获一次（约 1s 顿一下）。
+# formant 是重启生效参数：实时启动按本量程全量预捕获合成器图（见
+# engine._make_runner → runner.prewarm_formant），运行中修改由 GUI 停流重启
+# 引擎生效，音频回调里没有任何切档抓图路径。
 FORMANT_MIN = -2.5
 FORMANT_MAX = 2.5
 

@@ -269,6 +269,28 @@ class WindowLifecycle:
 
     # ── 启动/停止 ──
 
+    def _on_formant_committed(self):
+        """性别因子提交（滑条松开/键盘调整结束）：运行中 → 停流并自动重启引擎。
+
+        formant 是重启生效参数：全量程合成器图已在启动时预捕获，运行中没有任何
+        切档抓图路径，改值只走「停流 → 重启 → 回放已捕获的图」。重启复用 _start
+        的完整链路（模型缓存命中 + 加载线程 + _on_loaded/_on_err 守卫）：失败时
+        _on_err 收敛到停止档并弹错误提示，不会半启动。
+
+        值未变不重启：sliderReleased 在单纯点击滑条（未拖动）时也会发射。
+        加载中不重启：_on_loaded 会重新 collect_gui_state，新值自然被采用。
+        """
+        if self._loading or not self.controller.is_running:
+            return
+        value = self.formant_slider.value()
+        if value == self._applied_formant:
+            return
+        logger.info("性别因子 %.2f → %.2f，停流重启引擎生效",
+                    self._applied_formant, value)
+        self.statusBar().showMessage("性别因子变更：正在重启引擎，音频短暂中断…", 5000)
+        self._stop()
+        self._start()
+
     def _start(self):
         pth = self.model_path_btn.path().strip()
 
@@ -358,6 +380,8 @@ class WindowLifecycle:
         # setItemText 不改当前索引，sr_combo 的 currentIndexChanged 不会触发。
         self.sr_combo.setItemText(0, f"模型 {stats.model_sr}")
         self.sr_combo.setItemText(1, f"设备 {stats.device_sr}")
+        # 记录本次启动生效的 formant：滑条提交时与它比对，值没变不重启
+        self._applied_formant = state.voice.formant
         self._mark_running()
         if self.tray is not None:
             self.tray.update_status()

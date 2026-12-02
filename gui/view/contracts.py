@@ -52,6 +52,9 @@ class InferWindowHost(Protocol):
     _timer: "QTimer"
     _lt: "LoadThread | None"
     _loading: bool
+    # 当前运行中引擎已生效的 formant 值（_on_loaded 记录；滑条提交时比对，
+    # 值未变不重启）。None = 尚未成功启动过。
+    _applied_formant: float | None
     # 遥测 tooltip 变更缓存（内容不变不重写，避免每 tick 触发重绘）
     _last_delay_tooltip: str | None
     _last_pitch_text: str | None
