@@ -108,6 +108,17 @@ class TestParamsCopy(unittest.TestCase):
         self.assertEqual(p.buffer.block_time, d.buffer.block_time)
         self.assertEqual(p.hubert, d.hubert)
 
+    def test_from_dict_ignores_removed_airflow_key(self):
+        """旧存档残留已移除的 airflow 键：加载不抛异常、不复活字段。
+
+        params_from_dict 只按当前 dataclass 字段取值，多余键天然忽略；
+        再序列化时 params_to_dict 只写当前字段，残留键随之丢弃。
+        """
+        p = params_from_dict({"airflow": 0.7, "rms_mix": 0.4})
+        self.assertFalse(hasattr(p, "airflow"))
+        self.assertEqual(p.rms_mix, 0.4)
+        self.assertNotIn("airflow", params_to_dict(p))
+
 
 class TestF0ThresholdHelpers(unittest.TestCase):
     """bindings 的 F0 阈值单源 helper —— 四处消费点（apply/collect/window 信号

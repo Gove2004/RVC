@@ -9,7 +9,7 @@
     stage_features：HuBERT 特征提取（pipeline.extract_features，F0 原始提取也在此启动）
     stage_f0：F0 同步/截断 + 后处理 + 特征上采样（pipeline.postprocess_features）
     stage_synthesis：合成器推理 + 模型→工作采样率重采样 + formant + 长度对齐
-    stage_output：RMS 混合 + SOLA + 气流声 + 硬件输出
+    stage_output：RMS 混合 + SOLA + 硬件输出
 - formant 下次启动生效：启动时全量程档位预捕获（prewarm_formant），运行中
   只回放已捕获的图；改 formant 由 GUI 停止转换，新值下次启动生效，无运行中抓图
 """
@@ -245,7 +245,7 @@ class InferenceRunner:
         stage_features / stage_f0：HuBERT 特征 + F0 原始提取
         （F0 后处理 + 特征上采样在 postprocess_features）
         stage_synthesis：合成器推理 + 模型→工作采样率重采样 + formant + 长度对齐
-        stage_output：RMS 混合 + SOLA + 气流声 + 硬件输出
+        stage_output：RMS 混合 + SOLA + 硬件输出
 
         Args:
             indata: 输入音频（numpy array，shape=(frames, channels)）
@@ -258,12 +258,11 @@ class InferenceRunner:
         # 热读 runtime_params：GUI 线程可能正在写，但 CPython float 赋值原子，
         # 读到旧值或新值都安全（最多影响当前块的混合比例/增益，不会崩溃）。
         #
-        # **三个标量必须在块首一次性快照**：它们都在块尾才被消费（volume 在
+        # **两个标量必须在块首一次性快照**：它们都在块尾才被消费（volume 在
         # 输出增益处），若各自就地读，用户拖滑块时同一块内会混用两个时刻的值
-        # （曾把 volume 留在块尾读，与 rms_mix/airflow 不同步）。快照还顺带
+        # （曾把 volume 留在块尾读，与 rms_mix 不同步）。快照还顺带
         # 避免热路径上重复属性查找。
         p_rms_mix = self.runtime_params.rms_mix
-        p_airflow = self.runtime_params.airflow
         p_volume = self.runtime_params.volume
 
         with torch.inference_mode():
@@ -291,15 +290,15 @@ class InferenceRunner:
             # formant 重采样 + 长度对齐（因子取自 state.formant_factor 快照）
             infer = self._stage_formant(infer)
 
-            # ── stage_output：RMS + SOLA + 气流声 + 硬件输出 ──
+            # ── stage_output：RMS + SOLA + 硬件输出 ──
             # work 缓冲只存输出侧真正要用的尾巴（不含 extra 上下文，见 buffer_geometry），
             # 故整段就是 RMS 参考，不需要按 extra_samples 偏移。
             ref = state.input_wav_work
-            block = self.effects.process_output(infer, ref, p_rms_mix, p_airflow)
+            block = self.effects.process_output(infer, ref, p_rms_mix)
 
             # 输出音量增益（纯标量乘法，热路径上 in-place 避免分配）。
             # 范围钳制放在消费点：配置文件可被外部改写，滑块量程不构成保证。
-            # 值取自块首快照（见 process_block 开头），与 rms_mix/airflow 同一时刻。
+            # 值取自块首快照（见 process_block 开头），与 rms_mix 同一时刻。
             vol = min(max(p_volume, VOLUME_MIN), VOLUME_MAX)
             if vol != 1.0:
                 block.mul_(vol)
