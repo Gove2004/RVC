@@ -1,43 +1,26 @@
 """HuBERT 纯 torch 复刻 — 推理/训练特征提取共用，不依赖 transformers。
 
-为什么在仓库内复刻
-------------------
-`from transformers import HubertModel` 会连带拉起 torch._dynamo（经 masking_utils）
-与 sklearn（经 generation.candidate_generator），实测导入耗时数秒（热，首次含
-dynamo/sklearn 初始化）乃至 70s（冷，主要是杀软首扫数千个 .py/.pyd），并常驻
-约 160MB 私有内存（USS）。而 HuBERT 在本项目里**只作冻结特征器**（推理与训练侧都在 eval/inference_mode 下取
-last_hidden_state），用不到 transformers 的训练/生成/自动工厂 machinery。复刻后
-推理路径不再 import transformers，启动最大变数与这块内存一并消除。
+为什么在仓库内复刻：`from transformers import HubertModel` 会连带拉起
+torch._dynamo 与 sklearn，导入慢、常驻内存大；而 HuBERT 在本项目里只作冻结
+特征器（eval + inference_mode 取 last_hidden_state），用不到训练/生成 machinery。
 
-等价性契约
-----------
-逐字复刻 transformers `modeling_hubert.py` 的**推理前向**算子序列（eval、
-attention_mask=None、do_stable_layer_norm=False）：
-  conv 栈（首层 GroupNorm(C,C)+gelu，其余 conv+gelu，bias=False）
-  → transpose → LayerNorm(512)+Linear(512→768)
-  → pos_conv（weight_norm dim=2，k128 pad64 groups16，去末帧）+gelu → 残差+LayerNorm
-  → 12×(sdpa 注意力 + 残差 + LayerNorm + FFN(768→3072 gelu→768) + 残差 + LayerNorm)
-模块命名与 transformers 完全一致，pytorch_model.bin 可直装。注意力用
-F.scaled_dot_product_attention（与 transformers 默认 sdpa 同一后端），保证数值一致。
-eval 下 dropout/spec_augment/layerdrop 全为恒等，故复刻不含这些训练态分支。
+等价性契约：逐字复刻 transformers `modeling_hubert.py` 的推理前向算子序列
+（eval、attention_mask=None、do_stable_layer_norm=False）。注意力用
+`F.scaled_dot_product_attention`（与 transformers 默认 sdpa 同一后端）。
+eval 下 dropout/spec_augment/layerdrop 全为恒等，故不含训练态分支。
 
-权重键名兼容
-------------
-base/ktum 的 pos_conv 用新键名 parametrizations.weight.original0/1，chinese 用旧键名
-weight_g/weight_v。nn.utils.parametrizations.weight_norm 的 ParametrizationList 自带
-旧键名兼容层（与合成器加载器同一机制），两种键名都能装。chinese 无 final_proj 权重
-（推理不用，保持随机初始化即可），masked_spec_embed 三变体都有但前向不用。
+权重键名：base/ktum 用 parametrizations.weight.original0/1，chinese 用 weight_g/
+weight_v——nn.utils.parametrizations.weight_norm 的 ParametrizationList 自带旧
+键名映射，两种都能装。chinese 无 final_proj 权重（推理不用），masked_spec_embed
+三变体都有但前向不用。
 """
 import json
-import logging
 import os
 from types import SimpleNamespace
 
 import torch
 import torch.nn.functional as F
 from torch import nn
-
-logger = logging.getLogger(__name__)
 
 
 class _GroupNormConvLayer(nn.Module):
@@ -207,15 +190,14 @@ def load_replica(model_path: str, device: str, is_half: bool) -> HubertReplica:
     model = HubertReplica(cfg)
     state = torch.load(os.path.join(model_path, "pytorch_model.bin"),
                        map_location="cpu", weights_only=True)
-    # strict=False：chinese 缺 final_proj（预期缺失，推理不用）；其余键应全装。
-    # weight_g/weight_v 旧键名经 ParametrizationList 兼容层映射到 original0/1。
+    # final_proj 是唯一允许缺失的键（chinese 变体没有这个权重，且前向不用）。
+    # 其余任何不匹配都是错变体/坏文件，直接 raise，不留半随机特征器。
     result = model.load_state_dict(state, strict=False)
     missing = [k for k in result.missing_keys if not k.startswith("final_proj.")]
-    unexpected = list(result.unexpected_keys)
-    if missing:
-        logger.warning("HuBERT 权重缺失键（保持随机初始化，输出可能异常）: %s", missing[:8])
-    if unexpected:
-        logger.warning("HuBERT 权重含多余键（已忽略）: %s", unexpected[:8])
+    if missing or result.unexpected_keys:
+        raise RuntimeError(
+            f"HuBERT 权重与模型结构不匹配：缺 {missing[:8]}，多 {list(result.unexpected_keys)[:8]}"
+        )
     del state
 
     dtype = torch.float16 if is_half else torch.float32

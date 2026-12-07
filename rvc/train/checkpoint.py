@@ -20,7 +20,7 @@ def save_checkpoint(model, optimizer, learning_rate: float, epoch: int, path: st
                     scaler=None):
     """保存训练 checkpoint（{model, iteration, optimizer, learning_rate, scaler}），原子写。
 
-    scaler 是可选的：fp32 训练没有 GradScaler，旧 checkpoint 也没有这个键。
+    scaler 是可选的：fp32 训练没有 GradScaler。
     保存它是因为 fp16 的损失缩放倍率要靠逐 batch 折半才收敛（默认 65536 对
     fp16 上限 65504 没有余量），不存就每次续训都从 65536 重新预热、白烧
     前几个 batch。整个 state 只有几个标量，体积可忽略。
@@ -55,27 +55,14 @@ def save_checkpoint_pair(g_model, g_opt, d_model, d_opt, learning_rate: float,
 def load_checkpoint(path: str, model, optimizer=None, scaler=None):
     """加载训练 checkpoint（{model, iteration, optimizer, learning_rate, scaler}）。
 
-    键匹配语义：形状不一致或缺键的权重被跳过（与上游 strict=False 行为
-    一致），但跳过会打 warning——旧版零提示，续训结构不匹配时静默产生
-    半随机模型，排查困难。
+    权重必须**完全匹配**：缺键、多键、形状不符都直接 raise。跳过不匹配的权重
+    只会得到一个半随机模型，而续训日志上看不出任何异样。
 
-    scaler 缺省不恢复（fp32 训练本就没有；旧 checkpoint 也没有这个键）。
+    scaler 缺省不恢复（fp32 训练本就没有）。
     """
     # 安全前提：训练 checkpoint 由本流程 torch.save 产出，来源可信，故 weights_only=False。
     checkpoint = torch.load(path, map_location="cpu", weights_only=False)
-    saved_state = checkpoint["model"]
-    model_state = model.state_dict()
-    matched = {}
-    skipped = []
-    for key, value in saved_state.items():
-        if key in model_state and model_state[key].shape == value.shape:
-            matched[key] = value
-        else:
-            skipped.append(key)
-    model_state.update(matched)
-    model.load_state_dict(model_state, strict=False)
-    if skipped:
-        logger.warning("checkpoint %s 有 %d 个权重未匹配被跳过: %s", path, len(skipped), ", ".join(skipped[:8]))
+    model.load_state_dict(checkpoint["model"], strict=True)
     saved_optimizer = checkpoint.get("optimizer")
     if optimizer is not None and saved_optimizer is not None:
         optimizer.load_state_dict(saved_optimizer)
@@ -196,8 +183,8 @@ def export_model(state_dict, sr: int, config: dict, epoch: int, output_path: str
         if key.startswith("enc_q"):
             continue
         weights[key] = value.detach().cpu().half()
-    # 落盘用旧版 weight_norm 命名（weight_g/weight_v），与本仓库已有模型文件、
-    # 上游工具一致。加载侧两种命名都能读（ParametrizationList 自带兼容层）。
+    # 落盘用 legacy weight_norm 命名（weight_g/weight_v），与本仓库已有模型文件、
+    # 上游工具一致。加载侧两种命名都能读（ParametrizationList 自带键名映射）。
     weights = to_legacy(weights)
     model_config = build_model_config(sr, config)
     name = re.sub(r"_e\d+$", "", Path(output_path).stem)
@@ -221,9 +208,9 @@ def merge_models(path_a: str, path_b: str, ratio: float, output_path: str):
     if ckpt_a["config"] != ckpt_b["config"]:
         raise ValueError("两个模型架构不一致（config 不同），无法合并")
     merged = OrderedDict()
-    # 两个来源可能一个新命名一个旧命名（上游模型 vs 本流程导出的文件）。这里是
-    # 两份字典按裸键名取交集，没有 torch 的旧键名兼容层，不归一化同一层就会被
-    # 当成两个不同的键：权重不参与平均，结果还同时带两套键名。
+    # 两个来源可能一个 legacy 一个 parametrized（上游模型 vs 本流程导出的文件）。
+    # 这里是两份字典按裸键名取交集，没有 torch 的键名映射层，不归一化同一层就会
+    # 被当成两个不同的键：权重不参与平均，结果还同时带两套键名。
     style_a = weight_norm_style(ckpt_a["weight"])
     style_b = weight_norm_style(ckpt_b["weight"])
     if {style_a, style_b} == {"legacy", "parametrized"}:

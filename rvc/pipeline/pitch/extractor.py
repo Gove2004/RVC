@@ -201,12 +201,14 @@ class FCPEExtractor(F0Extractor):
         finally:
             fcpe_logger.setLevel(saved_level)
 
-        # 手动解码（含 confidence 计算）依赖 torchfcpe 的模型核心 `infer_model.model`；
-        # 缺失时降级到官方 self.model.infer（不需要 local_offsets，也没有 confidence）。
+        # 手动解码（含 confidence）依赖 torchfcpe 的 `infer_model.model`；取不到时
+        # 退回官方 `self.model.infer`（更慢，且没有 confidence）。
         self._has_model_core = hasattr(self.model, "model")
-        # 仓库内复刻的 mel 前端（见 rvc/pipeline/pitch/fcpe_mel.py）：去掉 torchfcpe
-        # MelModule 每块两次设备同步，且可被 CUDA Graph 捕获。torchfcpe 布局变化
-        # 导致取不到 mel_extractor 时置 None，由 _mel() 退回原实现并告警。
+        if not self._has_model_core:
+            logger.warning("torchfcpe 缺少 model 核心，FCPE 退回官方 infer（每块多一次设备同步）")
+        # 仓库内复刻的 mel 前端（rvc/pipeline/pitch/fcpe_mel.py）：去掉 torchfcpe
+        # MelModule 每块两次设备同步，且可被 CUDA Graph 捕获。取不到 mel_extractor
+        # 时置 None，由 _mel() 退回原实现并告警一次。
         self._has_mel_frontend = (
             hasattr(self.model, "wav2mel") and hasattr(self.model.wav2mel, "mel_extractor")
         )
@@ -227,18 +229,13 @@ class FCPEExtractor(F0Extractor):
     def _mel(self, wav_t: torch.Tensor, sr: int) -> torch.Tensor:
         """wav → mel 前端。
 
-        采样率与模型一致且复刻可用时，走仓库内复刻（**无设备同步**）；
-        其余情形退回 torchfcpe 原实现（含其内部重采样），并告警一次——那里每块
-        含两次 GPU→CPU 同步，属于降级而非等价路径。
+        采样率一致时走仓库内复刻（无设备同步）；否则退回 torchfcpe 原实现
+        （每块含两次 GPU→CPU 同步，属降级路径）并告警一次。
 
-        ⚠️ **刻意不做 CUDA Graph 捕获**（尽管复刻实现本身是可捕获的）：
-        本调用发生在 F0 的 side stream 上，捕获后它会在侧流回放，与主流上的
-        HuBERT / 合成器图回放处于不同私有显存池。实测（真实实时链路，RTX 5060
-        Laptop）这样跑约 30s 后音频回调会卡在 F0 后处理的 GPU→CPU 同步上，
-        设备再也排不空 → 回调不再被调用 → GUI 冻结、GPU 占满。
-        图化相对 eager 只省约 1.66ms（0.53 vs 2.19ms），而代价是整条实时链路
-        不稳定——真正值钱的收益是「去掉 torchfcpe MelModule 每块两次设备同步」
-        （3.31 → 2.19ms），这一项无副作用地保留了。
+        ⚠️ **刻意不做 CUDA Graph 捕获**：本调用发生在 F0 的 side stream 上，
+        图化后它会与主流上的 HuBERT / 合成器图跨流并发回放（各持私有显存池，
+        PyTorch 要求同流同序），实测约 30s 后音频回调卡在 GPU→CPU 同步上、
+        设备排不空 → GUI 冻结。保住的是「去掉 MelModule 的设备同步」，不是图化。
         """
         if self.mel is not None and sr == self.mel.sample_rate:
             return self.mel(wav_t)
@@ -261,14 +258,13 @@ class FCPEExtractor(F0Extractor):
         params = self.config or InferenceParams()
 
         # F0 参考窗与 HuBERT 的上下文窗无关：F0 网络是局部感受野、后处理是因果中值
-        # 滤波，而最终只有 p_len 末尾的 return_length 帧进合成器——前段 F0 永远用不上，
-        # 算它纯属浪费。窗口足够长时结果逐帧等效（见 FCPE_TAIL_WINDOW_SEC 的实测表）。
+        # 滤波，而最终只有 p_len 末尾的 return_length 帧进合成器——前段 F0 永远
+        # 用不上，算它纯属浪费。
         #
-        # 窗口长度对齐到 10ms 帧网格，保证截断后的 mel 帧栅格与原输入完全重合
-        # （否则会引入亚帧偏移）。随后把结果左补 skip_frames 个零**补回原始帧坐标**：
-        # 这一步不能省——_sync_f0_parallel 按 `[:p_len]` 左对齐取样，若只补到 p_len，
-        # F0 会整体错位 (跳过帧数 - (p_len - n)) 帧（实测 3 帧 = 30ms，在快颤音上
-        # 表现为 ~0.18 半音的偏差）。
+        # 窗口对齐到 10ms 帧网格，保证截断后的 mel 帧栅格与原输入重合（否则引入
+        # 亚帧偏移）。结果左补 skip_frames 个零**补回原始帧坐标**——这一步不能省：
+        # _sync_f0_parallel 按 `[:p_len]` 左对齐取样，若只补到 p_len，F0 会整体
+        # 错位 (跳过帧数 - (p_len - n)) 帧。
         total = audio.shape[-1]
         n_tail = (int(sr * FCPE_TAIL_WINDOW_SEC) // HUBERT_FRAME_SIZE) * HUBERT_FRAME_SIZE
         skip_frames = 0
@@ -278,11 +274,9 @@ class FCPEExtractor(F0Extractor):
 
         wav_t = audio.to(self.device).unsqueeze(0).float()
 
-        # 抑制范围收窄到「真的会 print 的两处」，不再整段包住每块提取：
-        # redirect_stdout/stderr 是**改进程全局状态**，每秒上百次替换再还原，
-        # 期间其它线程（Qt 警告、任何库的 print）会被吞掉，两线程交错进出时
-        # 还原顺序颠倒还会把 sys.stdout 永久留成一层 _FilteredStream。
-        # 热路径（图化 + 仓库内 mel 前端）本身一个 print 都没有。
+        # 输出抑制只包住「真的会 print 的两处」：redirect_stdout/stderr 改进程全局
+        # 状态，每秒上百次替换再还原会吞掉其它线程的输出，交错误还原还会把
+        # sys.stdout 永久留成 _FilteredStream。热路径本身一个 print 都没有。
         if cuda_graph_enabled(self.device) and self._has_model_core:
             if self._has_mel_frontend:
                 mel = self._mel(wav_t, sr)  # 仓库内复刻，无 print

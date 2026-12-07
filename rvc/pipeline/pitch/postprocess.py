@@ -128,28 +128,18 @@ def _pitch_map_consts(key: tuple, ops: _Ops, f0: Any) -> tuple:
 def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max):
     """半音尺度线性音域映射（音程按恒定斜率 k 等比缩放，旋律形状不变）。
 
-    在 MIDI 半音尺度上做线性映射，而不是 Hz 尺度。
-    Hz 尺度线性映射 y=kx+b（b≠0）对音程的压缩比随音高变化，旋律变形。
-    半音尺度映射 y_semi = k*x_semi + b 把所有音程统一缩放为 k 倍：
-    音程**绝对大小不保持**（k<1 时压缩音高动态），但缩放比处处恒定，
-    旋律的相对形状（音程之间的比例）不变。k=1（两区间等宽）时才是
-    严格意义的移调。
+    在 MIDI 半音尺度上做线性映射，而不是 Hz 尺度：Hz 尺度线性映射的压缩比
+    随音高变化，旋律会变形。半音尺度下所有音程统一缩放为 k 倍，相对形状不变。
 
-    音域侧钳制（不静音）：映射后的输出 F0 超出模型音域 [dst_min, dst_max]
-    的帧钳制到最近边界，避免破音的同时保持有声。原声音域 [src_min, src_max]
-    仅用于校准映射比例，不做安全边界。
+    音域侧钳制（不静音）：映射后超出 [dst_min, dst_max] 的帧钳制到最近边界，
+    避免破音的同时保持有声。原声音域 [src_min, src_max] 只用于校准比例。
+    **不要单独去掉下限**（只钳上限会让低音帧沿直线外推到模型音域外，实听
+    "作用不到"）。
 
-    注意：曾试过只钳上限、让低于 src_min 的帧（气泡音）沿直线外推，用户实听
-    "感觉作用不到"，已回退为双边钳制。不要再单独去掉下限。
+    `out_m = dst_min + ratio * (dst_max - dst_min)` 无斜率约束，k = 两区间半音
+    宽度之比。用户存档 60–720 → 160–720（k=0.6053）是他要的效果，别当 bug 改。
 
-    ⚠️ out_m = dst_min + ratio * (dst_max - dst_min) 无斜率约束，
-    k = 两区间半音宽度之比。用户当前存档 60–720 → 160–720（k=0.6053）
-    是他要的效果（已明确裁定），不要以修 bug 名义改动该行为。
-
-    安全保护：
-    - 参数下限保护（最小 1Hz）：避免 hz_to_midi(0) = -inf 导致 NaN
-    - 参数有效性检查：src_min < src_max 且 dst_min < dst_max，否则原样返回
-    - 输出 NaN/inf 过滤：异常帧设为 0（清音），避免 CUDA device-side assert
+    参数无效（下限不低于上限）直接 raise：静默原样返回等于悄悄关掉变调。
 
     Args:
         f0: 输入 F0（torch.Tensor 或 numpy.ndarray，单位 Hz），0=清音/UV
@@ -159,23 +149,23 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max):
     Returns:
         映射后的 F0，类型与输入一致，清音保持 0，范围外钳制到边界
     """
-    # 参数下限保护：避免 0 或负数导致 hz_to_midi 产生 -inf/NaN
+    # 参数下限保护：避免 hz_to_midi(0) = -inf 导致 NaN
     _MIN_FREQ = 1.0
     src_min = max(float(src_min), _MIN_FREQ)
     src_max = max(float(src_max), _MIN_FREQ)
     dst_min = max(float(dst_min), _MIN_FREQ)
     dst_max = max(float(dst_max), _MIN_FREQ)
-
-    # 参数有效性检查：音域下限必须小于上限
     if src_min >= src_max or dst_min >= dst_max:
-        return f0  # 无效参数，原样返回
+        raise ValueError(
+            f"音域映射参数无效：src=({src_min}, {src_max}) dst=({dst_min}, {dst_max})，"
+            f"下限必须小于上限"
+        )
 
     key = (src_min, src_max, dst_min, dst_max)
     midi = _pitch_map_midi(key)
-
     # 守卫用 Python float：拿 0 维 CUDA 张量做 if 判断等于每块强同步一次
     if midi[1] - midi[0] < 1e-6:
-        return f0  # 原声音域无效，原样返回
+        raise ValueError(f"原声音域过窄：{src_min}–{src_max} Hz")
 
     ops = _ops_for(f0)
     c_src_min, c_src_max, c_dst_min, c_dst_max = _pitch_map_consts(key, ops, f0)
@@ -211,9 +201,11 @@ def median_filter_f0(f0, kernel=3):
     Returns:
         滤波后的 F0（形状/设备/类型不变）
     """
-    # 非 1-D 输入原样返回（调用链保证 1-D；2-D 会走错 unfold 维度、4-D 直接
-    # NotImplementedError，与其让晦涩异常炸实时回调，不如按既有兜底约定透传）
-    if not torch.is_tensor(f0) or f0.dim() != 1 or f0.numel() < kernel or kernel < 3:
+    # 调用链保证 1-D；别的形状是编程错误，直接报错而不是悄悄透传
+    if not torch.is_tensor(f0) or f0.dim() != 1:
+        raise TypeError(f"median_filter_f0 只接受 1-D torch.Tensor，得到 {type(f0)} dim={getattr(f0, 'dim', lambda: '?')()}")
+    # 比窗口还短的序列没有中值可言：原样返回（数学上等于不滤波）
+    if f0.numel() < kernel or kernel < 3:
         return f0
     # 因果 padding：只在左边补 kernel-1 个首帧值（不看未来）
     f0_padded = torch.nn.functional.pad(

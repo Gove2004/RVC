@@ -76,11 +76,10 @@ def training_dataloader_options(device: str) -> dict:
         "mem_cache_bytes": total_cache_bytes // max(workers, 1),
     }
     if workers:
-        # 显式指定 spawn：Linux 默认 fork，而 setup() 在创建 loader 之前就已经
-        # 把模型搬上 CUDA 并初始化了 CUDA 上下文，fork 出的 worker 会继承这份
-        # 半初始化的状态，表现是训练卡死或 "Cannot re-initialize CUDA in forked
-        # subprocess"。Windows 只有 spawn，所以这个坑此前只在 Linux 上出现。
-        # 两个平台统一走 spawn，行为一致、也不用再各自调试。
+        # 显式指定 spawn：Linux 默认 fork，而 setup() 在创建 loader 之前就把模型
+        # 搬上 CUDA 并初始化了上下文，fork 出的 worker 会继承这份半初始化状态
+        # （训练卡死 / "Cannot re-initialize CUDA in forked subprocess"）。
+        # 两个平台统一走 spawn，行为一致。
         options["multiprocessing_context"] = "spawn"
         options["persistent_workers"] = True
         options["prefetch_factor"] = _env_nonnegative_int(
@@ -95,8 +94,7 @@ class Trainer:
 
         Args:
             export_dir: 导出模型目录。默认 assets/models/；训练命令行向导
-                传产物模型目录——取代旧版"运行时改模块全局 WEIGHTS_DIR"的
-                monkey-patch 通道（隐式全局状态，多训练器实例会互相污染）。
+                传产物模型目录（显式参数，不要改模块全局）。
             ffmpeg_exe: ffmpeg 路径，下发给 Dataset 解码。默认 None = 用
                 runtime 默认路径；训练命令行向导显式传环境体检的定位结果。
         """
@@ -159,12 +157,8 @@ class Trainer:
         # BucketSampler 让输入尺寸集中在少数几种 shape 上，benchmark 选核收益稳定
         torch.backends.cudnn.benchmark = True
         spec_channels = self.mel_config["filter_length"] // 2 + 1
-        # 不传 is_half：合成器基类的 **kwargs 会**吸收**它（签名里没有这个参数），
-        # 传了也不生效——精度由外部 .half() 决定（见 synthesizer 基类 docstring）。
-        # 训练走的是 AMP autocast（见下方 autocast/GradScaler），权重保持 fp32，
-        # 这正是 torch.amp 的推荐用法；再叠加 .half() 会让 GradScaler 的损失倍率
-        # 语义变复杂且需重新标定，收益不明。
-        # 推理侧 loader.py 是「传 is_half + 构造后显式 .half()」的成对契约，别照抄。
+        # 训练走 AMP autocast，权重保持 fp32（torch.amp 的推荐用法）；合成器
+        # 构造函数只收架构参数，精度由外部 .half() 决定。
         self.synthesizer = SynthesizerTrnMsNSFsid(
             spec_channels,
             self.segment_size,
@@ -220,27 +214,16 @@ class Trainer:
             raise RuntimeError("训练样本不足，无法组成 batch")
 
     def _load_pretrained(self, model, path: str, label: str) -> None:
-        """加载预训练权重并报告未落地的键。
+        """加载预训练权重（必须完全匹配）。
 
-        官方资产用旧版 weight_norm 键名（weight_g/weight_v），本项目模块用
-        parametrizations.weight_norm（parametrizations.weight.original0/1）；
-        两者可直接互认，ParametrizationList 自带旧键名兼容层，无需手写改写。
-        strict=False 会静默吞掉其余不匹配，所以这里必须把结果报出来——
-        否则半随机模型训完才发现，排查成本极高。
+        官方资产用 legacy weight_norm 键名（weight_g/weight_v），本项目模块用
+        parametrizations.weight_norm；ParametrizationList 自带旧键名映射，直接装。
+        键不匹配就当场 raise：半随机模型训完才发现，排查成本极高。
         """
         # 安全前提：预训练权重为随仓库分发的官方资产，来源可信，故 weights_only=False。
         state = torch.load(path, map_location="cpu", weights_only=False)
-        result = model.load_state_dict(state["model"], strict=False)
-        # enc_q 只在训练侧存在；用导出的模型当预训练时会缺这一批，属预期。
-        missing = [k for k in result.missing_keys if not k.startswith("enc_q.")]
-        if missing or result.unexpected_keys:
-            self.log(
-                f"预训练 {label} 未完全匹配：{len(missing)} 个键缺失"
-                f"（保持随机初始化）、{len(result.unexpected_keys)} 个键多余；"
-                f"示例 {missing[:4] or result.unexpected_keys[:4]}"
-            )
-        else:
-            self.log(f"加载预训练 {label}")
+        model.load_state_dict(state["model"], strict=True)
+        self.log(f"加载预训练 {label}")
 
     def train(self):
         self.setup()

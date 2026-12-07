@@ -63,10 +63,10 @@ class TestPitchMap(unittest.TestCase):
         self.assertEqual(float(out[0]), 0.0)
         self.assertEqual(float(out[2]), 0.0)
 
-    def test_invalid_params_return_original(self):
+    def test_invalid_params_raise(self):
         f0 = torch.tensor([200.0])
-        out = apply_pitch_map(f0, 640.0, 40.0, 120.0, 720.0)  # src 倒置
-        self.assertTrue(torch.equal(out, f0))
+        with self.assertRaises(ValueError):
+            apply_pitch_map(f0, 640.0, 40.0, 120.0, 720.0)  # src 倒置
 
 
 class TestCoarseF0MatchesUpstream(unittest.TestCase):

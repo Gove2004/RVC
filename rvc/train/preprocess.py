@@ -310,15 +310,9 @@ def manifest_diff_reason(exp_dir: str | Path, input_dir: str | Path, sr: int, pe
         return f"采样率不一致（{saved.get('sr')} vs {current.get('sr')}）"
     if saved.get("per") != current.get("per"):
         return f"切片时长不一致（{saved.get('per')} vs {current.get('per')}）"
-    # 两边都带纳秒级指纹时用它（同秒内替换同尺寸文件也能识别）；旧 manifest
-    # 只有秒级字段，退回粗粒度比较——不用 fine 强行让老实验重新预处理。
-    saved_fine = saved.get("input_hash_fine")
-    current_fine = current.get("input_hash_fine")
-    if saved_fine and current_fine:
-        stale = saved_fine != current_fine
-    else:
-        stale = saved.get("input_hash") != current.get("input_hash")
-    if stale:
+    # 纳秒级指纹（同秒内替换同尺寸文件也能识别）。manifest 缺该字段即视为素材
+    # 已变化：宁可重跑预处理，也不要拿无法证明新鲜的旧特征训练。
+    if saved.get("input_hash_fine") != current.get("input_hash_fine"):
         return "素材文件有变化（新增/删除/大小或修改时间变动），旧特征已过期"
     return ""
 
