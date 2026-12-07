@@ -127,6 +127,11 @@ skip_head=250、return_length=16：
 - **16k 重采样只写当前块、不写修正帧**（70e5b4b）：写修正帧会每块改写上一块尾部
   10ms，HuBERT 历史逐块漂移。守卫测试：
   `test_16k_write_only_touches_current_block`。
+  代价（实测，2026-12-07，48k→16k、block 50ms）：与「整段一次性重采样」相比，
+  最优偏移**恒为 0 样本**、中段**逐位相同**，只有每块**最后约 8 个样本**因缺少右侧
+  上下文被截断卷积污染（max|Δ| ≈ 1e-2，信号 RMS 0.28）。这是任何无前瞻的因果
+  流式重采样器都有的边界项，且这些样本只作未来上下文（消费帧在窗口前部），
+  不要为它改成"回写修正帧"。
 - **确定性噪声场必须随内容滚动**（`state.noise_z` / `state.exc_noise`，
   `runner._advance_noise_fields`）：两类噪声（z_p 后验噪声、NSF 激励噪声）都是
   **内容的函数**——同一绝对内容位置在任何块里必须拿到同一个 ε。缓冲每块左移
@@ -137,9 +142,11 @@ skip_head=250、return_length=16：
     的 `return_length` 帧，stretching 发生在它之后，故不随 formant 档位变）。
   - 两者都是**图输入张量**（key 后缀 `-dz` / `-dn`）。激励噪声尤其不能留给图内的
     `randn_like`：curand 状态会被固化进图，回放永远得到同一组数。
-  - z 场长度 = `p_len - max(skip_head - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)`
-    （不是 `skip_head + return_length`，两者恒差一帧）；`_z_sample` 形状不符时
-    **静默退回 `randn_like`**（等于没接上）。激励场形状 `(1, return_length·upp, 1)`，
+  - z 场长度 = `m_p` 的长度 = `p_len - max(skip_head - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)`，
+    **与 `use_f0` 无关**（`infer` 里 flow_head 对两条分支都生效；无 F0 分支曾按 `p_len`
+    生成、多出 flow_head 帧 → `_z_sample` 判形状不符、静默退回随机采样）。
+    `_z_sample` 形状不符时仍退回 `randn_like`，但**首次告警一次**（`logger.warning`，
+    进程级一次性），不再无声失效。激励场形状 `(1, return_length·upp, 1)`，
     样本轴在 **dim=1**（`SineGen` 的 `(B, T, dim)` 布局）；形状不符在 SineGen 内
     直接 raise，不静默降级。
   - `reset_buffers()` 会把两类噪声场重新随机（预热/预捕获跑过多轮，场已被推进）。

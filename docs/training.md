@@ -44,6 +44,14 @@
   跑 1200 频点逐值比对（`tests/test_pitch_map.py::TestCoarseF0MatchesUpstream`）。
   bin 错位不会明显跑调，只会让 `enc_p` 收到训练时没见过的条件 ⇒ 咬字/音色发闷、
   极难归因。
+- **两侧 F0 后处理不对称（现存事实，改前必须一起动）**：训练侧
+  `train/extract_f0.py` 只做 `normalize_f0_to_coarse(raw_f0)`，**不施加音域映射、
+  也不做中值滤波**；推理侧走 `pipeline/pitch/extractor.py:postprocess_f0`
+  （音域映射 → 因果中值滤波 → 离散化）。其中音域映射是推理侧的用户功能（有意），
+  中值滤波是推理侧独有的估计器平滑。两者产出的取值仍在训练见过的值域内（中值取自
+  相邻观测），所以不是分布外输入，但这属于**估计器后处理只在单侧生效**的口径不一致：
+  将来若判定中值滤波是估计器的一部分，必须同时加进训练侧提取并给已提取目录做版本
+  标记（否则旧 F0 产物会被静默复用，形成新旧混训）。
 - **固定噪声场 `state.noise_z`**：形状不匹配静默退回 `randn_like`（契约见
   [realtime-pipeline.md](realtime-pipeline.md)），锁在 `tests/test_noise_z_shape.py`。
 - **`SineGen.forward` 用 `not torch.is_grad_enabled()` 而非无条件 `inference_mode()`**：
