@@ -417,23 +417,31 @@ class TestFormantPrewarmCoverage(unittest.TestCase):
     """预捕获必须覆盖滑条上的每一个位置，否则拖动时仍会在回调线程补捕获。"""
 
     def test_quantized_frames_and_ratio_agree(self):
-        from rvc.pipeline.synthesis import formant_frames
+        from rvc.pipeline.synthesis import formant_frames, quantize_formant_frames
         for factor in (0.866, 1.0, 1.1547):
             frames, ratio = formant_frames(factor, 31)
-            self.assertEqual(frames, max(1, math.ceil(31 * factor)))
+            self.assertEqual(frames, quantize_formant_frames(31, factor))
+            self.assertEqual(frames, max(1, int(math.floor(31 * factor + 0.5))))
             self.assertAlmostEqual(ratio, frames / 31, places=12)
+
+    def test_neutral_formant_is_exact_noop(self):
+        """中性点（0 半音）必须落在 1.0 比例上，不能被取整推到相邻档。"""
+        from rvc.pipeline.synthesis import formant_frames
+        for rl in (16, 31, 47):
+            frames, ratio = formant_frames(1.0, rl)
+            self.assertEqual((frames, ratio), (rl, 1.0))
 
     def test_every_slider_position_hits_a_prewarmed_slot(self):
         from rvc.core.config import FORMANT_MAX, FORMANT_MIN
-        from rvc.pipeline.synthesis import formant_frames
+        from rvc.pipeline.synthesis import formant_frames, quantize_formant_frames
 
         return_length = 31
         steps = 101  # 滑条 -2.5..2.5，步长 0.05
         positions = [FORMANT_MIN + i * (FORMANT_MAX - FORMANT_MIN) / (steps - 1)
                      for i in range(steps)]
         needed = {formant_frames(2 ** (f / 12), return_length)[0] for f in positions}
-        lo = math.ceil(return_length * 2 ** (FORMANT_MIN / 12))
-        hi = math.ceil(return_length * 2 ** (FORMANT_MAX / 12))
+        lo = quantize_formant_frames(return_length, 2 ** (FORMANT_MIN / 12))
+        hi = quantize_formant_frames(return_length, 2 ** (FORMANT_MAX / 12))
         self.assertLessEqual(needed, set(range(lo, hi + 1)),
                              "预捕获的量程必须盖住滑条能取到的全部档位")
         self.assertGreater(len(needed), 1, "量程两端不该落在同一张图上")
@@ -461,13 +469,8 @@ class TestInputPitchTelemetry(unittest.TestCase):
 class TestMelScaleBranches(unittest.TestCase):
     """mel 刻度：htk 两个分支在本实现里**数值等价**，且 htk=True 与 librosa 一致。
 
-    背景：mel_filter_bank 的 docstring 曾写「兼容 librosa.filters.mel」，而
-    htk=False 分支用 1127·ln(1+f/700)——那是 HTK 刻度，不是 librosa 默认的
-    Slaney 刻度（1kHz 以下线性）。看起来像「训练走了错分支」，实测两个分支
-    产出的滤波器**逐位相同**（2595/ln10 = 1127.0，两式数学等价），
-    所以训练/推理口径自洽，不存在静默漂移。
-
-    本类锁住三件事：
+    两个分支产出逐位相同的滤波器（2595/ln10 = 1127.0，两式数学等价），所以
+    训练/推理口径自洽。本类锁住三件事：
     1. 两个分支等价（若有人把 htk=False 真改成 Slaney，这里会失败并提醒他
        训练产物会变、需要重新训练）
     2. htk=True 与 librosa 逐位一致（RMVPE 官方权重依赖这一支）

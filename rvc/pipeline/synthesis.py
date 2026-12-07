@@ -62,17 +62,27 @@ def infer_synth_audio(
     return run_cuda_graph(synthesizer, graph_key, call, *tensor_inputs)
 
 
-def formant_frames(formant_factor: float, return_length: int) -> tuple[int, float]:
-    """formant 因子 → (合成器输出帧数, 量化后的有效共振峰比例)。
+def quantize_formant_frames(return_length: int, formant_factor: float) -> int:
+    """formant 因子 → 合成器帧数（最近整数，最小 1 帧）。
 
-    合成器按 `ceil(return_length·factor)` 帧合成、再重采样回 `return_length`
-    帧：帧率变了、时长没变，共振峰随比例移动而音高不变。取整使有效分辨率
-    为 1/return_length 帧——一个整数帧数对应一张 CUDA Graph。
+    帧数只能取整，所以实际生效的比例是 n/return_length：分辨率 1/return_length
+    是"可变速率（varispeed）式共振峰搬移"的固有代价——内部拉伸比例必须与输出
+    重采样严格相等，否则音高和时长都会跟着偏，不存在更细的连续档位。
 
-    两个返回值必须来自同一次算术：帧数与重采样比例各算一遍（一处 ceil、
-    一处用原始 factor）会让输出长度与重采样核错位。
+    用四舍五入而非向上取整：向上取整会让 (−1/L, 0] 这一段完全无效，滑条中性点
+    两侧的误差也不对称。
     """
-    frames = max(1, int(math.ceil(return_length * formant_factor)))
+    return max(1, int(math.floor(return_length * formant_factor + 0.5)))
+
+
+def formant_frames(formant_factor: float, return_length: int) -> tuple[int, float]:
+    """formant 因子 → (合成器输出帧数, 有效共振峰比例)。
+
+    合成器按 n 帧合成、再重采样回 `return_length` 帧：帧率变了、时长没变，
+    共振峰随比例移动而音高不变。两个返回值必须来自同一次算术——帧数与重采样
+    比例各算一遍会让输出长度与重采样核错位。
+    """
+    frames = quantize_formant_frames(return_length, formant_factor)
     return frames, frames / return_length
 
 

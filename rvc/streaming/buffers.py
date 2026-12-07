@@ -10,7 +10,6 @@
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -78,10 +77,11 @@ def formant_frame_range(return_length: int, formant_min: float,
                         formant_max: float) -> range:
     """formant 量程内会出现的全部合成器帧数（含两端）。
 
-    必须与 `rvc.pipeline.synthesis.formant_frames` 的取整口径一致（ceil 后
-    max(1, …)）：预捕获少覆盖一档，运行中拖到那一档就会在音频回调线程里现场
-    捕获，对听者就是一次断音。
+    取整口径单源在 `rvc.pipeline.synthesis.quantize_formant_frames`：预捕获少
+    覆盖一档，运行中拖到那一档就会在音频回调线程里现场捕获，对听者是一次断音。
     """
-    lo = max(1, int(math.ceil(return_length * 2.0 ** (formant_min / 12.0))))
-    hi = int(math.ceil(return_length * 2.0 ** (formant_max / 12.0)))
+    from rvc.pipeline.synthesis import quantize_formant_frames
+
+    lo = quantize_formant_frames(return_length, 2.0 ** (formant_min / 12.0))
+    hi = quantize_formant_frames(return_length, 2.0 ** (formant_max / 12.0))
     return range(lo, hi + 1)
