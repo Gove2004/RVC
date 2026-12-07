@@ -199,16 +199,18 @@ class _SynthesizerTrnMsBase(nn.Module):
         return_length: int = 0,
         return_length2: int | Tensor | None = None,
         z_noise: Tensor | None = None,
+        exc_noise: Tensor | None = None,
     ) -> tuple:
         """推理 — 统一接口，根据 use_f0 自动处理 pitch/nsff0 参数。
 
         f0 契约：nsff0 必须是 2D (B, L)——SineGen.forward 内部会 unsqueeze(-1)
         升成 3D；传 3D 会在 _f02sine 里报 a(40) vs b(39) 形状错。
-        随机性：z_p 默认用 randn_like 采样、SineGen 的 rand_ini 初相随机，
+        随机性：z_p 默认用 randn_like 采样、SineGen 的激励噪声默认 randn_like，
         因此每次调用（含逐块调用）输出都不同，属刻意行为非 bug。
-        实时链路传 z_noise（预生成的固定噪声场）时 z_p 采样改为确定性：
-        逐块独立采样会让持续/重复内容的渲染咬字随机漂移，固定后内容不变
-        则渲染不变。z_noise 形状必须与 m_p 一致，不匹配时自动退回随机采样。
+        实时链路同时传 z_noise 与 exc_noise（两类确定性噪声场，由 runner 按内容
+        位置滚动）：z_p 采样与激励噪声都变成确定性的，**同一段内容在任何块里渲染
+        结果相同**——这是交叉淡化不产生重影的前提。形状不符时自动退回随机采样
+        （z 场见 _z_sample；激励场见 SineGen.forward）。
         """
         g = self.emb_g(sid).unsqueeze(-1)
 
@@ -243,7 +245,9 @@ class _SynthesizerTrnMsBase(nn.Module):
         if self.use_f0:
             if nsff0 is None:
                 raise ValueError("use_f0 模型要求 nsff0，实际为 None")
-            o = self.dec(z, nsff0, g=g, n_res=return_length2)
+            # noise 走参数（张量）：激励噪声是图输入张量，不能靠图内的 randn_like
+            # ——curand 状态会被固化进图，回放永远得到同一组数（= 静态噪声场）。
+            o = self.dec(z, nsff0, g=g, n_res=return_length2, noise=exc_noise)
         else:
             o = self.dec(z, g=g, n_res=return_length2)
 

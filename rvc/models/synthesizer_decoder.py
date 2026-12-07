@@ -165,12 +165,18 @@ class SineGen(torch.nn.Module):
         sines = torch.sin(2 * np.pi * rad)
         return sines
         
-    def forward(self, f0: Tensor, upp: int) -> tuple[Tensor, Tensor, Tensor]:
-        """sine_tensor, uv = forward(f0)
+    def forward(self, f0: Tensor, upp: int, noise: Tensor | None = None) -> tuple[Tensor, Tensor, Tensor]:
+        """sine_tensor, uv, noise = forward(f0, upp, noise=None)
         input F0: tensor(batchsize=1, length, dim=1)
                   f0 for unvoiced steps should be 0
         output sine_tensor: tensor(batchsize=1, length, dim)
         output uv: tensor(batchsize=1, length, 1)
+
+        noise：可选的**单位正态**噪声场，形状须与 sine_waves 相同。实时链路传入
+        按内容位置滚动的确定性噪声场（见 runner._advance_noise_fields）：
+        - 传 None（训练路径）时行为与原来完全一致（逐次 randn_like）；
+        - 传张量时必须走"图输入"通道，不能在图内 randn_like —— CUDA Graph 会把
+          curand 状态固化，回放永远得到同一组随机数，等价于一个静态噪声场。
         """
         # 训练时不能进 inference_mode：本模块的输出要喂给 SourceModuleHnNSF 里可训练的
         # l_linear，而 inference tensor 不能被 backward 保存——fp32 下直接抛
@@ -189,7 +195,18 @@ class SineGen(torch.nn.Module):
                 uv.transpose(2, 1), scale_factor=float(upp), mode="nearest"
             ).transpose(2, 1)
             noise_amp = uv * self.noise_std + (1 - uv) * self.sine_amp / 3
-            noise = noise_amp * torch.randn_like(sine_waves)
+            if noise is None:
+                noise_src = torch.randn_like(sine_waves)
+            else:
+                # 形状必须是结构性一致；不符说明噪声场与几何脱节（预生成的
+                # 长度公式错了），宁可当场炸掉也不要静默退回随机采样。
+                if noise.shape != sine_waves.shape:
+                    raise ValueError(
+                        f"SineGen: 激励噪声形状 {tuple(noise.shape)} 与 "
+                        f"sine_waves {tuple(sine_waves.shape)} 不一致"
+                    )
+                noise_src = noise
+            noise = noise_amp * noise_src
             sine_waves = sine_waves * uv + noise
         return sine_waves, uv, noise
 
@@ -233,8 +250,8 @@ class SourceModuleHnNSF(torch.nn.Module):
         self.l_linear = torch.nn.Linear(harmonic_num + 1, 1)
         self.l_tanh = torch.nn.Tanh()
 
-    def forward(self, x: Tensor, upp: int = 1) -> tuple[Tensor, None, None]:
-        sine_wavs, uv, _ = self.l_sin_gen(x, upp)
+    def forward(self, x: Tensor, upp: int = 1, noise: Tensor | None = None) -> tuple[Tensor, None, None]:
+        sine_wavs, uv, _ = self.l_sin_gen(x, upp, noise=noise)
         sine_wavs = sine_wavs.to(dtype=self.l_linear.weight.dtype)
         sine_merge = self.l_tanh(self.l_linear(sine_wavs))
         return sine_merge, None, None  # noise, uv
@@ -324,10 +341,16 @@ class GeneratorNSF(torch.nn.Module):
         f0: Tensor,
         g: Optional[Tensor] = None,
         n_res: int | Tensor | None = None,
+        noise: Optional[Tensor] = None,
     ) -> Tensor:
         """f0 必须是 2D (B, L)：SineGen 内部 unsqueeze(-1) 成 3D (B, L, 1)，
-        传 3D 输入会在 _f02sine 报 a(40) vs b(39)。"""
-        har_source, noi_source, uv = self.m_source(f0, self.upp)
+        传 3D 输入会在 _f02sine 报 a(40) vs b(39)。
+
+        noise：激励噪声场（单位正态，未拉伸域），形状 (1, length*upp, 1)。
+        长度对应**未拉伸**的 return_length 帧——stretching（n_res）发生在
+        SineGen 之后，所以它不随 formant 档位变化。
+        """
+        har_source, noi_source, uv = self.m_source(f0, self.upp, noise=noise)
         har_source = har_source.transpose(1, 2)
         if n_res is not None:
             n = int(n_res) if isinstance(n_res, torch.Tensor) else n_res
