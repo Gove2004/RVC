@@ -35,6 +35,7 @@ class ModeToggle(QWidget):
         lay.setSpacing(0)
         self._mode = "stop"
         self._buttons: dict[str, QPushButton] = {}
+        self._tips: dict[str, str] = {}
         # 各段圆角 QSS 模板（首段圆左、末段圆右、中段直角——一体滑轨观感）
         self._radii_tmpls: dict[str, str] = {}
         for i, (mode, text, tip) in enumerate(self.SEGMENTS):
@@ -45,6 +46,7 @@ class ModeToggle(QWidget):
             b.clicked.connect(lambda checked=False, m=mode: self._on_clicked(m))
             lay.addWidget(b)
             self._buttons[mode] = b
+            self._tips[mode] = tip
             if i == 0:
                 tmpl = "border-top-left-radius: {r}px; border-bottom-left-radius: {r}px;"
             elif i == len(self.SEGMENTS) - 1:
@@ -65,6 +67,9 @@ class ModeToggle(QWidget):
         self._mode = mode
         loading = mode == "loading"
         self._buttons["convert"].setText("载入" if loading else "变声")
+        self._buttons["convert"].setToolTip(
+            "正在载入模型（可点「原声」放弃加载直接出声，或点「停止」取消）"
+            if loading else self._tips["convert"])
         for m, b in self._buttons.items():
             checked = m == mode
             b.setChecked(checked)
