@@ -42,6 +42,7 @@
 | 续训 lr 不多衰减 | `test_train_pipeline_contracts.py::TestLrScheduleAcrossResume` | [training.md](training.md) |
 | scaler 状态进 checkpoint | `test_train_pipeline_contracts.py::TestGradScalerStateSurvivesResume` | [training.md](training.md) |
 | SineGen 可训练 | `test_train_pipeline_contracts.py::TestSineGenStaysTrainable` | [training.md](training.md) |
+| 正弦相位 fp32 精度 | `test_train_pipeline_contracts.py::TestSineGenPhasePrecision` | [realtime-pipeline.md](realtime-pipeline.md) |
 | worker 恒 spawn | `test_train_dataset.py::test_workers_always_use_spawn` | [training.md](training.md) |
 | HuBERT 复刻逐位等价 | `test_hubert_replica.py` | [assets.md](assets.md) |
 | 变体白名单/接线 | `test_hubert_variant.py` | [training.md](training.md) |

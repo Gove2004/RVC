@@ -39,18 +39,25 @@ class SineGen(torch.nn.Module):
     def _f02sine(self, f0: Tensor, upp: int, phase0: Tensor | None = None) -> Tensor:
         """f0 (B, L, 1) → 正弦 (B, L·upp, 1)。
 
+        相位全程用 fp32 算，最后按输入 dtype 落地：逐样本相位在一帧内能到几个
+        周期，fp16 的 ulp 在那里是 0.004 量级，实测正弦与 fp32 参考的 SNR 只有
+        16–30dB（max|Δ| 达 0.27）。训练是 fp32，模型学到的是干净源，所以不能
+        在图里用 fp16 攒相位。
+
         相位累加从本块 f0 的第 0 帧起算，等于把窗口起点当相位零点；phase0 是
         跨块累加的绝对相位（单位周），加上后同一内容时间的相位才恒定。
         """
+        dtype = f0.dtype
+        f0 = f0.float()
         a = torch.arange(1, upp + 1, dtype=f0.dtype, device=f0.device)
         rad = f0 / self.sampling_rate * a
-        rad2 = torch.fmod(rad[:, :-1, -1:].float() + 0.5, 1.0) - 0.5
-        rad_acc = rad2.cumsum(dim=1).fmod(1.0).to(f0)
+        rad2 = torch.fmod(rad[:, :-1, -1:] + 0.5, 1.0) - 0.5
+        rad_acc = rad2.cumsum(dim=1).fmod(1.0)
         rad += F.pad(rad_acc, (0, 0, 1, 0), mode="constant")
         rad = rad.reshape(f0.shape[0], -1, 1)
         if phase0 is not None:
-            rad = rad + phase0
-        return torch.sin(2 * np.pi * rad)
+            rad = rad + phase0.float()
+        return torch.sin(2 * np.pi * rad).to(dtype)
 
     def forward(
         self,

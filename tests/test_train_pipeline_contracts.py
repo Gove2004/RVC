@@ -325,6 +325,26 @@ class TestSineGenStaysTrainable(unittest.TestCase):
                         "推理侧仍要拿到 inference tensor，否则丢性能")
 
 
+class TestSineGenPhasePrecision(unittest.TestCase):
+    """正弦相位必须在 fp32 里算，不能跟着 f0 的 dtype 掉进 fp16。
+
+    fp16 里逐样本相位（一帧内可达几个周期）的 ulp 是 0.004 量级，实测正弦与
+    fp32 参考的 SNR 只有 16–30dB（max|Δ| 0.27）。训练是 fp32，模型学到的源是
+    干净的，推理侧不能给它换一个带相位噪声的源。
+    """
+
+    def test_fp16_input_matches_fp32_reference(self):
+        from rvc.models.synthesizer_decoder import SineGen
+
+        gen = SineGen(40000)
+        f0 = torch.full((1, 16), 428.0)
+        zeros = torch.zeros(1, 16 * 400, 1)
+        ref = gen(f0, 400, noise=zeros)[0]
+        got = gen(f0.half(), 400, noise=zeros)[0].float()
+        self.assertLess(float((got - ref).abs().max()), 1e-3,
+                        "fp16 输入下正弦与 fp32 参考差过大——相位计算掉回 fp16 了")
+
+
 class TestHubertCacheEviction(unittest.TestCase):
     """训练侧 HuBERT 缓存用 LRUCache：写入方法是 insert，返回被淘汰值作回收钩子。
 
