@@ -6,7 +6,7 @@
 麦克风 → AudioStream(固定块回调) → Runner.process_block
   ├─ stage_preprocess   work 缓冲滚动 + work_sr→16k 重采样（只写当前块）
   ├─ stage_features     HuBERT 全窗特征（50fps）；F0 原始提取在 side stream 异步启动
-  ├─ stage_f0           F0 同步/截断 + 音域映射/中值滤波/离散化 + 特征 ×2 上采样(100fps)
+  ├─ stage_f0           F0 同步/截断 + 清音插值/音域映射/离散化 + 特征 ×2 上采样(100fps)
   ├─ stage_synthesis    合成器推理（确定性噪声场）→ 模型率→work_sr 重采样 → formant → 长度对齐
   └─ stage_output       RMS 响度混合 → SOLA 拼接 → 音量钳制 → 硬件输出（主 + 可选副）
 ```
@@ -154,6 +154,15 @@ skip_head=250、return_length=16：
     场已被推进）。
   - 契约锁在 `tests/test_noise_field_roll.py`（滚动语义/步长/乒乓/轴）与
     `tests/test_noise_z_shape.py`（形状推导）。`upp = prod(upsample_rates)`。
+- **F0 后处理口径 = 上游 RVC**：清音帧用邻帧线性插值补上（`f0[uv] = np.interp(...)`），
+  再做音域映射与离散化。模型是用上游训练流程出的，它的连续 F0 里从来没有 0；
+  推理侧若保留 0，`SineGen` 会在这些帧上播 1/3 幅度的宽带噪声 + 无正弦，属分布外
+  激励。契约锁在 `test_pitch_map.py::TestInterpolateUnvoiced`（与 `np.interp` 逐值对照）。
+- **formant 是可变速率式搬移，分辨率 1/return_length 是结构性代价**：内部拉伸帧数
+  `n` 必须与输出重采样比例严格相等（`n/return_length`），否则音高和时长都会跟着偏；
+  `n` 只能取整，所以滑条再怎么细分也只有 `n` 个可听档位（`quantize_formant_frames`
+  用四舍五入让中性点精确落在 1.0，量化误差两侧对称）。预捕获量程必须用同一个函数
+  枚举（`buffers.formant_frame_range`），少一档就会在回调线程现场捕获。
 - **调 formant 不能动 pitchf**：decoder 里 `n_res` 的 interpolate 已把时长拉伸的降频
   抵掉；再乘一次比例音高会被抬一遍（实测 +2.5 档 396Hz→460Hz）。`pitchf` 原样进
   合成器，实测三档输出基频一致（396.04Hz）、频谱质心随档位移动（1173→1378/1031Hz）。
