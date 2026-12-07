@@ -154,10 +154,12 @@ skip_head=250、return_length=16：
     场已被推进）。
   - 契约锁在 `tests/test_noise_field_roll.py`（滚动语义/步长/乒乓/轴）与
     `tests/test_noise_z_shape.py`（形状推导）。`upp = prod(upsample_rates)`。
-- **F0 后处理口径 = 上游 RVC**：清音帧用邻帧线性插值补上（`f0[uv] = np.interp(...)`），
-  再做音域映射与离散化。模型是用上游训练流程出的，它的连续 F0 里从来没有 0；
-  推理侧若保留 0，`SineGen` 会在这些帧上播 1/3 幅度的宽带噪声 + 无正弦，属分布外
-  激励。契约锁在 `test_pitch_map.py::TestInterpolateUnvoiced`（与 `np.interp` 逐值对照）。
+- **F0 后处理 = 音域映射 → 因果中值滤波 → 离散化，清音帧全程保持 0**：`SineGen`
+  靠 `f0 == 0` 切到噪声激励（`uv=0` 时不发正弦、放 1/3 幅度宽带噪声），所以清音帧
+  一旦被填成插值就是"擦音变正弦"。上游训练提取用 `np.interp` 把清音帧插成邻帧值，
+  这里刻意不跟：实测清音帧占比从 ~20% 掉到 0，擦音段 200–900Hz 谐波能量 +42%，
+  听感是说话里多出一条抹平的音。训练侧提取调用**同一个** `median_filter_f0`，
+  两侧口径只有一份（`F0_PIPELINE_VERSION` 负责让旧产物重算）。
 - **formant 是可变速率式搬移，分辨率 1/return_length 是结构性代价**：内部拉伸帧数
   `n` 必须与输出重采样比例严格相等（`n/return_length`），否则音高和时长都会跟着偏；
   `n` 只能取整，所以滑条再怎么细分也只有 `n` 个可听档位（`quantize_formant_frames`

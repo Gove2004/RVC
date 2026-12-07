@@ -44,18 +44,16 @@
   跑 1200 频点逐值比对（`tests/test_pitch_map.py::TestCoarseF0MatchesUpstream`）。
   bin 错位不会明显跑调，只会让 `enc_p` 收到训练时没见过的条件 ⇒ 咬字/音色发闷、
   极难归因。
-- **F0 后处理两侧同口径（上游 RVC 口径）**：连续 F0 的**清音帧先用邻帧线性插值
-  补上**（`f0[uv] = np.interp(...)`），再离散化。训练侧 `train/extract_f0.py` 与
-  推理侧 `pipeline/pitch/extractor.py:postprocess_f0` 都走这一步，模型见过的连续
-  F0 里从来没有 0，`SineGen` 的激励源因此恒为有声。
-  两侧唯一的差别是推理侧多一层**音域映射**（用户功能，训练侧没有对应行为；它只在
-  半音尺度上做线性缩放，产出的值仍在训练见过的 bin 范围内）。
+- **F0 后处理两侧同口径，清音帧保持 0**：训练侧 `train/extract_f0.py` 与推理侧
+  `pipeline/pitch/extractor.py:postprocess_f0` 都走「因果中值滤波 → 离散化」，
+  清音帧不插值。上游训练提取用 `np.interp` 把清音帧插成邻帧值，本项目刻意不跟：
+  `SineGen` 靠 `f0 == 0` 切噪声激励，插值会把擦音/停顿变成正弦（实测清音帧占比
+  ~20%→0、擦音低频谐波 +42%，见 [measurements.md](measurements.md)）。
+  现存模型出自上游训练流程，它们的清音帧在训练时是插值过的——这是已知的口径差异，
+  以实听结果为准（保留 0 更好）。
   改这条口径必须同步 `F0_PIPELINE_VERSION`（`train/extract_f0.py`）：版本不符时旧
   npy 会被整体重算，否则新旧口径的特征会静默混在一起——两种文件大小/形状完全相同，
   光看文件发现不了。
-- **现存模型都出自上游训练流程**（`E:\Projects\Git\Retrieval-based-Voice-Conversion-WebUI`），
-  不是本仓库训练框架训的。所以推理侧的 F0 口径以上游为准，而不是以本仓库训练侧
-  历史行为为准；本仓库训练侧现在也对齐到上游，两条来源才一致。
 - **固定噪声场 `state.noise_z`**：形状不符当场报错（契约见
   [realtime-pipeline.md](realtime-pipeline.md)），锁在 `tests/test_noise_z_shape.py`。
 - **`SineGen.forward` 用 `not torch.is_grad_enabled()` 而非无条件 `inference_mode()`**：

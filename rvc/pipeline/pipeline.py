@@ -123,7 +123,7 @@ class InferencePipeline:
 
         先 upsample HuBERT 特征得到实际长度，再让 F0 对齐到这个长度（F0 的
         原始提取已在 extract_features 末尾于 side stream 上启动，这里只等它完成）。
-        F0 后处理（清音插值 + 音域映射 + 离散化）。
+        F0 后处理（音域映射 + 中值滤波 + 离散化）。
 
         Args:
             feats: HuBERT 特征 (1, T, 768)，50fps
@@ -142,7 +142,7 @@ class InferencePipeline:
         # 同步 F0 side stream，截断到 p_len
         self._sync_f0_parallel(ctx)
 
-        # F0 后处理（清音插值 + 音域映射 + 离散化）
+        # F0 后处理（音域映射 + 中值滤波 + 离散化）
         pitch, pitchf = self._stage_postprocess_f0(ctx)
 
         return pitch, pitchf, feats
@@ -224,7 +224,7 @@ class InferencePipeline:
         # 对齐到 p_len 帧，分两种情形（由 F0 提取器是否用尾部窗口决定）：
         # - 整段窗口（f0 帧数 >= p_len）：取**前** p_len 帧——F0 与特征缓冲左对齐。
         # - 尾窗（f0 帧数 < p_len，见 FCPE_TAIL_WINDOW_SEC）：F0 只覆盖缓冲末端，
-        #   必须**右对齐**——左补零到 p_len。清音插值只取邻帧，前段补零不会影响
+        #   必须**右对齐**——左补零到 p_len。清音帧恒为 0、滤波只取邻帧，前段补零不会影响
         #   合成器实际取用的尾部帧。
         n = f0_raw.shape[0]
         if n >= p_len:
@@ -238,7 +238,7 @@ class InferencePipeline:
         ctx._f0_raw_untruncated = None
 
     def _stage_postprocess_f0(self, ctx: InferenceContext):
-        """F0 后处理（清音插值 + 音域映射 + 离散化）。
+        """F0 后处理（音域映射 + 中值滤波 + 离散化）。
 
         pitchf 原样返回：formant 的比例补偿由合成器的 n_res 插值负责。
 

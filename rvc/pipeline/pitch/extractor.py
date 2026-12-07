@@ -1,7 +1,9 @@
 """F0 提取器抽象层 — 统一 RMVPE 和 FCPE 的接口。
 
-后处理流程（与上游 RVC 的训练/推理口径一致）：
-  原始 F0 → 清音插值 → 音域映射（半音尺度）→ 离散化
+后处理流程：原始 F0 → 音域映射（半音尺度）→ 因果中值滤波 → 离散化。
+清音帧保持 0（不插值）：`SineGen` 靠它切到噪声激励，插值会把擦音/停顿变成
+有声的正弦激励（实测清音帧占比从 ~20% 掉到 0，输出低频谐波能量 +40%）。
+训练侧提取走同一套后处理，两侧口径只有一份。
 """
 import contextlib
 import gc
@@ -17,7 +19,7 @@ from rvc.core.errors import F0ExtractionError
 from rvc.pipeline.pitch.fcpe_mel import FCPEMelExtractor
 from rvc.pipeline.pitch.postprocess import (
     apply_pitch_map,
-    interpolate_unvoiced,
+    median_filter_f0,
     normalize_f0_to_coarse,
 )
 from rvc.runtime.graph import clear_cuda_graph_cache, cuda_graph_enabled, run_cuda_graph
@@ -82,9 +84,8 @@ def _suppress_torchfcpe_output():
 def postprocess_f0(f0, device, config=None) -> tuple[torch.Tensor, torch.Tensor]:
     """把提取器原始 F0 统一后处理为 (pitch_coarse, pitchf)。
 
-    流程：清音插值 → 音域映射（半音尺度）→ 离散化。
-    清音插值必须最先做：上游模型训练的连续 F0 里没有 0（见
-    `postprocess.interpolate_unvoiced`），推理侧要保持同一口径。
+    流程：音域映射（半音尺度）→ 因果中值滤波 → 离散化。
+    清音帧（0）经映射与滤波后仍是 0，`SineGen` 据此切到噪声激励。
 
     Args:
         f0: 原始连续 F0（可能是 np.ndarray 或 tensor，Hz）
@@ -92,7 +93,7 @@ def postprocess_f0(f0, device, config=None) -> tuple[torch.Tensor, torch.Tensor]
         config: InferenceParams（含 pitch_map_* 音域映射参数）
 
     Returns:
-        (pitch_coarse, pitchf): 离散 pitch、连续 pitch（插值+映射后）
+        (pitch_coarse, pitchf): 离散 pitch、连续 pitch（映射+滤波后）
     """
     if config is None:
         from rvc.core.config import InferenceParams
@@ -100,8 +101,6 @@ def postprocess_f0(f0, device, config=None) -> tuple[torch.Tensor, torch.Tensor]
     if not torch.is_tensor(f0):
         f0 = torch.from_numpy(f0)
     f0 = f0.float().to(device).squeeze()
-
-    f0 = interpolate_unvoiced(f0)
 
     # 音域映射（半音尺度，始终生效）
     f0 = apply_pitch_map(
@@ -111,6 +110,9 @@ def postprocess_f0(f0, device, config=None) -> tuple[torch.Tensor, torch.Tensor]
         config.voice.pitch_map_dst_min,
         config.voice.pitch_map_dst_max,
     )
+
+    # 因果中值滤波（kernel=3）：消除孤立误判帧，减少气声和抖动
+    f0 = median_filter_f0(f0, kernel=3)
 
     return normalize_f0_to_coarse(f0), f0
 
@@ -261,7 +263,7 @@ class FCPEExtractor(F0Extractor):
         from rvc.core.config import InferenceParams
         params = self.config or InferenceParams()
 
-        # F0 参考窗与 HuBERT 的上下文窗无关：F0 网络是局部感受野，清音插值只用邻帧，
+        # F0 参考窗与 HuBERT 的上下文窗无关：F0 网络是局部感受野，清音帧恒为 0，
         # 而最终只有 p_len 末尾的 return_length 帧进合成器——前段 F0 永远用不上，
         # 算它纯属浪费。
         #
