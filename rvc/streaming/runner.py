@@ -124,7 +124,7 @@ class InferenceRunner:
             state.resampler_model_to_work = None
 
         # z_p 固定噪声场（须在 CUDA Graph 捕获前预生成，形状精确等于 m_p）
-        self._init_noise_z()
+        self._init_deterministic_fields()
 
         # 效果器（RMS + SOLA）；sola_buffer_samples 已在上面统一计算（单源）
         self.effects.setup(
@@ -132,10 +132,10 @@ class InferenceRunner:
             state.sola_search_samples, state.device,
         )
 
-    def _init_noise_z(self) -> None:
-        """预生成两类确定性噪声场：z_p 后验噪声、NSF 激励噪声。
+    def _init_deterministic_fields(self) -> None:
+        """预生成所有确定性场：z_p 后验噪声、NSF 激励噪声、谐波源绝对相位。
 
-        两者的形状都必须精确（见各处注释）：z 场形状与 m_p 严格相等，激励场
+        形状都必须精确（见各处注释）：z 场形状与 m_p 严格相等，激励场
         长度 = return_length · upp（SineGen 收到的是**未拉伸**的 return_length 帧）。
         """
         state = self.state
@@ -170,16 +170,24 @@ class InferenceRunner:
                     1, n_exc, 1, device=state.device, dtype=dtype)
                 state.exc_noise_scratch = torch.empty_like(state.exc_noise)
                 state.exc_noise_upp = upp
+                # 谐波源绝对相位：从 0 起累加，每块推进"已滚出窗口"的帧相位增量
+                state.sine_phase0 = torch.zeros(
+                    1, 1, 1, device=state.device, dtype=dtype)
+                state.sine_upp = upp
             else:
                 state.exc_noise = None
                 state.exc_noise_scratch = None
                 state.exc_noise_upp = 0
+                state.sine_phase0 = None
+                state.sine_upp = 0
         else:
             state.noise_z = None
             state.noise_z_scratch = None
             state.exc_noise = None
             state.exc_noise_scratch = None
             state.exc_noise_upp = 0
+            state.sine_phase0 = None
+            state.sine_upp = 0
 
     def _advance_noise_fields(self) -> None:
         """让两类噪声场随缓冲内容前进（内容 ↔ 噪声样本逐一绑定）。
@@ -282,6 +290,32 @@ class InferenceRunner:
         finally:
             state.formant_factor = saved
 
+    def _advance_sine_phase(self, pitchf) -> None:
+        """推进谐波源绝对相位：加上「已滚出窗口」的 adv 帧的相位增量。
+
+        SineGen 内部的相位累加从本块 f0 序列的第 0 帧起算（= 把窗口起点当相位零点），
+        所以同一段内容在不同块里起始相位不同。这里维护跨块累加的绝对相位：
+        本块的窗口起点相对下一块已经前进 adv 帧，故相位增量 = Σ(f0·upp/sr)（周），
+        取模 1 保持有界。累加与推进都用同一口径，因此**同一绝对内容位置的相位
+        在相邻块里是连续且相等的**，交叉淡化不再混两个相位不同的波形。
+
+        `pitchf` 传入的是整窗后处理后的连续 F0（(1, p_len)），首 adv 帧正是
+        「被下一块窗口起点跨过」的那几帧。
+        """
+        state = self.state
+        phase = state.sine_phase0
+        if phase is None or pitchf is None or state.sine_upp <= 0 or not state.samples_per_centis:
+            return
+        adv = max(1, int(state.block_samples // state.samples_per_centis))
+        head = int(state.skip_head)
+        seg = pitchf[:, head:head + adv]
+        if seg.numel() == 0:
+            return
+        # 先在 fp32 里算增量，再落回场的 dtype：一帧的周期数 = f0·upp/sr，
+        # adv 帧求和后取小数部分（mod 1）——与 SineGen 内部的 cumsum+fmod 同口径
+        cycles = (seg.float().sum() * (float(state.sine_upp) / float(state.model_sr))).to(phase.dtype)
+        phase.add_(cycles).fmod_(1.0)
+
     def reset_buffers(self) -> None:
         """重置所有缓冲区（warmup/预捕获后调用，避免静音数据污染）。
 
@@ -298,6 +332,8 @@ class InferenceRunner:
             field = getattr(state, name)
             if field is not None:
                 field.normal_()
+        if state.sine_phase0 is not None:
+            state.sine_phase0.zero_()
 
     def reset_error_state(self) -> None:
         self.state.reset_error_state()
@@ -358,6 +394,8 @@ class InferenceRunner:
 
             # ── stage_synthesis：合成器推理 + 模型→工作采样率重采样 ──
             infer = self.pipeline.synthesize_audio(feats, pitch, pitchf)
+            # 相位场前进：下一块窗口起点跨过的正是本块 F0 的前 adv 帧
+            self._advance_sine_phase(pitchf)
             # 模型采样率 → 工作采样率 重采样（如果需要）
             if state.resampler_model_to_work:
                 infer = state.resampler_model_to_work(infer)

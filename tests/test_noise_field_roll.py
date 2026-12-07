@@ -137,7 +137,7 @@ class TestNoiseFieldShapes(unittest.TestCase):
         st.input_wav_16k = torch.zeros(160 * (100000 + 6400) // 400)   # 16k 缓冲
         runner = InferenceRunner.__new__(InferenceRunner)
         runner.state = st
-        runner._init_noise_z()
+        runner._init_deterministic_fields()
         p_len = 2 * (hubert_frame_count(_FakeHubert(), st.input_wav_16k.numel()) + 1)
         return st, p_len
 
@@ -158,6 +158,57 @@ class TestNoiseFieldShapes(unittest.TestCase):
         self.assertEqual(st_nsf.exc_noise_upp, 4)
         st_nof0, _ = self._build(False)
         self.assertIsNone(st_nof0.exc_noise, "无 F0 模型没有谐波源，不该建激励场")
+
+
+class TestSinePhaseAccumulator(unittest.TestCase):
+    """谐波源绝对相位 = 绝对内容时间的函数。
+
+    SineGen 内部相位从「本块 f0 的第 0 帧」起算，等价于把窗口起点当相位零点；
+    缓冲每块左移 adv 帧，同一段内容在不同块里起始相位就不同 —— 交叉淡化会混
+    两个相位不同的波形。绝对相位每块必须前进「已滚出窗口的那 adv 帧」的周期数。
+    """
+
+    def _runner(self, f0_hz=217.0, adv_frames=5, upp=400, sr=40000, p_len=116):
+        st = EngineState(device="cpu")
+        st.samples_per_centis = sr // 100
+        st.block_samples = adv_frames * st.samples_per_centis
+        st.skip_head = 100
+        st.model_sr = sr
+        st.sine_upp = upp
+        st.sine_phase0 = torch.zeros(1, 1, 1)
+        runner = InferenceRunner.__new__(InferenceRunner)
+        runner.state = st
+        pitchf = torch.full((1, p_len), f0_hz)
+        return runner, st, pitchf
+
+    def test_phase_equals_analytic_content_time(self):
+        runner, st, pitchf = self._runner()
+        f0, block_sec = 217.0, 5 * 0.01
+        for n in (1, 2, 7, 13, 40, 101):
+            st.sine_phase0.zero_()             # 从头累加到第 n 块
+            for _ in range(n):
+                runner._advance_sine_phase(pitchf)
+            expected = (f0 * block_sec * n) % 1.0
+            got = float(st.sine_phase0.item())
+            # 相位是环上的量：0.99998 与 0 只差 1.7e-5 周（约 0.01°），必须按环距判等
+            err = abs(got - expected)
+            err = min(err, 1.0 - err)
+            self.assertLess(err, 1e-3,
+                            f"第 {n} 块：相位 {got:.5f} 应等于 f0·t 的小数部分 {expected:.5f}")
+
+    def test_phase_stays_in_unit_interval(self):
+        runner, st, pitchf = self._runner()
+        for _ in range(200):
+            runner._advance_sine_phase(pitchf)
+            v = float(st.sine_phase0.item())
+            self.assertGreaterEqual(v, 0.0)
+            self.assertLess(v, 1.0)
+
+    def test_noop_without_field(self):
+        runner, st, pitchf = self._runner()
+        st.sine_phase0 = None
+        runner._advance_sine_phase(pitchf)     # 不抛
+        self.assertIsNone(st.sine_phase0)
 
 
 class TestSineGenUsesProvidedNoise(unittest.TestCase):

@@ -348,6 +348,7 @@ class InferencePipeline:
             return_length2=ctx.return_length2,
             z_noise=state.noise_z,
             exc_noise=state.exc_noise,
+            sine_phase0=state.sine_phase0,
         )
         return inferred_audio.squeeze(1).float().squeeze()
 

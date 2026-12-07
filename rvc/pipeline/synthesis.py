@@ -39,6 +39,7 @@ def infer_synth_audio(
     return_length2: int,
     z_noise=None,
     exc_noise=None,
+    sine_phase0=None,
 ) -> torch.Tensor:
     """Synthesizer 推理调用，走 CUDA Graph（如果启用）。返回合成音频。
 
@@ -50,15 +51,18 @@ def infer_synth_audio(
 
     z_noise / exc_noise 都是**确定性噪声场**（按内容位置滚动，见 runner）：
     作为图输入逐块 copy_ 更新，因此图回放不会把它们固化成"每块同一组随机数"。
+    sine_phase0 同理：谐波源的**绝对相位**（绝对内容时间的函数），让同一段内容在
+    相邻块里相位连续，否则交叉淡化混的是两个相位不同的波形。
     """
     tail = (skip_head, return_length, return_length2)
 
-    # exc_noise 只对 NSF（use_f0）路径有意义：非 F0 解码器没有谐波/噪声源。
-    # 它由 runner 与 z_noise 一并维护，单独传入属调用错误。
-    if exc_noise is not None and z_noise is None:
-        raise ValueError("exc_noise 需要与 z_noise 一并提供（两者由 runner 同步滚动）")
+    # exc_noise / sine_phase0 只对 NSF（use_f0）路径有意义：非 F0 解码器没有
+    # 谐波/噪声源。三者由 runner 一并维护，缺 z_noise 时单独出现属调用错误。
+    if (exc_noise is not None or sine_phase0 is not None) and z_noise is None:
+        raise ValueError("exc_noise/sine_phase0 需要与 z_noise 一并提供（由 runner 同步维护）")
     if not use_f0:
         exc_noise = None
+        sine_phase0 = None
 
     # return_length2 必须加入 graph_key：它通过闭包捕获编译进 CUDA Graph，
     # 不同 formant 因子对应不同 return_length2，若共用 key 会错误命中旧图导致输出长度错误、爆音卡顿。
@@ -71,6 +75,8 @@ def infer_synth_audio(
         rl2_suffix += "-dz"
     if exc_noise is not None:
         rl2_suffix += "-dn"
+    if sine_phase0 is not None:
+        rl2_suffix += "-ph"
     if use_f0:
         pitch, pitchf = cast_pitch_tensors(pitch, pitchf, is_half)
         graph_key = f"synth-f0{rl2_suffix}"
@@ -79,11 +85,14 @@ def infer_synth_audio(
             tensor_inputs += (z_noise,)
         if exc_noise is not None:
             tensor_inputs += (exc_noise,)
+        if sine_phase0 is not None:
+            tensor_inputs += (sine_phase0,)
 
-        def call(feats_, p_len_t_, pitch_, pitchf_, sid_, z_noise_=None, exc_noise_=None):
+        def call(feats_, p_len_t_, pitch_, pitchf_, sid_,
+                 z_noise_=None, exc_noise_=None, phase0_=None):
             return synthesizer.infer(
                 feats_, p_len_t_, pitch_, pitchf_, sid_, *tail,
-                z_noise=z_noise_, exc_noise=exc_noise_)[0]
+                z_noise=z_noise_, exc_noise=exc_noise_, phase0=phase0_)[0]
     else:
         graph_key = f"synth-no-f0{rl2_suffix}"
         tensor_inputs = (feats, p_len_t, sid)
