@@ -65,8 +65,8 @@ def train_config_path(sr: str | int | None = None) -> Path:
     """按采样率返回训练配置路径。
 
     显式给 sr 时**必须**命中对应配置：40k 请求落到 48k 文件会让 hop_length/betas
-    等底参整体错配（频谱与波形错位，收敛劣化且无告警），故缺失直接 raise 而非
-    静默回退。sr 缺省（未指定）时才回退默认 48k。
+    等底参整体错配（频谱与波形错位，收敛劣化且无告警），故缺失直接 raise。
+    sr 缺省（未指定）时取默认 48k 配置。
     """
     if sr is not None:
         parsed = parse_sr(sr)

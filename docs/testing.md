@@ -31,7 +31,9 @@
 | 原子写 + 退避重试 | `test_atomic.py` | [training.md](training.md) |
 | 离散 pitch bin 对齐上游 | `test_pitch_map.py::TestCoarseF0MatchesUpstream`（1200 频点逐值） | [training.md](training.md) |
 | 固定噪声场形状 | `test_noise_z_shape.py` | [realtime-pipeline.md](realtime-pipeline.md) |
-| 噪声场随内容滚动（z/激励） | `test_noise_field_roll.py` | [realtime-pipeline.md](realtime-pipeline.md) |
+| 噪声场随内容滚动（z/激励/相位） | `test_noise_field_roll.py` | [realtime-pipeline.md](realtime-pipeline.md) |
+| 只接受带 F0 的模型 | `test_state_dict_keys.py::TestOnlyF0ModelsAccepted` | [architecture.md](architecture.md) |
+| 音域映射无效参数必须报错 | `test_pitch_map.py::TestApplyPitchMap::test_invalid_params_raise` | [realtime-pipeline.md](realtime-pipeline.md) |
 | GradScaler 初始倍率 | `test_train_pipeline_contracts.py::TestGradScalerInitScale` | [training.md](training.md) |
 | 续训 lr 不多衰减 | `test_train_pipeline_contracts.py::TestLrScheduleAcrossResume` | [training.md](training.md) |
 | scaler 状态进 checkpoint | `test_train_pipeline_contracts.py::TestGradScalerStateSurvivesResume` | [training.md](training.md) |
@@ -52,15 +54,13 @@
 - **覆盖不到「必崩缺陷」那一层**：真实模型端到端、GUI 实机启动、训练全链路。
   端到端验证脚本没有存档，验训练按 [training.md](training.md) 协作口径重建最小链路
   （合成素材 → 预处理 → F0 → 特征 → filelist → 2 epoch → 导出 → 续训）。
-- GUI 离屏构造限制系历史 DSH 沙箱实测（当前已不再使用 DSH，仅历史参考，见
-  [gui.md](gui.md)）；启动类验证靠用户实机，其余用 `MainWindow.__new__` 桩。
+- GUI 离屏构造有限制（`QGuiApplication`/`QApplication` 未建时部分控件不可用），
+  启动类验证靠用户实机，其余用 `MainWindow.__new__` 桩。
 
 ## 环境性失败签名（别当代码回归）
 
-- **历史 DSH 沙箱环境签名（当前已不再使用 DSH，仅历史参考）**：大面积 error 且集中
-  在 atomic/config 类 ⇒ 多半是 `tempfile` 落到不可写的每会话 `%TEMP%`
-  （其时为 `...\Temp\dsh-*`）。`tests/` 全部走 `tempfile`，该目录不可写时所有用临时
-  目录的用例一起炸，真实被测代码一行没动。**当前环境若出现同类签名，先查 `%TEMP%`
-  可写性**，绕开验证：把 `TEMP`/`TMP` 指到工作区内再跑。详见
-  [conventions.md](conventions.md) 沙箱完整性级别小节。
+- **大面积 error 且集中在 atomic/config/checkpoint 类** ⇒ 多半是 `tempfile` 落到
+  不可写的 `%TEMP%`：`tests/` 全走 `tempfile`，该目录不可写时所有用临时目录的用例
+  一起炸，被测代码一行没动。**先查 `%TEMP%` 可写性**，绕开验证：把 `TEMP`/`TMP`
+  指到可写目录再跑。详见 [conventions.md](conventions.md)。
 - 递归 grep 整个仓库会因 `.venv` 挂住，用 Grep 工具并限定路径。

@@ -2,28 +2,23 @@
 
 同一组参数有两种键名：
 
-- 旧版 ``torch.nn.utils.weight_norm``：``<layer>.weight_g``（模长）/ ``<layer>.weight_v``（方向）
-- 新版 ``torch.nn.utils.parametrize``：``<layer>.parametrizations.weight.original0`` /
-  ``<layer>.parametrizations.weight.original1``
+- ``legacy``：``<layer>.weight_g``（模长）/ ``<layer>.weight_v``（方向）
+- ``parametrized``：``<layer>.parametrizations.weight.original0`` / ``original1``
 
-上游 RVC 导出的模型与官方预训练资产都是旧版命名，本项目模块统一用
-``parametrizations.weight_norm``。
+上游 RVC 导出的模型与官方预训练资产用 legacy，本项目模块统一用 parametrized。
 
-**加载不需要改写**：``ParametrizationList._load_from_state_dict`` 自带旧键名兼容层，
-``load_state_dict`` 能吃 ``weight_g``/``weight_v`` 并正确落到 ``original0``/``original1``
-（实测 missing/unexpected 均为空、物化权重与源文件一致）。别因为
-``state_dict()`` 里看不到 ``weight_g`` 就以为权重没加载——那是键名比对，
+**加载不需要改写**：``ParametrizationList._load_from_state_dict`` 自带键名映射，
+``load_state_dict`` 能吃 ``weight_g``/``weight_v`` 并正确落到 ``original0/1``。
+别因为 ``state_dict()`` 里看不到 ``weight_g`` 就以为权重没加载——那是键名比对，
 不是加载结果。
 
-**需要改写的是「两份字典互相比对」的场合**，那里没有 torch 兼容层：
+**需要改写的是「两份字典互相比对」的场合**（那里没有 torch 的映射层）：
 
-- ``merge_models``：按裸键名取交集来加权平均。一个旧命名文件 + 一个本流程导出的
-  文件会让同一层变成两个不同的键，权重不会平均，合并结果还同时带两套键名，
-  再加载时行为取决于 dict 顺序
-- ``export_model``：落盘统一用旧版命名，与本仓库已有模型文件、上游工具一致
+- ``merge_models``：按裸键名取交集来加权平均，不归一化就会把同一层当成两个键
+- ``export_model``：落盘统一用 legacy 命名，与本仓库已有模型文件、上游工具一致
 
-为什么在 models 层：这是模型状态的命名约定，不涉及推理/训练流程；
-按分层契约 rvc.models(3) 可被 rvc.pipeline(4) 与 rvc.train(5) 依赖。
+放 models 层是因为这是模型状态的命名约定：rvc.models(3) 可被 pipeline(4) 与
+train(5) 依赖。
 """
 from collections import OrderedDict
 
@@ -34,11 +29,9 @@ _PARAM_SUFFIX_V = ".parametrizations.weight.original1"
 
 
 def to_parametrized(state: dict) -> dict:
-    """旧版键名改写为 parametrize 键名；已是新命名的原样返回。
+    """legacy 键名改写为 parametrized；已是 parametrized 的原样返回。
 
-    只用于「两份字典互相比对」的场合（如 merge_models 取交集），
-    加载进模块不需要它——torch 的 ParametrizationList 自带旧键名兼容层。
-
+    只用于「两份字典互相比对」（如 merge_models 取交集）；加载进模块不需要它。
     返回值可能与入参同一个对象（无改写时），调用方不要依赖「总是新字典」。
     """
     out = OrderedDict()
@@ -56,9 +49,9 @@ def to_parametrized(state: dict) -> dict:
 
 
 def to_legacy(state: dict) -> dict:
-    """parametrize 键名改写为旧版键名；已是旧命名的原样返回。
+    """parametrized 键名改写为 legacy；已是 legacy 的原样返回。
 
-    写出时用旧版命名，与本仓库已有的模型文件、上游工具保持一致，
+    写出时用 legacy 命名，与本仓库已有的模型文件、上游工具一致，
     也让 merge_models 能跨来源比较同一层。
     """
     out = OrderedDict()

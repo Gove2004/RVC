@@ -43,7 +43,7 @@ rank 0   rvc/core                      # 配置 / 常量 / 异常（最底层，
 | `rvc/runtime/` | `device.py`（设备管理，`is_half` 硬编码 True）、`graph.py`（CUDA Graph 捕获/重放、图签名、LRU）、`lru.py`（通用 LRU，淘汰回交调用方回收）、`paths.py`（路径单源） |
 | `rvc/dsp/` | `sola.py`（SOLA 时长对齐拼接）、`rms.py`（RMS 音量混合）、`mel.py`（mel 频谱，numpy）、`hz_midi.py`（Hz↔MIDI，torch/numpy 双后端）——纯函数、无 IO 与模型依赖 |
 | `rvc/io/` | `audio_file.py`（ffmpeg 解码加载，`ffmpeg_exe` 显式传参；`locate_ffmpeg` 查找链单源）、`wav_file.py`（WAV 读写/元信息）、`devices.py`（音频设备查询）、`atomic.py`（原子写 + 坏 JSON 备份回退，全仓单源） |
-| `rvc/models/` | `synthesizer.py`（基类 + v2 变体：带 F0 / 无 F0）、`synthesizer_encoder/decoder/flow.py`、`hubert.py`（特征器加载入口）、`hubert_replica.py`（纯 torch HuBERT 复刻，不依赖 transformers）、`rmvpe/` |
+| `rvc/models/` | `synthesizer.py`（v2 合成器：HuBERT 768 + NSF）、`synthesizer_encoder/decoder/flow.py`、`hubert.py`（特征器加载入口）、`hubert_replica.py`（纯 torch HuBERT 复刻，不依赖 transformers）、`rmvpe/` |
 | `rvc/nn/` | `attentions.py`/`modules.py`/`discriminator.py`（原版拷贝）、`vits_blocks.py`（VITS 通用数值块） |
 | `rvc/pipeline/` | `pipeline.py`（管线主体）、`state.py`（引擎状态，含两类按内容滚动的确定性噪声场）、`context.py`、`features.py`（HuBERT 特征）、`synthesis.py`（合成器调用/formant 重采样）、`sessions.py`、`cache.py`、`loader.py` |
 | `rvc/pipeline/pitch/` | `extractor.py`（F0 提取器抽象层，RMVPE/FCPE）、`postprocess.py`（音域映射/中值滤波/归一化；torch 与 numpy 共用**一份**数学实现，后端差异经 `_Ops` 注入） |

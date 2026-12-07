@@ -52,19 +52,18 @@
   相邻观测），所以不是分布外输入，但这属于**估计器后处理只在单侧生效**的口径不一致：
   将来若判定中值滤波是估计器的一部分，必须同时加进训练侧提取并给已提取目录做版本
   标记（否则旧 F0 产物会被静默复用，形成新旧混训）。
-- **固定噪声场 `state.noise_z`**：形状不匹配静默退回 `randn_like`（契约见
+- **固定噪声场 `state.noise_z`**：形状不符当场报错（契约见
   [realtime-pipeline.md](realtime-pipeline.md)），锁在 `tests/test_noise_z_shape.py`。
 - **`SineGen.forward` 用 `not torch.is_grad_enabled()` 而非无条件 `inference_mode()`**：
   否则 fp32 直接抛、fp16 被 autocast 掩盖成静默断链。锁在 `TestSineGenStaysTrainable`。
 - **weight_norm 两套键名**：加载侧有 `ParametrizationList` 兼容层，旧键直接认，
-  **别手写键名改写、更别拿键名比对判断"权重没加载"**（曾据此误判"解码器全是随机
-  初始化"并写进文档——判权重落地要比**值**或看 `missing_keys`/`unexpected_keys`，
-  输出类结论要 A/B 音频兜底）。需要改写的是**两份字典互比**的场合：`merge_models`
-  先 `to_parametrized()`、输出 `to_legacy()`；`export_model` 统一旧版命名。
+  **别手写键名改写、更别拿键名比对判断"权重没加载"**（判权重落地要比**值**或看
+  `missing_keys`/`unexpected_keys`）。需要改写的是**两份字典互比**的场合：
+  `merge_models` 先 `to_parametrized()`、输出 `to_legacy()`；`export_model` 统一用
+  legacy 命名落盘。
 - **`is_half` 语义两侧不同**：推理侧 `runtime/device.py` 硬编码 True（真的 `.half()`）；
   训练侧 `fp16_run` 指「这次训练是否启用混合精度」，合成器权重本来 fp32。
-  训练器**不传 is_half**（合成器基类 `**kwargs` 会吸收它），别照抄推理侧
-  「传 is_half + 构造后显式 .half()」的成对契约。
+  合成器构造函数只接受架构参数，不吸收精度开关。
 - **训练侧 fp32 回退不是死代码**：`rvc/train/cli/envcheck.py` 在算力 < 7.0
   （P40/1080Ti）时把 `use_fp16` 置 False，对 fp32 合成器权重提供真实 fp32 精度，
   **别删**。HuBERT 权重 fp16 存盘的判据见 [assets.md](assets.md)。

@@ -270,10 +270,10 @@ class TestRangeSliderClampInvariant(unittest.TestCase):
 
 
 class TestPitchMapPairSanitised(unittest.TestCase):
-    """加载配置时倒置的音域区间要被收敛，否则 apply_pitch_map 静默失效。
+    """加载配置时倒置的音域区间要被收敛。
 
-    apply_pitch_map 对 src_min >= src_max 或 dst_min >= dst_max 的区间
-    **原样返回**（映射整个失效），而存档是明文 JSON、可被手改。
+    apply_pitch_map 要求下限严格小于上限（否则 raise），而存档是明文 JSON、
+    可被手改，所以加载侧必须先把倒置区间收敛。
     """
 
     def test_sorted_pair_swaps_inverted(self):

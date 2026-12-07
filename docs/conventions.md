@@ -10,10 +10,9 @@
 
 ## git 与工作区安全（血泪经验，务必遵守）
 
-本仓库多次发生 **git 操作导致 gitignore 的大文件从磁盘消失**（`assets/` 下模型、
-ffmpeg 全丢过三次）。
+**git 操作会让 gitignore 的大文件从磁盘消失**（`assets/` 下模型、ffmpeg 都丢过）。
 
-- **禁止** `git add -A`（曾把用户自建未跟踪的 `tools/` 扫进提交）。提交只 add 指定路径。
+- **禁止** `git add -A`：会把未跟踪的 `tools/` 等内容一并扫进提交。提交只 add 指定路径。
 - **禁止** `git mv`，移动文件用文件系统移动。
 - 恢复 tracked 文件用 `git show HEAD:<path> > <path>`（纯读 object、不碰 index、不触发
   工作区重建）。父目录整个消失时先 `mkdir`，重定向不会建目录。
@@ -75,19 +74,18 @@ ffmpeg 全丢过三次）。
 - 递归 grep 整个仓库会因 `.venv` 挂住，用 grep 工具并限定路径。
 - 单测大面积 error 可能是 `%TEMP%` 不可写的环境签名，见 [testing.md](testing.md)。
 
-### 沙箱 ACL / 完整性级别（历史环境：DSH 沙箱，当前已不再使用，仅历史参考）
+### 沙箱 ACL / 完整性级别（排查「权限看似正常却写不进」）
 
-以下条目记录于 DSH 沙箱环境时期；当前环境已不再使用 DSH。若再遇到类似的
-「权限看似正常却写不进」症状，可按此思路排查，但先确认环境是否同类。
+判据与修法：
 
-- 工作区 ACL 曾缺 `WRITE_OWNER`，导致 DSH 沙箱无法 provision、**所有 pwsh 命令失败**
-  而读工具正常。修复脚本见 `diagnose-windows-sandbox-acl` skill，备份在
-  `E:\Projects\Python\dsh-acl-recovery\`。
-- **工作区内「某个子目录写不进去」多半是完整性级别（integrity level）而不是 ACL**：
-  沙箱进程跑在 **Low** 完整性，能写同级或更低的对象，写更高的一律拒绝（错误只是笼统的
-  「访问被拒绝」，ACL 看上去完全正常）。DSH provision 只给**工作区根**打
-  `Mandatory Label\Low Mandatory Level:(OI)(CI)(NW)`，新建子目录会继承，但**此前已存在
-  的子目录不会**——`temp/` 就这样被漏掉过，表现为该目录下建目录/写文件全失败，而根目录
-  与新建目录都正常。判据：`icacls <dir>` 看有没有 `Mandatory Label` 行；修法
-  `icacls <dir> /setintegritylevel "(OI)(CI)LOW"`。**该命令沙箱内必然失败**
+- 工作区 ACL 缺 `WRITE_OWNER` 时，沙箱无法 provision、**所有 pwsh 命令失败**而读工具
+  正常。用 `diagnose-windows-sandbox-acl` skill 一条命令检查并修复（它会逐个核对路径
+  与祖先目录，只修能证明有问题的 ACL）。
+- **「某个子目录写不进去」多半是完整性级别（integrity level）而不是 ACL**：沙箱进程
+  跑在 **Low** 完整性，能写同级或更低的对象，写更高的一律拒绝（错误只是笼统的「访问
+  被拒绝」，ACL 看上去完全正常）。provision 只给**工作区根**打
+  `Mandatory Label\Low Mandatory Level:(OI)(CI)(NW)`，新建子目录会继承，但**已存在的
+  子目录不会**（`temp/` 就是典型），表现为该目录下建目录/写文件全失败，而根目录与
+  新建目录都正常。判据：`icacls <dir>` 看有没有 `Mandatory Label` 行；修法
+  `icacls <dir> /setintegritylevel "(OI)(CI)LOW"`——该命令**沙箱内必然失败**
   （改标记属 write-up），必须提权跑一次。

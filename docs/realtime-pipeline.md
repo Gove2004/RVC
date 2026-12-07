@@ -144,16 +144,14 @@ skip_head=250、return_length=16：
   - 步长按内容算：z 场 `adv` 帧；激励场 `adv·upp` 样本（SineGen 收的是**未拉伸**
     的 `return_length` 帧，stretching 发生在它之后，故不随 formant 档位变）；
     相位增量 = `Σf0·upp/sr`（周）取模 1。
-  - 三者都是**图输入张量**（key 后缀 `-dz` / `-dn` / `-ph`）。激励噪声尤其不能留给
-    图内的 `randn_like`：curand 状态会被固化进图，回放永远得到同一组数。
-  - z 场长度 = `m_p` 的长度 = `p_len - max(skip_head - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)`，
-    **与 `use_f0` 无关**（`infer` 里 flow_head 对两条分支都生效；无 F0 分支曾按 `p_len`
-    生成、多出 flow_head 帧 → `_z_sample` 判形状不符、静默退回随机采样）。
-    `_z_sample` 形状不符时仍退回 `randn_like`，但**首次告警一次**（`logger.warning`，
-    进程级一次性），不再无声失效。激励场形状 `(1, return_length·upp, 1)`，
-    样本轴在 **dim=1**（`SineGen` 的 `(B, T, dim)` 布局）；形状不符在 SineGen 内
-    直接 raise，不静默降级。
-  - `reset_buffers()` 会把两类噪声场重新随机（预热/预捕获跑过多轮，场已被推进）。
+  - 三者都是**图输入张量**，全部必填：形状不符当场 raise，没有静默退回随机采样。
+    激励噪声尤其不能留给图内的 `randn_like`：curand 状态会被固化进图，回放永远
+    得到同一组数。
+  - z 场长度 = `m_p` 的长度 = `p_len - max(skip_head - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)`。
+    激励场形状 `(1, return_length·upp, 1)`，样本轴在 **dim=1**（`SineGen` 的
+    `(B, T, dim)` 布局）。
+  - `reset_buffers()` 会把两类噪声场重新随机、相位归零（预热/预捕获跑过多轮，
+    场已被推进）。
   - 契约锁在 `tests/test_noise_field_roll.py`（滚动语义/步长/乒乓/轴）与
     `tests/test_noise_z_shape.py`（形状推导）。`upp = prod(upsample_rates)`。
 - **调 formant 不能动 pitchf**：decoder 里 `n_res` 的 interpolate 已把时长拉伸的降频

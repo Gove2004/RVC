@@ -43,10 +43,9 @@ _PREWARMED_WARMUP_ITERATIONS = 2
 
 # 驱动层延迟补偿（毫秒）。WASAPI 共享模式下 PortAudio 拿不到「系统混音器 + 声卡
 # 驱动缓冲」的真实深度（硬件时间戳偏小、stream.latency 偏大），只能靠校准值补。
-# 100.0 = 2026-11-09 用 tools/vb_loopback_latency.py 对拍实测的固定开销：往
-# CABLE Input 写一串噪声脉冲、从 CABLE Output 录回，相关峰扣掉写入时刻后，
-# 块时长外还有 ≈100ms 与块长无关的管道（虚拟线驱动 + 系统混音器）。
-# 换输出设备就不成立：走真实声卡时这一项要重新测（未测），或直接改回 0。
+# 100.0 是用 tools/vb_loopback_latency.py 对拍得出的固定开销（虚拟线 + 系统混音器，
+# 与块长无关）：往 CABLE Input 写噪声脉冲、从 CABLE Output 录回，扣掉写入时刻取相关峰。
+# 换输出设备就不成立：走真实声卡时这一项要重新测，或直接改回 0。
 _DRIVER_LATENCY_COMPENSATION_MS = 100.0
 
 
@@ -253,7 +252,7 @@ class VoiceEngine:
                        extra_time):
         """后台预暖：提前捕获图，让首次点击「变声」省去现场捕获的等待。
 
-        纯优化，失败静默（点击路径会正常预热）。用当前配置 anticipated 几何造一个
+        纯优化，失败只告警（点击路径会正常预热）。用当前配置 anticipated 几何造一个
         **临时** runner 跑 warmup + prewarm_formant，把图捕获到共享缓存的模型上；
         不挂 self._runner、不开流、不置 running。点击 setup 命中同签名即纯 replay。
 

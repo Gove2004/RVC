@@ -43,10 +43,9 @@
 
 ## 构造与验证限制
 
-- **GUI 离屏构造限制（历史 DSH 沙箱实测，当前已不再使用 DSH，仅历史参考）**：
-  `QT_QPA_PLATFORM=offscreen` 构造 MainWindow 曾因 PortAudio 在沙箱内挂死
-  （SIGTERM 零输出）。启动类验证仍靠用户实机；其余用
-  `MainWindow.__new__` 桩（测试即如此，见 [testing.md](testing.md)）。
+- **不要用 `QT_QPA_PLATFORM=offscreen` 验证 MainWindow 构造**：PortAudio 初始化会
+  挂死（SIGTERM 零输出）。启动类验证靠用户实机；其余用 `MainWindow.__new__` 桩
+  （测试即如此，见 [testing.md](testing.md)）。
 
 ## Qt / sounddevice 坑（都踩过）
 

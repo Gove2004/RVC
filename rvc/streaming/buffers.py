@@ -1,8 +1,7 @@
 """缓冲区几何与 formant 档位量程 — 纯算术，不碰设备、不分配张量。
 
-从 InferenceRunner.init_processing / prewarm_formant 抽出：这两处的数值契约
-（10ms 对齐、SOLA 重叠上限、HuBERT 帧数换算、预捕获档位覆盖）此前只能靠开流
-实跑验证，抽出后无需 GPU 即可锁住。
+数值契约（10ms 对齐、SOLA 重叠上限、HuBERT 帧数换算、预捕获档位覆盖）在这里
+单源定义，无需 GPU 即可锁住。
 
 两条缓冲的长度口径**不同**，不要合并成一个和式：
 - `work_buffer_samples`（work_sr 域）：只服务输出侧（RMS 参考 + work_sr→16k
@@ -54,10 +53,8 @@ def buffer_geometry(work_sr: int, block_time: float, crossfade_time: float,
     sola_search_samples = zc
     extra_samples = int(np.round(extra_time * work_sr / zc)) * zc
     # 输出侧（RMS 参考 + work_sr→16k 重采样）只需要「当前块 + SOLA 缓冲 + SOLA 搜索」
-    # 这段尾巴：extra 上下文只对 16k 缓冲（HuBERT/F0 要看全窗）有意义，work 缓冲里
-    # 的 extra 段没有任何消费者。两者必须分开算——此前 work 复用了同一个和式，
-    # 导致每块白搬 extra_samples 个样本（现役配置 100000 样本 ≈ 408KB/块，占该块
-    # 全部搬运量的 68%），并把常驻缓冲放大 16 倍。
+    # 这段尾巴：extra 上下文只对 16k 缓冲（HuBERT/F0 要看全窗）有意义。两者必须
+    # 分开算——work 若复用同一个和式，每块会白搬 extra 段并放大常驻缓冲。
     tail_samples = crossfade_samples + sola_search_samples + block_samples
     return BufferGeometry(
         samples_per_centis=zc,
