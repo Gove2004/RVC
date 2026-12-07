@@ -1,7 +1,9 @@
 """训练用 F0 提取 — 批量把切片 wav 转成离散/连续 F0 npy。
 
-口径与推理侧完全一致（同一套 `pitch/postprocess` 函数）：清音帧保持 0，
-再做因果中值滤波与离散化。两侧一份实现，不存在"训练一种、推理另一种"。
+与推理侧同一套规则（`pitch/postprocess` 单源）：
+- 连续 F0（`2b-f0nsf`）：清音帧保持 0 —— 0 是 `SineGen` 的噪声激励开关；
+- 离散 bin（`2a_f0`）：清音帧先插值再离散化 —— 模型见过的 bin 里没有 1，
+  插值后的 bin 才是分布内条件。
 """
 import json
 from pathlib import Path
@@ -13,13 +15,17 @@ from rvc.core.constants import HUBERT_SAMPLE_RATE, RMVPE_THRESHOLD_TRAIN
 from rvc.io.atomic import atomic_write_text
 from rvc.io.audio_file import load_audio
 from rvc.models.rmvpe import RMVPE
-from rvc.pipeline.pitch.postprocess import median_filter_f0, normalize_f0_to_coarse
+from rvc.pipeline.pitch.postprocess import (
+    interpolate_unvoiced,
+    median_filter_f0,
+    normalize_f0_to_coarse,
+)
 from rvc.runtime.paths import RMVPE_PATH
 from rvc.train.atomic_save import save_npy_atomic
 
 # F0 产物语义版本：改动提取/后处理口径就 +1。版本不符时旧 npy 会被整体重算——
 # 不同口径的文件大小/形状完全相同，光看文件本身发现不了差异。
-F0_PIPELINE_VERSION = 2
+F0_PIPELINE_VERSION = 3
 _MARKER_NAME = "f0_pipeline.json"
 
 
@@ -77,7 +83,7 @@ class TrainF0Extractor:
             f0 = median_filter_f0(torch.from_numpy(f0)).numpy()
             # 原子写：中途强杀不留截断 npy 被续跑逻辑静默复用
             save_npy_atomic(out_cont, f0.astype(np.float32))
-            save_npy_atomic(out_coarse, normalize_f0_to_coarse(f0))
+            save_npy_atomic(out_coarse, normalize_f0_to_coarse(interpolate_unvoiced(f0)))
             if progress_callback:
                 progress_callback(i, len(files))
         # 全部处理完才标记口径；中途停止时不写，下次会继续重算，避免新旧口径混存

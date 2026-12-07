@@ -44,16 +44,15 @@
   跑 1200 频点逐值比对（`tests/test_pitch_map.py::TestCoarseF0MatchesUpstream`）。
   bin 错位不会明显跑调，只会让 `enc_p` 收到训练时没见过的条件 ⇒ 咬字/音色发闷、
   极难归因。
-- **F0 后处理两侧同口径，清音帧保持 0**：训练侧 `train/extract_f0.py` 与推理侧
-  `pipeline/pitch/extractor.py:postprocess_f0` 都走「因果中值滤波 → 离散化」，
-  清音帧不插值。上游训练提取用 `np.interp` 把清音帧插成邻帧值，本项目刻意不跟：
-  `SineGen` 靠 `f0 == 0` 切噪声激励，插值会把擦音/停顿变成正弦（实测清音帧占比
-  ~20%→0、擦音低频谐波 +42%，见 [measurements.md](measurements.md)）。
-  现存模型出自上游训练流程，它们的清音帧在训练时是插值过的——这是已知的口径差异，
-  以实听结果为准（保留 0 更好）。
-  改这条口径必须同步 `F0_PIPELINE_VERSION`（`train/extract_f0.py`）：版本不符时旧
-  npy 会被整体重算，否则新旧口径的特征会静默混在一起——两种文件大小/形状完全相同，
-  光看文件发现不了。
+- **F0 后处理两侧同规则：连续 F0 保留清音 0，离散 bin 用插值后的值**。训练侧
+  `train/extract_f0.py` 与推理侧 `postprocess_f0` 共用 `median_filter_f0` /
+  `interpolate_unvoiced`：
+  - `2b-f0nsf`（连续，喂 `SineGen`）清音帧保持 0 —— 0 是噪声激励开关；
+  - `2a_f0`（离散，喂 `enc_p`）清音帧先插值再离散化 —— 模型见过的 bin 里没有 1，
+    插值后的 bin 才是分布内条件（上游训练也是插值后离散化）。
+  两项都不能单边改：连续插值会把擦音变成正弦（实测清音帧 23%→3.5%、擦音低频
+  谐波 +42%）；bin 不插值则给模型喂没训过的 bin1。改口径必须同步
+  `F0_PIPELINE_VERSION`，旧 npy 会整体重算。
 - **固定噪声场 `state.noise_z`**：形状不符当场报错（契约见
   [realtime-pipeline.md](realtime-pipeline.md)），锁在 `tests/test_noise_z_shape.py`。
 - **`SineGen.forward` 用 `not torch.is_grad_enabled()` 而非无条件 `inference_mode()`**：

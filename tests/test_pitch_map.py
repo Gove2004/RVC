@@ -12,7 +12,11 @@ import unittest
 import torch
 
 from rvc.dsp.hz_midi import hz_to_midi
-from rvc.pipeline.pitch.postprocess import apply_pitch_map, median_filter_f0
+from rvc.pipeline.pitch.postprocess import (
+    apply_pitch_map,
+    interpolate_unvoiced,
+    median_filter_f0,
+)
 
 
 class TestPitchMap(unittest.TestCase):
@@ -107,10 +111,54 @@ class TestMedianFilterF0(unittest.TestCase):
             median_filter_f0(torch.zeros(2, 2))
 
 
-class TestPostprocessKeepsUnvoiced(unittest.TestCase):
-    """推理后处理链（映射 → 滤波 → 离散化）不得清掉清音帧。"""
+class TestInterpolateUnvoiced(unittest.TestCase):
+    """清音帧插值 —— 只服务离散 bin（连续 pitchf 仍保留 0）。
 
-    def test_pitchf_keeps_zeros_and_bins_are_one(self):
+    与上游 `f0[uv] = np.interp(...)` 逐值等价：内部线性插值、两端常数外推。
+    """
+
+    RAW = [0.0, 0.0, 200.0, 0.0, 0.0, 300.0, 0.0]
+
+    def test_matches_upstream_np_interp(self):
+        import numpy as np
+
+        raw = np.array(self.RAW, dtype=np.float32)
+        idx = np.arange(raw.size)
+        uv = raw == 0
+        expect = raw.copy()
+        expect[uv] = np.interp(idx[uv], idx[~uv], raw[~uv])
+        np.testing.assert_allclose(interpolate_unvoiced(raw), expect, rtol=0)
+        got = interpolate_unvoiced(torch.from_numpy(raw)).numpy()
+        np.testing.assert_allclose(got, expect, rtol=0, atol=1e-5)
+
+    def test_voiced_frames_untouched(self):
+        raw = torch.tensor(self.RAW)
+        got = interpolate_unvoiced(raw)
+        self.assertTrue(torch.equal(got[2], raw[2]))
+        self.assertTrue(torch.equal(got[5], raw[5]))
+
+    def test_edges_extrapolate_constant(self):
+        got = interpolate_unvoiced(torch.tensor([0.0, 0.0, 200.0, 250.0, 0.0]))
+        self.assertEqual(float(got[0]), 200.0)
+        self.assertEqual(float(got[4]), 250.0)
+
+    def test_all_voiced_is_identity(self):
+        raw = torch.tensor([100.0, 200.0, 300.0])
+        self.assertTrue(torch.equal(interpolate_unvoiced(raw), raw))
+
+    def test_all_unvoiced_stays_zero(self):
+        raw = torch.zeros(4)
+        self.assertTrue(torch.equal(interpolate_unvoiced(raw), raw))
+
+    def test_single_voiced_fills_everything(self):
+        got = interpolate_unvoiced(torch.tensor([0.0, 0.0, 220.0, 0.0]))
+        self.assertTrue(torch.equal(got, torch.full((4,), 220.0)))
+
+
+class TestPostprocessTwoOutputs(unittest.TestCase):
+    """后处理两条规则：pitchf 保留清音 0，离散 bin 用插值后的音高。"""
+
+    def test_pitchf_keeps_zero_but_bins_get_interpolated(self):
         from rvc.core.config import InferenceParams
         from rvc.pipeline.pitch.extractor import postprocess_f0
 
@@ -118,10 +166,12 @@ class TestPostprocessKeepsUnvoiced(unittest.TestCase):
         f0 = torch.tensor([0.0, 0.0, 220.0, 0.0], dtype=torch.float32)
         pitch, pitchf = postprocess_f0(f0, "cpu", config=cfg)
         self.assertEqual(float(pitchf[0]), 0.0)
-        self.assertEqual(float(pitchf[1]), 0.0)
         self.assertEqual(float(pitchf[3]), 0.0)
-        self.assertEqual(int(pitch[0]), 1, "清音帧的离散 bin 必须是 1")
         self.assertGreater(float(pitchf[2]), 0.0)
+        # bin 不能用 1（训练时插值过，bin1 = f0<=0 从未出现）
+        self.assertGreater(int(pitch[0]), 1)
+        self.assertGreater(int(pitch[3]), 1)
+        self.assertEqual(int(pitch[0]), int(pitch[2]), "清音帧的 bin 应等于邻帧插值结果")
 
 
 class TestCoarseF0MatchesUpstream(unittest.TestCase):

@@ -19,6 +19,7 @@ from rvc.core.errors import F0ExtractionError
 from rvc.pipeline.pitch.fcpe_mel import FCPEMelExtractor
 from rvc.pipeline.pitch.postprocess import (
     apply_pitch_map,
+    interpolate_unvoiced,
     median_filter_f0,
     normalize_f0_to_coarse,
 )
@@ -84,8 +85,15 @@ def _suppress_torchfcpe_output():
 def postprocess_f0(f0, device, config=None) -> tuple[torch.Tensor, torch.Tensor]:
     """把提取器原始 F0 统一后处理为 (pitch_coarse, pitchf)。
 
-    流程：音域映射（半音尺度）→ 因果中值滤波 → 离散化。
-    清音帧（0）经映射与滤波后仍是 0，`SineGen` 据此切到噪声激励。
+    流程：音域映射（半音尺度）→ 因果中值滤波 → 两个输出各走一条规则：
+
+    - **离散 pitch**（喂 `enc_p`）：清音帧用插值后的音高再离散化。模型训练时
+      连续 F0 是插值过的，它见过的 bin 里没有 1（bin1 = f0<=0），插值后的 bin
+      才是分布内条件。
+    - **连续 pitchf**（喂 `SineGen`）：清音帧保持 0。0 是噪声激励开关，
+      插值会把它变成正弦（擦音变鸣）。
+
+    训练侧提取保存的正是这两个量，规则一致。
 
     Args:
         f0: 原始连续 F0（可能是 np.ndarray 或 tensor，Hz）
@@ -114,7 +122,7 @@ def postprocess_f0(f0, device, config=None) -> tuple[torch.Tensor, torch.Tensor]
     # 因果中值滤波（kernel=3）：消除孤立误判帧，减少气声和抖动
     f0 = median_filter_f0(f0, kernel=3)
 
-    return normalize_f0_to_coarse(f0), f0
+    return normalize_f0_to_coarse(interpolate_unvoiced(f0)), f0
 
 
 class F0Extractor(ABC):

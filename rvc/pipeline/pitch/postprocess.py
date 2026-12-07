@@ -220,6 +220,49 @@ def median_filter_f0(f0, kernel=3):
     return torch.where(f0 > 0, torch.where(median_vals > 0, median_vals, f0), f0)
 
 
+def interpolate_unvoiced(f0):
+    """把清音帧（f0 <= 0）用两侧最近浊音帧线性插值补上；两端常数外推。
+
+    **只用于离散 bin**（见 `postprocess_f0`）：模型训练时连续 F0 是插值过的，
+    所以它见过的 pitch bin 里没有 1（bin1 = f0<=0），插值后的 bin 才是分布内
+    条件；而连续 pitchf 必须保留 0，它是 `SineGen` 的噪声激励开关。
+
+    全清音输入原样返回（仍全 0）；浊音帧逐位不变。
+    """
+    ops = _ops_for(f0)
+    if ops.xp is np:
+        if f0.size == 0:
+            return f0
+        valid = f0 > 0
+        if valid.all() or not valid.any():
+            return f0
+        out = f0.copy()
+        idx = np.arange(f0.size)
+        out[~valid] = np.interp(idx[~valid], idx[valid], f0[valid])
+        return out
+    # torch：全程定形算子（cummax/where），不做布尔索引——数据依赖形状会强制
+    # 同步且无法进 CUDA Graph。
+    n = f0.numel()
+    if n == 0:
+        return f0
+    idx = torch.arange(n, device=f0.device)
+    valid = f0 > 0
+    minus = torch.full_like(idx, -1)
+    # 最近左侧有效帧下标（-1 = 左侧没有有效帧）
+    left = torch.cummax(torch.where(valid, idx, minus), 0).values
+    # 最近右侧：在倒序帧上做「向前填充」再映射回原坐标（n = 右侧没有有效帧）
+    filled_rev = torch.cummax(
+        torch.where(torch.flip(valid, [0]), idx, minus), 0).values
+    right = torch.flip((n - 1) - filled_rev, [0])
+    lo, hi = left.clamp(min=0), right.clamp(max=n - 1)
+    span = (right - left).to(f0.dtype).clamp(min=1)
+    weight = (idx - left).to(f0.dtype) / span
+    inner = f0[lo] * (1.0 - weight) + f0[hi] * weight
+    # 两端没有邻帧时取另一侧的值（与 np.interp 的常数外推一致）
+    filled = torch.where(left < 0, f0[hi], torch.where(right >= n, f0[lo], inner))
+    return torch.where(valid, f0, filled)
+
+
 def normalize_f0_to_coarse(f0):
     """将连续 F0(Hz) 归一化为离散 pitch 值 [1, 255]。
 

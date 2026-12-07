@@ -34,7 +34,8 @@
 | 噪声场随内容滚动（z/激励/相位） | `test_noise_field_roll.py` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 只接受带 F0 的模型 | `test_state_dict_keys.py::TestOnlyF0ModelsAccepted` | [architecture.md](architecture.md) |
 | 音域映射无效参数必须报错 | `test_pitch_map.py::TestPitchMap::test_invalid_params_raise` | [realtime-pipeline.md](realtime-pipeline.md) |
-| 中值滤波不清掉清音帧 | `test_pitch_map.py::TestMedianFilterF0`、`TestPostprocessKeepsUnvoiced` | [realtime-pipeline.md](realtime-pipeline.md) |
+| 中值滤波不清掉清音帧 | `test_pitch_map.py::TestMedianFilterF0` | [realtime-pipeline.md](realtime-pipeline.md) |
+| F0 两个输出两条规则 | `test_pitch_map.py::TestPostprocessTwoOutputs`、`TestInterpolateUnvoiced` | [realtime-pipeline.md](realtime-pipeline.md) |
 | formant 取整/预捕获覆盖 | `test_pipeline_units.py::TestFormantPrewarmCoverage`、`test_streaming_buffers.py` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 加载中可切原声 | `test_gui_smoke.py::TestModeToggleLoadingState`、`TestPassthroughDuringLoading` | [gui.md](gui.md) |
 | GradScaler 初始倍率 | `test_train_pipeline_contracts.py::TestGradScalerInitScale` | [training.md](training.md) |
