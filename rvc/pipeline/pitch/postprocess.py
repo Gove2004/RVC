@@ -203,7 +203,7 @@ def median_filter_f0(f0, kernel=3):
     """
     # 调用链保证 1-D；别的形状是编程错误，直接报错而不是悄悄透传
     if not torch.is_tensor(f0) or f0.dim() != 1:
-        raise TypeError(f"median_filter_f0 只接受 1-D torch.Tensor，得到 {type(f0)} dim={getattr(f0, 'dim', lambda: '?')()}")
+        raise TypeError(f"median_filter_f0 只接受 1-D torch.Tensor，得到 {type(f0).__name__}")
     # 比窗口还短的序列没有中值可言：原样返回（数学上等于不滤波）
     if f0.numel() < kernel or kernel < 3:
         return f0
