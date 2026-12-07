@@ -1,0 +1,159 @@
+# 实时管线与数据流
+
+## 链路总览（五阶段闭环）
+
+```
+麦克风 → AudioStream(固定块回调) → Runner.process_block
+  ├─ stage_preprocess   work 缓冲滚动 + work_sr→16k 重采样（只写当前块）
+  ├─ stage_features     HuBERT 全窗特征（50fps）；F0 原始提取在 side stream 异步启动
+  ├─ stage_f0           F0 同步/截断 + 音域映射/中值滤波/离散化 + 特征 ×2 上采样(100fps)
+  ├─ stage_synthesis    合成器推理（固定噪声场）→ 模型率→work_sr 重采样 → formant → 长度对齐
+  └─ stage_output       RMS 响度混合 → SOLA 拼接 → 音量钳制 → 硬件输出（主 + 可选副）
+```
+
+- 每回调周期 = `block_time`，每块预算即块长。滑条量程以
+  `gui/view/tabs/params_tab.py` 为准（写作时 block 0.01–0.20s、extra 0.10–5.0s、
+  crossfade 0.01–0.10s）。
+- 离线转换（`rvc/streaming/offline.py`）复用同一条实时链路逐块喂入：**显存**封顶不随
+  音频变长；输出块累积在内存，内存占用与时长成正比。离线裁剪
+  `rendered[pad+delay : pad+delay+len(wav)]`，`delay = crossfade+search`（边界验证见
+  [measurements.md](measurements.md)）。
+- 原声直通走 `passthrough.py`，不经模型（三档状态机见 [gui.md](gui.md)）。
+
+## 缓冲几何与数值恒等式（改几何时必自检）
+
+单源：`rvc/streaming/buffers.py:buffer_geometry`。`zc = work_sr // 100`；
+`skip_head = extra_samples // zc`；
+`return_length = (block_samples + sola_buffer_samples + sola_search_samples) // zc`；
+消费区 = `feats[:, skip_head : skip_head + return_length]`。
+16k 缓冲窗 = extra + crossfade + sola_search + block；work 缓冲**不含 extra 段**
+（无消费者，a1d3e03 去掉后每块少搬 95.8%）。
+
+**三条恒等关系**（2026-11-23 实测验证；任何一条不成立就说明某个量的推导漏了项）。
+示例几何（非存档值记录）sr=40000 / block=0.05 / crossfade=0.10 / extra=2.5 下：
+zc=400、block=2000、crossfade=4000、sola_buffer=4000、search=400、extra=100000、
+skip_head=250、return_length=16：
+
+1. `return_length × zc == crossfade + block + search`（16×400 = 6400）——合成器输出
+   样本数**恰好**等于 SOLA 需要的 `block+buffer+search`，多一帧少一帧都会让
+   `apply_sola` 的长度断言失败（该断言是**紧的**，必要而非防御性冗余）。
+2. `skip_head × zc == extra_samples`（250×400 = 100000）。
+3. `skip_head + return_length == p_len`（250+16 = 266）——合成器取 16k 缓冲**最末尾**
+   return_length 帧，与 F0/特征的尾部对齐一致。
+
+另两条不变量：
+
+- `sola_buffer = min(crossfade, 10*zc)`（上限 100ms，单源 `buffers.py:53`）：
+  crossfade>100ms 时被截到 10*zc，return_length 在 crossfade 变大后**不再增长**
+  （0.1s 和 0.5s 都是 16）。
+- **`(block + sola_buffer + search)` 恒为 zc 的整数倍**（实测 1680 组参数组合全部整除，
+  覆盖 sr 32k~96k × block 0.02~0.5s × crossfade 0.02~1.0s × extra 0.5~5s）。
+  `return_length` 用 `//` 整除安全，不会静默截断；改 `buffer_geometry` 新增不按 zc
+  对齐的项时这条会破，务必重扫。
+
+帧率：HuBERT 50fps，**帧跳 = 320 个 16k 样本 = 20ms**；合成器 100fps，
+**每帧 = zc 样本**（@40000 即 400 样本 = 10ms）。`upsample_features` 的
+`repeat_interleave(2)` 与 `F.interpolate(nearest, ×2)` 逐位一致；末帧 padding 使
+`p_len = 2×(feats_T+1)`。
+
+## 热路径硬约束（音频回调线程）
+
+**禁止**：无界分配、强制 GPU 同步、阻塞等待、在主线程 `wait()` 线程。
+
+### 跨线程契约（GUI 线程写 ↔ 回调线程读）
+
+- **块首快照组 = 2 个 float 标量**：`runtime_params` 的 `rms_mix` / `volume`，在
+  `process_block` 块首一次性快照（`runner.py:265-266`，两者都在块尾才被消费）。CPython
+  单次属性/`dict` 赋值是原子的，读到旧值或新值都安全——**"无锁"成立的前提是"只读单个
+  标量"**。实测 2 秒高频并发读写零撕裂。
+- `voice.formant` **会话内固定**：启动时 runner 从配置取入 `state.formant_factor`
+  （`runner.py:91`），改值由 GUI 停流、下次启动生效，回调不读它。
+- **跨字段一致性不保证**：写两个字段（如 pitch_map 的 src_min/src_max）不是原子的，
+  读者可能拿到"新 min + 旧 max"。**注意：pitch_map 四元组当前并未纳入块首快照**——
+  `ctx.reset(self.runtime_params)`（`runner.py:278`）使 `ctx.config` 是 runtime_params 的
+  **活引用而非快照**，`extractor.py:100-106` 在回调线程顺序活读
+  `config.voice.pitch_map_{src_min,src_max,dst_min,dst_max}` 4 字段，存在撕裂窗口
+  （低概率：一块 k 不一致 → 轻微音高 glitch，下块自愈）。已知撕裂窗口，缓解=把四元组
+  纳入块首快照（2→6 标量）。**新增"回调线程要读的成组运行时参数"必须先做块首快照或加锁。**
+- 新增"回调线程要读的运行时参数"时，**加进 `process_block` 开头的快照组**，
+  不要在消费点就地读。
+- `postprocess.py` 的两个模块级缓存（`_pitch_map_midi_cache` / `_pitch_map_tensor_cache`）
+  **无锁**且论证成立：值是纯函数，并发 check-then-set 最坏各算一份、后者覆盖，无正确性
+  问题（实测 8 线程 × 200 次并发全一致）。**没有淘汰机制**，但键空间受滑条步进限制
+  （四个滑条步进 10Hz、值域 10~1000），实测 40000 次调用只产生 128 条 ≈ 88KB——
+  **别为此加 LRU**。
+
+### CUDA Graph 契约
+
+- 图签名 = key + 张量 shape/stride/dtype/device（`rvc/runtime/graph.py`）。
+  **标量进图闭包必须进 `graph_key`**（如 `return_length2`、F0 阈值），否则错误命中
+  旧图（输出长度错误、爆音）；张量走参数（地址静态）。
+- **F0 阈值回调活读，两条路径行为不同**（`extractor.py`）：RMVPE 阈值 per-call
+  传参（`:177`），不进图键，改值即时生效不重捕获；FCPE 阈值进图键
+  （`fcpe-core-local_argmax-conf-{threshold}`，`:312`），拖滑条逐档触发重捕获
+  （约 1s/档，成本见 [measurements.md](measurements.md)）。
+- 捕获期间**禁止数据依赖形状操作**：布尔掩码索引、`.item()`、`if tensor` 都会让捕获失败。
+- **F0 side stream 的图回放不能与主流图回放并发**（各持私有显存池，PyTorch 要求
+  同流同序）；F0 与 HuBERT 真并发实测挂死（见 pipeline.py 注释）。FCPE 的 mel 前端
+  因此**刻意 eager**、不进图。
+- 同步点位置有讲究：`.item()` 放在同步 D2H 之后（队列已排空），GUI 侧一律读缓存。
+- **formant 图策略（f9bbc4e / b02c2d9）**：`formant_factor` 经 `return_length2` 决定
+  合成器图形状，一个整数帧数就是一张图，各持一份私有显存池。启动时
+  `runner.prewarm_formant` 按量程（±2.5 半音）**全量程预捕获**，运行中只回放、
+  无任何抓图路径；改 formant 由 GUI 在滑条提交（松开）时停止转换，**不自动重启**，
+  新值下次启动生效。图挂在共享缓存的模型上，同模型同几何的再次启动直接回放复用。
+  单张捕获约 1s（2026-11-23 基线）、档位数随几何变化的实测代价见
+  [measurements.md](measurements.md) formant 图捕获成本节；
+  **别做"后台线程异步补捕获"**（`_GraphCache.run` 在 `cache.lock` 内捕获、
+  `_CapturedCall.replay` 全程持 `entry.lock`，后台捕获与音频回放串行化，卡顿只是
+  换个地方发生）。
+- **后台预暖推理图（4a3c9e2）**：预热线程在 `preload_last_model` 后调
+  `VoiceEngine.prewarm_runner`，用当前配置 anticipated 几何造临时 runner 捕获
+  HuBERT/F0/合成器图（不挂 `_runner`、不开流）。首次点击「变声」时 `setup` 命中同几何
+  签名（`_runner_sig`）即把 warmup 退化为 2 次 replay，点击重活实测 2.55s→0.11s
+  （2026-11-26，4a3c9e2，预暖几何命中路径；换机器需重测）。
+  互斥：`_setup_lock` 串行 setup 与预暖，预暖另持 `_offline_lock`（非阻塞，离线在跑则
+  跳过）。几何不匹配只是签名不命中、setup 照常现场捕获，无回归。预暖参数由 view 层
+  在主线程解析（`_collect_prewarm_args`）。
+- `reset_buffers()` 把 work 与 16k 双缓冲清零（warmup/预捕获后调用，避免静音污染）；
+  启动时窗口全零 ⇒ 静音前导（HuBERT 全窗注意力，窗口内历史内容参与当前帧特征计算，
+  见下文 HuBERT 条目）。
+
+### DSP 阶段契约
+
+- 新增 DSP 阶段必须提供 `setup(sr, block_samples, device)` / `reset()` / `process()`
+  三件套，且 `setup` 在 `warmup()` 前、`reset()` 在 `warmup()` 后（预热静音会污染
+  滤波器尾部状态）。
+- **16k 重采样只写当前块、不写修正帧**（70e5b4b）：写修正帧会每块改写上一块尾部
+  10ms，HuBERT 历史逐块漂移。守卫测试：
+  `test_16k_write_only_touches_current_block`。
+- **固定噪声场 `state.noise_z`（d2d2257）**：会话级固定，消除持续发声逐块渲染漂移。
+  `_z_sample` 形状不匹配时**静默退回 `randn_like`、不报错**——等于没接上。
+  改缓冲区长度/`extra_time` 后**必须重建 `noise_z`**。契约锁在
+  `tests/test_noise_z_shape.py`。合成器三处随机量的形状要求（改随机源先确认形状真被
+  接受，不符会静默退回随机）：`sine_rand_ini` (1,1,dim)（`synthesizer_decoder.py`
+  `_f02sine`）、sine 噪声 `randn_like(sine_waves)`、`z_sample` 与 `m_p` 同形
+  （`synthesizer.py:_z_sample`）；`upp = prod(upsample_rates)`。
+- **调 formant 不能动 pitchf**：decoder 里 `n_res` 的 interpolate 已把时长拉伸的降频
+  抵掉；再乘一次比例音高会被抬一遍（实测 +2.5 档 396Hz→460Hz）。`pitchf` 原样进
+  合成器，实测三档输出基频一致（396.04Hz）、频谱质心随档位移动（1173→1378/1031Hz）。
+- 合成器成本已是裁剪后的：`SynthesizerTrnMsNSFsid.infer` 自己按
+  `skip_head`/`return_length` 切尾，真正进网络的只有几十帧。
+  `FLOW_CONTEXT_COMPENSATION_FRAMES` 是 flow 分支相对 decoder 必须多看的上下文帧数，
+  动它会让 `dec_head` 处隐变量与整段推理不一致。
+- **F0 每块重提取，两条路径窗口不同**：RMVPE 走整段缓冲区取前 p_len 帧；FCPE 只算
+  尾部 0.6s 窗口（`FCPE_TAIL_WINDOW_SEC`，前段 F0 永远用不上），帧数不足 p_len 时
+  **左补零右对齐**到 p_len。对齐规则在 `_sync_f0_parallel`：两者都保证末帧落在下标
+  `p_len-1`。RMVPE 感受野大且非因果，截尾窗会改变被消费帧的 F0 值（不等价）；
+  FCPE 能截尾是逐帧验证过的，不能套到 RMVPE。
+- HuBERT 输入 N 帧 → 输出 **N−1 帧**（不是 N）。HuBERT 为纯 torch 复刻
+  （`hubert_replica.py`），注意力**全窗非因果**：窗口内任何历史内容（含静音）都参与
+  当前帧特征计算；卷积栈感受野仅 ~44ms（kernel/stride 推算 700 样本 @16k），跨秒级
+  的历史影响只能来自注意力。窗口内容对音质的影响须用当前模型实测归因。
+- SOLA：sin² 交叉淡化窗（`fade_in + fade_out == 1` 精确成立）；互相关方向
+  `F.conv1d`（`argmax` 即最相似起点）；NCC 归一化要除 `√BUF`；`dot/|seg|` ≡
+  `|buf|·cos(θ)`（不改变 argmax）。RMS 参考取前部 `[:n]` 对齐转换块（52cdc3e）。
+  **别去优化 SOLA 的算术**（剖析表里它"贵"是同步气泡，见
+  [measurements.md](measurements.md)）。
+- 设备输出：WASAPI 共享模式设备缓冲远小于块长，"整块塞得下才写"在 Windows 永远不成立，
+  必须用待写队列（`pending` + `pending_pos`，上界 3 块超出丢最旧）。
