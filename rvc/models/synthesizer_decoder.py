@@ -146,9 +146,13 @@ class SineGen(torch.nn.Module):
     def _f02uv(self, f0: Tensor) -> Tensor:
         return (f0 > self.voiced_threshold).to(f0.dtype)
     
-    def _f02sine(self, f0: Tensor, upp: int) -> Tensor:
+    def _f02sine(self, f0: Tensor, upp: int, phase0: Tensor | None = None) -> Tensor:
         """ f0: (batchsize, length, dim)
             where dim indicates fundamental tone and overtones
+
+        phase0：(1,1,1) 张量，单位「周」。SineGen 的相位累加从本块 f0 的第 0 帧起算
+        （= 把窗口起点当相位零点），同一段内容在不同块里起始相位因此不同。传入跨块
+        累加的绝对相位后，同一**绝对内容时间**的相位恒等 → 块间自然连续。
         """
         a = torch.arange(1, upp + 1, dtype=f0.dtype, device=f0.device)
         rad = f0 / self.sampling_rate * a
@@ -162,10 +166,13 @@ class SineGen(torch.nn.Module):
         rand_ini = torch.rand(1, 1, self.dim, device=f0.device)
         rand_ini[..., 0] = 0
         rad += rand_ini
+        if phase0 is not None:
+            rad = rad + phase0          # 绝对相位：跨块累加，内容 ↔ 相位绑定
         sines = torch.sin(2 * np.pi * rad)
         return sines
         
-    def forward(self, f0: Tensor, upp: int, noise: Tensor | None = None) -> tuple[Tensor, Tensor, Tensor]:
+    def forward(self, f0: Tensor, upp: int, noise: Tensor | None = None,
+                phase0: Tensor | None = None) -> tuple[Tensor, Tensor, Tensor]:
         """sine_tensor, uv, noise = forward(f0, upp, noise=None)
         input F0: tensor(batchsize=1, length, dim=1)
                   f0 for unvoiced steps should be 0
@@ -189,7 +196,7 @@ class SineGen(torch.nn.Module):
         )
         with ctx:
             f0 = f0.unsqueeze(-1)
-            sine_waves = self._f02sine(f0, upp) * self.sine_amp
+            sine_waves = self._f02sine(f0, upp, phase0=phase0) * self.sine_amp
             uv = self._f02uv(f0)
             uv = F.interpolate(
                 uv.transpose(2, 1), scale_factor=float(upp), mode="nearest"
@@ -250,8 +257,9 @@ class SourceModuleHnNSF(torch.nn.Module):
         self.l_linear = torch.nn.Linear(harmonic_num + 1, 1)
         self.l_tanh = torch.nn.Tanh()
 
-    def forward(self, x: Tensor, upp: int = 1, noise: Tensor | None = None) -> tuple[Tensor, None, None]:
-        sine_wavs, uv, _ = self.l_sin_gen(x, upp, noise=noise)
+    def forward(self, x: Tensor, upp: int = 1, noise: Tensor | None = None,
+                phase0: Tensor | None = None) -> tuple[Tensor, None, None]:
+        sine_wavs, uv, _ = self.l_sin_gen(x, upp, noise=noise, phase0=phase0)
         sine_wavs = sine_wavs.to(dtype=self.l_linear.weight.dtype)
         sine_merge = self.l_tanh(self.l_linear(sine_wavs))
         return sine_merge, None, None  # noise, uv
@@ -342,6 +350,7 @@ class GeneratorNSF(torch.nn.Module):
         g: Optional[Tensor] = None,
         n_res: int | Tensor | None = None,
         noise: Optional[Tensor] = None,
+        phase0: Optional[Tensor] = None,
     ) -> Tensor:
         """f0 必须是 2D (B, L)：SineGen 内部 unsqueeze(-1) 成 3D (B, L, 1)，
         传 3D 输入会在 _f02sine 报 a(40) vs b(39)。
@@ -350,7 +359,7 @@ class GeneratorNSF(torch.nn.Module):
         长度对应**未拉伸**的 return_length 帧——stretching（n_res）发生在
         SineGen 之后，所以它不随 formant 档位变化。
         """
-        har_source, noi_source, uv = self.m_source(f0, self.upp, noise=noise)
+        har_source, noi_source, uv = self.m_source(f0, self.upp, noise=noise, phase0=phase0)
         har_source = har_source.transpose(1, 2)
         if n_res is not None:
             n = int(n_res) if isinstance(n_res, torch.Tensor) else n_res

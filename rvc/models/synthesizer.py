@@ -217,6 +217,7 @@ class _SynthesizerTrnMsBase(nn.Module):
         return_length2: int | Tensor | None = None,
         z_noise: Tensor | None = None,
         exc_noise: Tensor | None = None,
+        phase0: Tensor | None = None,
     ) -> tuple:
         """推理 — 统一接口，根据 use_f0 自动处理 pitch/nsff0 参数。
 
@@ -264,7 +265,10 @@ class _SynthesizerTrnMsBase(nn.Module):
                 raise ValueError("use_f0 模型要求 nsff0，实际为 None")
             # noise 走参数（张量）：激励噪声是图输入张量，不能靠图内的 randn_like
             # ——curand 状态会被固化进图，回放永远得到同一组数（= 静态噪声场）。
-            o = self.dec(z, nsff0, g=g, n_res=return_length2, noise=exc_noise)
+            # phase0 同理：谐波源绝对相位必须是内容时间的函数，否则同一段内容在不同
+            # 块里起始相位不同，交叉淡化会混两个相位不同的波形。
+            o = self.dec(z, nsff0, g=g, n_res=return_length2,
+                         noise=exc_noise, phase0=phase0)
         else:
             o = self.dec(z, g=g, n_res=return_length2)
 
