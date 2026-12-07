@@ -38,16 +38,27 @@ def infer_synth_audio(
     return_length: int,
     return_length2: int,
     z_noise=None,
+    exc_noise=None,
 ) -> torch.Tensor:
     """Synthesizer 推理调用，走 CUDA Graph（如果启用）。返回合成音频。
 
     skip_head/return_length/return_length2 是标量参数，不是张量，
     不能作为 CUDA Graph 输入，必须通过闭包捕获。
-    但 feats/p_len_t/pitch/pitchf/sid/z_noise 是张量，必须作为参数传入，
+    但 feats/p_len_t/pitch/pitchf/sid/z_noise/exc_noise 是张量，必须作为参数传入，
     否则 CUDA Graph 捕获/回放时用的是外部变量地址而非静态张量地址，
     重开时外部变量地址变化导致 CUDA Graph 使用错误数据（声音沙哑/失真）。
+
+    z_noise / exc_noise 都是**确定性噪声场**（按内容位置滚动，见 runner）：
+    作为图输入逐块 copy_ 更新，因此图回放不会把它们固化成"每块同一组随机数"。
     """
     tail = (skip_head, return_length, return_length2)
+
+    # exc_noise 只对 NSF（use_f0）路径有意义：非 F0 解码器没有谐波/噪声源。
+    # 它由 runner 与 z_noise 一并维护，单独传入属调用错误。
+    if exc_noise is not None and z_noise is None:
+        raise ValueError("exc_noise 需要与 z_noise 一并提供（两者由 runner 同步滚动）")
+    if not use_f0:
+        exc_noise = None
 
     # return_length2 必须加入 graph_key：它通过闭包捕获编译进 CUDA Graph，
     # 不同 formant 因子对应不同 return_length2，若共用 key 会错误命中旧图导致输出长度错误、爆音卡顿。
@@ -58,29 +69,30 @@ def infer_synth_audio(
     if z_noise is not None:
         # 固定噪声场进图：作为图输入张量，回放复用同一份值（确定性渲染）
         rl2_suffix += "-dz"
+    if exc_noise is not None:
+        rl2_suffix += "-dn"
     if use_f0:
         pitch, pitchf = cast_pitch_tensors(pitch, pitchf, is_half)
         graph_key = f"synth-f0{rl2_suffix}"
+        tensor_inputs = (feats, p_len_t, pitch, pitchf, sid)
         if z_noise is not None:
-            tensor_inputs = (feats, p_len_t, pitch, pitchf, sid, z_noise)
-            def call(feats_, p_len_t_, pitch_, pitchf_, sid_, z_noise_):
-                return synthesizer.infer(
-                    feats_, p_len_t_, pitch_, pitchf_, sid_, *tail, z_noise=z_noise_)[0]
-        else:
-            tensor_inputs = (feats, p_len_t, pitch, pitchf, sid)
-            def call(feats_, p_len_t_, pitch_, pitchf_, sid_):
-                return synthesizer.infer(feats_, p_len_t_, pitch_, pitchf_, sid_, *tail)[0]
+            tensor_inputs += (z_noise,)
+        if exc_noise is not None:
+            tensor_inputs += (exc_noise,)
+
+        def call(feats_, p_len_t_, pitch_, pitchf_, sid_, z_noise_=None, exc_noise_=None):
+            return synthesizer.infer(
+                feats_, p_len_t_, pitch_, pitchf_, sid_, *tail,
+                z_noise=z_noise_, exc_noise=exc_noise_)[0]
     else:
         graph_key = f"synth-no-f0{rl2_suffix}"
+        tensor_inputs = (feats, p_len_t, sid)
         if z_noise is not None:
-            tensor_inputs = (feats, p_len_t, sid, z_noise)
-            def call(feats_, p_len_t_, sid_, z_noise_):
-                return synthesizer.infer(
-                    feats_, p_len_t_, None, None, sid_, *tail, z_noise=z_noise_)[0]
-        else:
-            tensor_inputs = (feats, p_len_t, sid)
-            def call(feats_, p_len_t_, sid_):
-                return synthesizer.infer(feats_, p_len_t_, None, None, sid_, *tail)[0]
+            tensor_inputs += (z_noise,)
+
+        def call(feats_, p_len_t_, sid_, z_noise_=None):
+            return synthesizer.infer(
+                feats_, p_len_t_, None, None, sid_, *tail, z_noise=z_noise_)[0]
     # 只回传音频：infer 的 (x_mask, (z, z_p, m_p, logs_p)) 全部是块内中间量。
     # 图回放必须 clone 输出（静态缓冲下一块就被覆写），若把整个 tuple 交出去，
     # 每块会多拷 4 个 (1,192,T) 张量（约 1MB）——拷完立刻变垃圾。
