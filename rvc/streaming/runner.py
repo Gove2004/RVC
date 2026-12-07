@@ -150,10 +150,12 @@ class InferenceRunner:
             from rvc.pipeline.features import hubert_frame_count
 
             p_len = 2 * (hubert_frame_count(state.hubert_model, state.input_wav_16k.numel()) + 1)
-            if state.use_f0:
-                length = p_len - max(state.skip_head - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)
-            else:
-                length = p_len
+            # m_p 的长度与 use_f0 无关：infer 里 flow_head 对两条分支都生效
+            # （enc_p 收 flow_head 后统一切头），所以 z 场长度必须用同一个式子。
+            # 曾对无 F0 模型写成 length = p_len，比 m_p 多出 flow_head 帧 →
+            # _z_sample 判形状不符、静默退回随机采样（确定性渲染静默失效）。
+            flow_head = max(int(state.skip_head) - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)
+            length = p_len - flow_head
             dtype = torch.float16 if state.is_half else torch.float32
             state.noise_z = torch.randn(
                 1, state.synthesizer.inter_channels, length,

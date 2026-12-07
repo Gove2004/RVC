@@ -96,6 +96,70 @@ class TestExcNoiseContract(unittest.TestCase):
                               exc_noise=torch.zeros(1, 4, 1))
 
 
+class _FakeDec:
+    def __init__(self, upp):
+        self.upp = upp
+
+
+class _FakeSynth:
+    def __init__(self, use_f0, upp=4):
+        self.inter_channels = 8
+        self.dec = _FakeDec(upp) if use_f0 else object()
+
+
+class _FakeCfg:
+    conv_kernel = [10, 3, 3, 3, 3, 2, 2]
+    conv_stride = [5, 2, 2, 2, 2, 2, 2]
+
+
+class _FakeHubert:
+    config = _FakeCfg()
+
+
+class TestNoiseFieldShapes(unittest.TestCase):
+    """两类噪声场的长度公式（形状错 = _z_sample 静默退回随机，等于没接）。
+
+    m_p 长度与 use_f0 无关：infer 里 flow_head 对两条分支都生效。
+    无 F0 分支曾按 p_len 生成（多出 flow_head 帧）→ 静默失效。
+    """
+
+    def _build(self, use_f0, skip_head=100, return_length=16):
+        from rvc.pipeline.features import hubert_frame_count
+        from rvc.runtime.graph import cuda_graph_enabled  # noqa: F401
+
+        st = EngineState(device="cpu")
+        st.is_half = False
+        st.use_f0 = use_f0
+        st.skip_head = skip_head
+        st.return_length = return_length
+        st.synthesizer = _FakeSynth(use_f0, upp=4)
+        st.hubert_model = _FakeHubert()
+        st.input_wav_16k = torch.zeros(160 * (100000 + 6400) // 400)   # 16k 缓冲
+        runner = InferenceRunner.__new__(InferenceRunner)
+        runner.state = st
+        runner._init_noise_z()
+        p_len = 2 * (hubert_frame_count(_FakeHubert(), st.input_wav_16k.numel()) + 1)
+        return st, p_len
+
+    def test_length_matches_m_p_for_both_branches(self):
+        from rvc.models.synthesizer import FLOW_CONTEXT_COMPENSATION_FRAMES
+
+        for use_f0 in (True, False):
+            with self.subTest(use_f0=use_f0):
+                st, p_len = self._build(use_f0)
+                flow_head = max(100 - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)
+                self.assertEqual(st.noise_z.shape[-1], p_len - flow_head,
+                                 "z 场长度必须等于 m_p 长度（与 use_f0 无关）")
+
+    def test_exc_field_only_for_nsf(self):
+        st_nsf, _ = self._build(True)
+        self.assertIsNotNone(st_nsf.exc_noise)
+        self.assertEqual(st_nsf.exc_noise.shape[1], 16 * 4)
+        self.assertEqual(st_nsf.exc_noise_upp, 4)
+        st_nof0, _ = self._build(False)
+        self.assertIsNone(st_nof0.exc_noise, "无 F0 模型没有谐波源，不该建激励场")
+
+
 class TestSineGenUsesProvidedNoise(unittest.TestCase):
     def _gen(self):
         from rvc.models.synthesizer_decoder import SineGen
