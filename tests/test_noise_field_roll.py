@@ -4,13 +4,12 @@
 同一绝对内容位置在任何块里都要拿到同一个 ε。缓冲每块左移 adv 帧，所以噪声场
 必须同步左移，尾部补新噪声。
 
-只生成一次然后每块原样复用（旧实现）会让内容与噪声脱钩 —— 等价于每块重抽
-噪声，交接处两份渲染谱包络不同，交叉淡化即产生重影/梳状。这里锁死四条：
+只生成一次然后每块原样复用会让内容与噪声脱钩 —— 等价于每块重抽噪声，交接处
+两份渲染谱包络不同，交叉淡化即产生重影/梳状。这里锁死三条：
 
 1. 滚动 = 前 L-adv 个值逐位保留（顺序不变），只换尾部 adv 个；
 2. z 场步长 = 每块 10ms 帧数；激励场步长 = 帧数 × upp（未拉伸域）；
-3. 乒乓：滚完 scratch 变成当前场，不分配新张量（热路径零分配）；
-4. 噪声场缺失时是 no-op（离线/无模型路径不能炸）。
+3. 乒乓：滚完 scratch 变成当前场，不分配新张量（热路径零分配）。
 """
 import unittest
 
@@ -71,13 +70,6 @@ class TestRollNoiseField(unittest.TestCase):
         self.assertFalse(torch.equal(st.noise_z, before),
                          "步长覆盖整场时必须整体重采样")
 
-    def test_none_fields_are_noop(self):
-        runner, st = _runner()
-        st.noise_z = None
-        st.exc_noise = None
-        runner._advance_noise_fields()              # 不抛
-        self.assertIsNone(st.noise_z)
-
     def test_zero_samples_per_centis_is_noop(self):
         runner, st = _runner()
         st.samples_per_centis = 0
@@ -86,14 +78,14 @@ class TestRollNoiseField(unittest.TestCase):
         self.assertTrue(torch.equal(st.noise_z, before))
 
 
-class TestExcNoiseContract(unittest.TestCase):
-    def test_exc_noise_requires_z_noise(self):
+class TestDeterministicFieldsRequired(unittest.TestCase):
+    def test_missing_fields_raise_instead_of_random(self):
+        """三类确定性场都是必填：缺一个就当场失败，没有静默随机回退。"""
         from rvc.pipeline.synthesis import infer_synth_audio
 
-        with self.assertRaises(ValueError):
-            infer_synth_audio(None, None, None, None, None, None, True, True,
-                              0, 0, 0, z_noise=None,
-                              exc_noise=torch.zeros(1, 4, 1))
+        with self.assertRaises(TypeError):
+            infer_synth_audio(None, None, None, None, None, None, True,
+                              0, 0, 0, z_noise=None, exc_noise=torch.zeros(1, 4, 1))
 
 
 class _FakeDec:
@@ -102,9 +94,9 @@ class _FakeDec:
 
 
 class _FakeSynth:
-    def __init__(self, use_f0, upp=4):
+    def __init__(self, upp=4):
         self.inter_channels = 8
-        self.dec = _FakeDec(upp) if use_f0 else object()
+        self.dec = _FakeDec(upp)
 
 
 class _FakeCfg:
@@ -117,22 +109,16 @@ class _FakeHubert:
 
 
 class TestNoiseFieldShapes(unittest.TestCase):
-    """两类噪声场的长度公式（形状错 = _z_sample 静默退回随机，等于没接）。
+    """两类确定性场的长度公式（形状错 = 当场报错，不会有静默回退）。"""
 
-    m_p 长度与 use_f0 无关：infer 里 flow_head 对两条分支都生效。
-    无 F0 分支曾按 p_len 生成（多出 flow_head 帧）→ 静默失效。
-    """
-
-    def _build(self, use_f0, skip_head=100, return_length=16):
+    def _build(self, skip_head=100, return_length=16):
         from rvc.pipeline.features import hubert_frame_count
-        from rvc.runtime.graph import cuda_graph_enabled  # noqa: F401
 
         st = EngineState(device="cpu")
         st.is_half = False
-        st.use_f0 = use_f0
         st.skip_head = skip_head
         st.return_length = return_length
-        st.synthesizer = _FakeSynth(use_f0, upp=4)
+        st.synthesizer = _FakeSynth(upp=4)
         st.hubert_model = _FakeHubert()
         st.input_wav_16k = torch.zeros(160 * (100000 + 6400) // 400)   # 16k 缓冲
         runner = InferenceRunner.__new__(InferenceRunner)
@@ -141,23 +127,19 @@ class TestNoiseFieldShapes(unittest.TestCase):
         p_len = 2 * (hubert_frame_count(_FakeHubert(), st.input_wav_16k.numel()) + 1)
         return st, p_len
 
-    def test_length_matches_m_p_for_both_branches(self):
+    def test_length_matches_m_p(self):
         from rvc.models.synthesizer import FLOW_CONTEXT_COMPENSATION_FRAMES
 
-        for use_f0 in (True, False):
-            with self.subTest(use_f0=use_f0):
-                st, p_len = self._build(use_f0)
-                flow_head = max(100 - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)
-                self.assertEqual(st.noise_z.shape[-1], p_len - flow_head,
-                                 "z 场长度必须等于 m_p 长度（与 use_f0 无关）")
+        st, p_len = self._build()
+        flow_head = max(100 - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)
+        self.assertEqual(st.noise_z.shape[-1], p_len - flow_head,
+                         "z 场长度必须等于 m_p 长度")
 
-    def test_exc_field_only_for_nsf(self):
-        st_nsf, _ = self._build(True)
-        self.assertIsNotNone(st_nsf.exc_noise)
-        self.assertEqual(st_nsf.exc_noise.shape[1], 16 * 4)
-        self.assertEqual(st_nsf.exc_noise_upp, 4)
-        st_nof0, _ = self._build(False)
-        self.assertIsNone(st_nof0.exc_noise, "无 F0 模型没有谐波源，不该建激励场")
+    def test_exc_field_length(self):
+        st, _ = self._build()
+        self.assertEqual(st.exc_noise.shape[1], 16 * 4)
+        self.assertEqual(st.exc_noise_upp, 4)
+        self.assertIsNotNone(st.sine_phase0)
 
 
 class TestSinePhaseAccumulator(unittest.TestCase):
@@ -203,12 +185,6 @@ class TestSinePhaseAccumulator(unittest.TestCase):
             v = float(st.sine_phase0.item())
             self.assertGreaterEqual(v, 0.0)
             self.assertLess(v, 1.0)
-
-    def test_noop_without_field(self):
-        runner, st, pitchf = self._runner()
-        st.sine_phase0 = None
-        runner._advance_sine_phase(pitchf)     # 不抛
-        self.assertIsNone(st.sine_phase0)
 
 
 class TestSineGenUsesProvidedNoise(unittest.TestCase):

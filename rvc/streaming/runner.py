@@ -133,95 +133,72 @@ class InferenceRunner:
         )
 
     def _init_deterministic_fields(self) -> None:
-        """预生成所有确定性场：z_p 后验噪声、NSF 激励噪声、谐波源绝对相位。
+        """预生成三类确定性场：z_p 后验噪声、NSF 激励噪声、谐波源绝对相位。
 
-        形状都必须精确（见各处注释）：z 场形状与 m_p 严格相等，激励场
-        长度 = return_length · upp（SineGen 收到的是**未拉伸**的 return_length 帧）。
+        形状必须精确：z 场与 m_p 严格同形；激励场长度 = return_length·upp
+        （SineGen 收到的是**未拉伸**的 return_length 帧）。形状不符会当场报错。
         """
         state = self.state
+        if state.synthesizer is None or state.hubert_model is None:
+            raise RuntimeError("init_processing 需要已加载的 HuBERT 与合成器")
+
         # 必须在任何 CUDA Graph 捕获**之前**预生成（捕获期间建张量会落进图的
-        # 私有内存池，跨图复用直接报错）。每次 init_processing 重建（块参数可能变了）。
+        # 私有内存池，跨图复用直接报错）。每次 init_processing 重建（块参数可能变）。
         # 长度按 HuBERT 卷积栈精确算出，不能用 skip_head + return_length 估：
-        # feats_up 的实际长度是 (hubert_frames + 1) * 2（+1 是上采样的末帧重复），
-        # 与 skip_head + return_length 恒差一帧。差一帧时 _z_sample 的形状校验
-        # 判为不匹配、静默退回 randn_like，固定噪声场等于没接。
-        if state.synthesizer is not None and state.hubert_model is not None:
-            from rvc.models.synthesizer import FLOW_CONTEXT_COMPENSATION_FRAMES
-            from rvc.pipeline.features import hubert_frame_count
+        # feats_up 的实际长度是 (hubert_frames + 1) * 2（+1 是上采样的末帧重复）。
+        from rvc.models.synthesizer import FLOW_CONTEXT_COMPENSATION_FRAMES
+        from rvc.pipeline.features import hubert_frame_count
 
-            p_len = 2 * (hubert_frame_count(state.hubert_model, state.input_wav_16k.numel()) + 1)
-            # m_p 的长度与 use_f0 无关：infer 里 flow_head 对两条分支都生效
-            # （enc_p 收 flow_head 后统一切头），所以 z 场长度必须用同一个式子。
-            # 曾对无 F0 模型写成 length = p_len，比 m_p 多出 flow_head 帧 →
-            # _z_sample 判形状不符、静默退回随机采样（确定性渲染静默失效）。
-            flow_head = max(int(state.skip_head) - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)
-            length = p_len - flow_head
-            dtype = torch.float16 if state.is_half else torch.float32
-            state.noise_z = torch.randn(
-                1, state.synthesizer.inter_channels, length,
-                device=state.device, dtype=dtype)
-            state.noise_z_scratch = torch.empty_like(state.noise_z)
+        p_len = 2 * (hubert_frame_count(state.hubert_model, state.input_wav_16k.numel()) + 1)
+        # m_p 长度 = p_len - flow_head：infer 里 enc_p 收 flow_head 后统一切头，
+        # z 场必须与它同形。
+        flow_head = max(int(state.skip_head) - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)
+        length = p_len - flow_head
+        dtype = torch.float16 if state.is_half else torch.float32
+        state.noise_z = torch.randn(
+            1, state.synthesizer.inter_channels, length,
+            device=state.device, dtype=dtype)
+        state.noise_z_scratch = torch.empty_like(state.noise_z)
 
-            # 激励噪声：只有 NSF 解码器（use_f0）才有谐波/噪声源
-            upp = int(getattr(state.synthesizer.dec, "upp", 0) or 0) if state.use_f0 else 0
-            n_exc = int(state.return_length) * upp
-            if upp > 0 and n_exc > 0:
-                state.exc_noise = torch.randn(
-                    1, n_exc, 1, device=state.device, dtype=dtype)
-                state.exc_noise_scratch = torch.empty_like(state.exc_noise)
-                state.exc_noise_upp = upp
-                # 谐波源绝对相位：从 0 起累加，每块推进"已滚出窗口"的帧相位增量
-                state.sine_phase0 = torch.zeros(
-                    1, 1, 1, device=state.device, dtype=dtype)
-                state.sine_upp = upp
-            else:
-                state.exc_noise = None
-                state.exc_noise_scratch = None
-                state.exc_noise_upp = 0
-                state.sine_phase0 = None
-                state.sine_upp = 0
-        else:
-            state.noise_z = None
-            state.noise_z_scratch = None
-            state.exc_noise = None
-            state.exc_noise_scratch = None
-            state.exc_noise_upp = 0
-            state.sine_phase0 = None
-            state.sine_upp = 0
+        upp = int(state.synthesizer.dec.upp)
+        n_exc = int(state.return_length) * upp
+        state.exc_noise = torch.randn(
+            1, n_exc, 1, device=state.device, dtype=dtype)
+        state.exc_noise_scratch = torch.empty_like(state.exc_noise)
+        state.exc_noise_upp = upp
+        # 谐波源绝对相位：从 0 起累加，每块推进"已滚出窗口"的帧相位增量
+        state.sine_phase0 = torch.zeros(1, 1, 1, device=state.device, dtype=dtype)
+        state.sine_upp = upp
 
     def _advance_noise_fields(self) -> None:
         """让两类噪声场随缓冲内容前进（内容 ↔ 噪声样本逐一绑定）。
 
         每块调用一次，且必须在 `_stage_preprocess`（缓冲已左移）之后、合成之前。
         步长按**内容**算：z 场按 10ms 帧（adv 帧），激励场按未拉伸域的样本
-        （adv·upp）。两者都是整数步长，因此不会随块数累积分数偏移。
+        （adv·upp）。都是整数步长，不会随块数累积分数偏移。
         """
         state = self.state
         zc = int(state.samples_per_centis)
         if zc <= 0:
             return
         adv_frames = int(state.block_samples // zc)
-        # z 场形状 (1, C, L)：样本/帧轴在最后一维
+        # z 场形状 (1, C, L)：帧轴在最后一维
         self._roll_noise_field("noise_z", adv_frames, axis=-1)
-        if state.exc_noise_upp > 0:
-            # 激励场形状 (1, L·upp, 1)：样本轴在 dim=1（SineGen 的 (B, T, dim) 布局）
-            self._roll_noise_field("exc_noise", adv_frames * state.exc_noise_upp, axis=1)
+        # 激励场形状 (1, L·upp, 1)：样本轴在 dim=1（SineGen 的 (B, T, dim) 布局）
+        self._roll_noise_field("exc_noise", adv_frames * state.exc_noise_upp, axis=1)
 
     def _roll_noise_field(self, attr: str, adv: int, axis: int) -> None:
-        """把噪声场沿 `axis` 轴左移 adv 并给尾部补新噪声（乒乓缓冲，零分配）。"""
+        """把噪声场沿 `axis` 左移 adv 并给尾部补新噪声（乒乓缓冲，零分配）。"""
         state = self.state
         cur = getattr(state, attr)
         scratch = getattr(state, attr + "_scratch")
-        if cur is None or scratch is None or adv <= 0:
-            return
         length = cur.shape[axis]
         step = min(int(adv), length)
         # inference_mode(False)：本方法在 process_block 的 inference_mode 内被调用，
-        # 而 .normal_() 之后这块张量还要作为图输入参与 copy_；与 runtime/graph.py
-        # 的静态张量同理，必须保持普通张量语义。
+        # 而 .normal_() 之后这块张量还要作为图输入参与 copy_，必须保持普通张量语义。
         with torch.inference_mode(False):
             if step >= length:
-                # 一屏全换（块长 >= 场长）：整场重新采样
+                # 整场重新采样（块长 >= 场长）
                 scratch.normal_()
             else:
                 scratch.narrow(axis, 0, length - step).copy_(
@@ -231,11 +208,10 @@ class InferenceRunner:
         setattr(state, attr + "_scratch", cur)
 
     def warmup(self, n: int = 2) -> None:
-        """预热推理引擎：用静音数据跑 n 个完整块。
+        """预热引擎：用静音数据跑 n 个完整块（GPU 爬频 + cuDNN/L2 热身）。
 
-        职能是 GPU 时钟爬坡 + cuDNN/L2 缓存热身。CUDA Graph 的**捕获**也发生
-        在这里——在第一个「签名未命中」的块上，与 n 的取值无关（n 只决定随后
-        还能回放几次）。失败只警告不影响运行。
+        CUDA Graph 的**捕获**发生在第一个「签名未命中」的块上，与 n 无关（n 只
+        决定随后还能回放几次）。
         """
         state = self.state
         if self.pipeline is None or state.input_wav_16k is None:
@@ -291,36 +267,31 @@ class InferenceRunner:
             state.formant_factor = saved
 
     def _advance_sine_phase(self, pitchf) -> None:
-        """推进谐波源绝对相位：加上「已滚出窗口」的 adv 帧的相位增量。
+        """推进谐波源绝对相位：加上「已滚出窗口」的 adv 帧相位增量。
 
-        SineGen 内部的相位累加从本块 f0 序列的第 0 帧起算（= 把窗口起点当相位零点），
-        所以同一段内容在不同块里起始相位不同。这里维护跨块累加的绝对相位：
-        本块的窗口起点相对下一块已经前进 adv 帧，故相位增量 = Σ(f0·upp/sr)（周），
-        取模 1 保持有界。累加与推进都用同一口径，因此**同一绝对内容位置的相位
-        在相邻块里是连续且相等的**，交叉淡化不再混两个相位不同的波形。
+        SineGen 的相位从本块 f0 第 0 帧起算（= 把窗口起点当相位零点），同一段
+        内容在相邻块里起始相位因此不同。这里维护跨块累加的绝对相位：本块窗口
+        起点相对下一块前进 adv 帧，故增量 = Σ(f0·upp/sr) 周，取模 1 保持有界。
+        累加与推进同口径，于是**同一绝对内容位置的相位在相邻块里相等**。
 
-        `pitchf` 传入的是整窗后处理后的连续 F0（(1, p_len)），首 adv 帧正是
-        「被下一块窗口起点跨过」的那几帧。
+        `pitchf` 是整窗后处理后的连续 F0 (1, p_len)，首 adv 帧正是被下一块
+        窗口起点跨过的那几帧。
         """
         state = self.state
-        phase = state.sine_phase0
-        if phase is None or pitchf is None or state.sine_upp <= 0 or not state.samples_per_centis:
-            return
         adv = max(1, int(state.block_samples // state.samples_per_centis))
         head = int(state.skip_head)
         seg = pitchf[:, head:head + adv]
-        if seg.numel() == 0:
-            return
-        # 先在 fp32 里算增量，再落回场的 dtype：一帧的周期数 = f0·upp/sr，
-        # adv 帧求和后取小数部分（mod 1）——与 SineGen 内部的 cumsum+fmod 同口径
-        cycles = (seg.float().sum() * (float(state.sine_upp) / float(state.model_sr))).to(phase.dtype)
-        phase.add_(cycles).fmod_(1.0)
+        # fp32 里算增量再落回场的 dtype：一帧的周期数 = f0·upp/sr，与 SineGen
+        # 内部的 cumsum+fmod 同口径
+        cycles = (seg.float().sum() * (float(state.sine_upp) / float(state.model_sr))).to(
+            state.sine_phase0.dtype)
+        state.sine_phase0.add_(cycles).fmod_(1.0)
 
     def reset_buffers(self) -> None:
-        """重置所有缓冲区（warmup/预捕获后调用，避免静音数据污染）。
+        """重置所有缓冲区与确定性场（warmup/预捕获后调用，避免静音数据污染）。
 
-        噪声场也在这里重新随机：预热与 formant 预捕获跑过多轮 process_block，
-        每次都会推进噪声场，结束后它已经不对应"新会话的起点"。
+        噪声场在这里重新随机：预热跑过多轮 process_block，每次都推进噪声场，
+        结束后它已不对应新会话的起点。相位归零。
         """
         state = self.state
         self.effects.reset()
@@ -328,12 +299,9 @@ class InferenceRunner:
             state.input_wav_work.zero_()
         if state.input_wav_16k is not None:
             state.input_wav_16k.zero_()
-        for name in ("noise_z", "exc_noise"):
-            field = getattr(state, name)
-            if field is not None:
-                field.normal_()
-        if state.sine_phase0 is not None:
-            state.sine_phase0.zero_()
+        state.noise_z.normal_()
+        state.exc_noise.normal_()
+        state.sine_phase0.zero_()
 
     def reset_error_state(self) -> None:
         self.state.reset_error_state()
@@ -366,11 +334,8 @@ class InferenceRunner:
         t0 = time.perf_counter()
         # 热读 runtime_params：GUI 线程可能正在写，但 CPython float 赋值原子，
         # 读到旧值或新值都安全（最多影响当前块的混合比例/增益，不会崩溃）。
-        #
-        # **两个标量必须在块首一次性快照**：它们都在块尾才被消费（volume 在
-        # 输出增益处），若各自就地读，用户拖滑块时同一块内会混用两个时刻的值
-        # （曾把 volume 留在块尾读，与 rms_mix 不同步）。快照还顺带
-        # 避免热路径上重复属性查找。
+        # 两个标量必须在块首一次性快照：它们都在块尾才被消费，各自就地读会让
+        # 同一块内混用两个时刻的值（拖滑块时 rms_mix 与 volume 不同步）。
         p_rms_mix = self.runtime_params.rms_mix
         p_volume = self.runtime_params.volume
 
@@ -378,14 +343,10 @@ class InferenceRunner:
             # ── stage_input：硬件输入 + 缓冲区滚动 + work_sr→16k 重采样 ──
             mono = self._stage_input(indata)
             self._stage_preprocess(mono)
-            # 缓冲已左移 adv，噪声场同步前进：同一绝对内容位置必须始终对应同一个 ε
+            # 缓冲已左移 adv，噪声场同步前进：同一绝对内容位置必须对应同一个 ε
             self._advance_noise_fields()
 
             # ── stage_features / stage_f0：HuBERT 特征 + F0 原始提取 ──
-            # self.pipeline 由 VoiceEngine._make_runner 构造时注入，恒非 None
-            # （离线/实时都必经 load_model → pipeline 已就绪）；若为 None 会在这里
-            # 立刻 AttributeError 暴露，不做「静默直通」降级——那会把配置错误
-            # 伪装成「能出声但没变声」，掩盖真正的故障。
             ctx.reset(self.runtime_params)
             feats = self.pipeline.extract_features()
 
@@ -493,9 +454,9 @@ class InferenceRunner:
         # 只重采样新块（带额外 2 厘秒样本上下文抵消重采样延迟），输出跳过前 HUBERT_FRAME_SIZE 样本
         resampler_in = state.input_wav_work[-mono.shape[0] - 2 * state.samples_per_centis:]
         resampler_out = state.resampler_work_to_16k(resampler_in)[HUBERT_FRAME_SIZE:]
-        # 只写当前块（最后 block_samples_16k 样本），不写修正帧（前 160 样本）。
-        # 修正帧会覆盖上一块最后10ms，导致 HuBERT 看到的历史在每次推理中都被"修正"，
-        # 连续累积后特征漂移（如"凤凰"连续读越读越飘成"废黄"）。
+        # 只写当前块（最后 block_samples_16k 样本），不写修正帧（前 160 样本）：
+        # 修正帧会覆盖上一块最后 10ms，让 HuBERT 看到的历史在每次推理中都被改写，
+        # 连续累积后特征漂移。
         target_len = state.block_samples_16k
         state.input_wav_16k[-target_len:] = resampler_out[-target_len:]
 
@@ -505,14 +466,8 @@ class InferenceRunner:
         """formant 共振峰偏移（重采样实现）+ 长度对齐。
 
         比例取自 state.formant_ratio——它是 state.formant_factor 经合成帧数取整
-        后的有效值，与 _stage_postprocess_f0 里 pitchf 的缩放严格同一个数。
-        比例 1.0（formant=0）时跳过重采样，直接做长度对齐。
-
-        Args:
-            infer: 合成器输出音频（work_sr 采样率）
-
-        Returns:
-            formant 处理 + 长度对齐后的音频
+        后的有效值，必须与合成器实际渲染的帧数严格配套。
+        比例 1.0（formant=0）时跳过重采样，只做长度对齐。
         """
         state = self.state
 

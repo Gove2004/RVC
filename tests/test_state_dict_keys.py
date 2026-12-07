@@ -130,7 +130,7 @@ class TestInferenceLoaderLoadsLegacyState(unittest.TestCase):
 
         config = [513, 32, 192, 192, 768, 2, 6, 3, 0.0, "1", [3, 7, 11],
                   [[1, 3, 5], [1, 3, 5], [1, 3, 5]], [10, 10, 2, 2], 512, [16, 16, 4, 4], 109, 256, 40000]
-        source = SynthesizerTrnMsNSFsid(*config, is_half=False)
+        source = SynthesizerTrnMsNSFsid(*config)
         del source.enc_q
         saved = to_legacy(source.state_dict())
 
@@ -158,7 +158,7 @@ class TestExportWritesLegacyState(unittest.TestCase):
 
         config = [513, 32, 192, 192, 768, 2, 6, 3, 0.0, "1", [3, 7, 11],
                   [[1, 3, 5], [1, 3, 5], [1, 3, 5]], [10, 10, 2, 2], 512, [16, 16, 4, 4], 109, 256, 40000]
-        source = SynthesizerTrnMsNSFsid(*config, is_half=False)
+        source = SynthesizerTrnMsNSFsid(*config)
         del source.enc_q
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -208,6 +208,31 @@ class TestMergeAcrossNamingStyles(unittest.TestCase):
         self.assertTrue(torch.allclose(
             merged["dec.ups.0.parametrizations.weight.original1"].float(),
             torch.full((3, 2, 2), 3.0)))
+
+
+class TestOnlyF0ModelsAccepted(unittest.TestCase):
+    """本项目只有带 F0 的模型：f0 字段缺失或为 0 一律拒绝，不猜架构。"""
+
+    CONFIG = [513, 32, 192, 192, 768, 2, 6, 3, 0.0, "1", [3, 7, 11],
+              [[1, 3, 5], [1, 3, 5], [1, 3, 5]], [10, 10, 2, 2], 512, [16, 16, 4, 4], 109, 256, 40000]
+
+    def test_rejects_non_f0_checkpoint(self):
+        from rvc.pipeline.loader import SynthesizerLoader
+
+        for f0 in (0, None):
+            with self.subTest(f0=f0), tempfile.TemporaryDirectory() as tmp:
+                path = str(Path(tmp) / "nof0.pth")
+                torch.save({"weight": {}, "config": self.CONFIG,
+                            "sr": "40k", "f0": f0, "version": "v2"}, path)
+                with self.assertRaises(ValueError):
+                    SynthesizerLoader(SimpleNamespace(device="cpu", is_half=False)).load(path)
+
+    def test_constructor_rejects_unknown_kwargs(self):
+        """构造函数不再 **kwargs 吞参数：精度开关传错必须当场报错。"""
+        from rvc.models.synthesizer import SynthesizerTrnMsNSFsid
+
+        with self.assertRaises(TypeError):
+            SynthesizerTrnMsNSFsid(*self.CONFIG, is_half=False)
 
 
 if __name__ == "__main__":

@@ -98,7 +98,6 @@ class _FakeBundle:
     def __init__(self):
         self.synthesizer = _FakeSynth()
         self.model_sr = 40000
-        self.use_f0 = True
 
 
 class _FakeEntry:
@@ -255,12 +254,14 @@ class TestPitchMapBackends(unittest.TestCase):
         self.assertGreaterEqual(float(out[5:].min()), 160.0 - 1e-3)
         self.assertLessEqual(float(out[5:].max()), 720.0 + 1e-3)
 
-    def test_invalid_range_returns_input_untouched(self):
+    def test_invalid_range_raises(self):
         from rvc.pipeline.pitch.postprocess import apply_pitch_map
 
         f0 = torch.linspace(100, 200, 8)
-        self.assertIs(apply_pitch_map(f0, 720, 60, 160, 720), f0)
-        self.assertIs(apply_pitch_map(f0, 60, 720, 720, 160), f0)
+        with self.assertRaises(ValueError):
+            apply_pitch_map(f0, 720, 60, 160, 720)
+        with self.assertRaises(ValueError):
+            apply_pitch_map(f0, 60, 720, 720, 160)
 
     def test_constants_cached_per_device(self):
         from rvc.pipeline.pitch import postprocess
@@ -285,6 +286,8 @@ class TestFormantRestartSemantics(unittest.TestCase):
     """
 
     def _runner(self, formant: float = 0.0):
+        from types import SimpleNamespace
+
         from rvc.core.config import InferenceParams
         from rvc.pipeline.context import InferenceContext
         from rvc.pipeline.state import EngineState
@@ -294,6 +297,11 @@ class TestFormantRestartSemantics(unittest.TestCase):
         params.voice.formant = formant
         pipeline = mock.Mock()
         pipeline.state = EngineState(device="cpu", is_half=False)
+        # 确定性场预生成需要真实形状来源：给最小可用的假模型
+        pipeline.state.synthesizer = SimpleNamespace(
+            inter_channels=8, dec=SimpleNamespace(upp=4))
+        pipeline.state.hubert_model = SimpleNamespace(config=SimpleNamespace(
+            conv_kernel=[10, 3, 3, 3, 3, 2, 2], conv_stride=[5, 2, 2, 2, 2, 2, 2]))
         pipeline.ctx = InferenceContext()
         runner = InferenceRunner(pipeline, params)
         runner.init_processing(40000, 0.25, 0.05, 0.05, 1, 40000)
@@ -349,7 +357,6 @@ class TestFormantDoesNotShiftPitch(unittest.TestCase):
 
         pipe = InferencePipeline.__new__(InferencePipeline)
         pipe.state = EngineState(device="cpu", is_half=False)
-        pipe.state.use_f0 = True
         pipe.state.return_length = 31
         pipe.state.formant_ratio = ratio
         pipe.ctx = InferenceContext()

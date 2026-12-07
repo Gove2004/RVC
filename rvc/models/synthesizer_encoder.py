@@ -9,7 +9,7 @@ from rvc.nn import attentions, modules, vits_blocks
 
 
 class TextEncoder(nn.Module):
-    """HuBERT 特征（+可选 pitch 嵌入）→ 逐帧分布参数 (m_p, logs_p)。"""
+    """HuBERT 特征 + pitch 嵌入 → 逐帧分布参数 (m_p, logs_p)。"""
 
     def __init__(
         self,
@@ -21,7 +21,6 @@ class TextEncoder(nn.Module):
         n_layers: int,
         kernel_size: int,
         p_dropout: float,
-        f0: bool = True,
     ) -> None:
         super(TextEncoder, self).__init__()
         self.out_channels = out_channels
@@ -33,8 +32,7 @@ class TextEncoder(nn.Module):
         self.p_dropout = float(p_dropout)
         self.emb_phone = nn.Linear(in_channels, hidden_channels)
         self.lrelu = nn.LeakyReLU(0.1, inplace=True)
-        if f0:
-            self.emb_pitch = nn.Embedding(256, hidden_channels)  # pitch 256
+        self.emb_pitch = nn.Embedding(256, hidden_channels)
         self.encoder = attentions.Encoder(
             hidden_channels,
             filter_channels,
@@ -48,14 +46,11 @@ class TextEncoder(nn.Module):
     def forward(
         self,
         phone: Tensor,
-        pitch: Optional[Tensor],
+        pitch: Tensor,
         lengths: Tensor,
         skip_head: int | Tensor | None = None,
     ) -> tuple[Tensor, Tensor, Tensor]:
-        if pitch is None:
-            x = self.emb_phone(phone)
-        else:
-            x = self.emb_phone(phone) + self.emb_pitch(pitch)
+        x = self.emb_phone(phone) + self.emb_pitch(pitch)
         x = x * math.sqrt(self.hidden_channels)  # [b, t, h]
         x = self.lrelu(x)
         x = torch.transpose(x, 1, -1)  # [b, h, t]

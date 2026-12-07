@@ -77,7 +77,6 @@ class InferencePipeline:
         self.state.hubert_model = session.hubert
         self.state.synthesizer = session.synthesizer
         self.state.model_sr = session.model_sr
-        self.state.use_f0 = session.use_f0
 
     # ── stage_features / stage_f0：HuBERT 特征 + F0 原始提取 ──
 
@@ -106,17 +105,10 @@ class InferencePipeline:
 
         # 只提取 HuBERT 特征（50fps）。
         #
-        # **不要改成「F0 先启动、再跑 HuBERT」**：那样会让 F0 与 HuBERT 真正并发
-        # （实测整块只省 0.61ms/2.7%——GPU 已饱和，并行不减少总工作量），代价是
-        # **F0 side stream 的 CUDA Graph 回放与主流的 HuBERT / 合成器图回放并发**。
-        # 每个 CUDA Graph 各持私有显存池，PyTorch 明确要求同一张图必须「同流、同序」
-        # 回放；跨流并发回放属未定义行为。
-        # 实测后果（真实实时链路，RTX 5060 Laptop）：数秒~数十秒后音频回调卡在
-        # F0 后处理的 GPU→CPU 同步上，设备再也排不空 → 回调不再被调用、GUI 冻结、
-        # GPU 被占满。**与 mel 前端是否图化无关**：mel 前端走 eager 时，仅放开
-        # F0 先启动，~6s 即复现（fcpe-core replay=56 后挂死）。
-        # 当前顺序（HuBERT 先入队、F0 等它算完）虽然名义上没并行，但它保证了侧流
-        # 图回放不与主流图回放重叠——这个"免费"的串行约束必须保留。
+        # **不要改成「F0 先启动、再跑 HuBERT」**：那会让 F0 side stream 上的
+        # CUDA Graph 与主流上的 HuBERT / 合成器图并发回放。同一张图要求同流同序
+        # 回放，跨流并发属未定义行为（实测数十秒后回调卡在 F0 的 GPU→CPU 同步上，
+        # 设备排不空 → GUI 冻结）。当前顺序保证侧流图不与主流图重叠。
         feats = self._stage_extract_hubert()
 
         # F0 提取（side stream）必须等主流上的 HuBERT 入队之后再启动（见上）。
@@ -164,8 +156,8 @@ class InferencePipeline:
 
         Args:
             feats: 上采样后的特征 (1, p_len, C)，100fps
-            pitch: 离散 F0 (1, p_len)，use_f0=False 时为 None
-            pitchf: 连续 F0 (1, p_len)，use_f0=False 时为 None
+            pitch: 离散 F0 (1, p_len)
+            pitchf: 连续 F0 (1, p_len)
 
         Returns:
             合成音频张量（model_sr 采样率，未做 formant 后处理）
@@ -186,20 +178,12 @@ class InferencePipeline:
     def _start_f0_parallel(self, ctx: InferenceContext) -> None:
         """在 side stream 上启动 F0 原始提取（不截断，不后处理）。
 
-        名字里的 "parallel" 指「F0 计算与后续的 upsample/后处理/合成错开在另一条流上」，
-        **不是**「与 HuBERT 并发」——与本方法的调用时机契约一起看，它实际是串行于 HuBERT 的
-        （原因见 extract_features 与下方 wait_stream 处的注释）。F0 提取不需要 p_len，
-        只在 _sync_f0_parallel 中截断到 p_len。
-
-        use_f0=False 时直接返回。
+        名字里的 "parallel" 指与后续 upsample/后处理/合成错开在另一条流上，
+        **不是**与 HuBERT 并发（调用时机契约见 extract_features）。
         """
         state = self.state
-        if not state.use_f0:
-            ctx.f0_raw = None
-            ctx._f0_raw_untruncated = None
-            return
 
-        # 确保 F0 提取器存在（懒加载，与原逻辑一致）
+        # 确保 F0 提取器存在（懒加载）
         method = ctx.config.f0.method
         if state.f0_extractor is None or state.f0_extractor_method != method:
             state.f0_extractor = create_f0_extractor(
@@ -214,18 +198,11 @@ class InferencePipeline:
         # 关键：side stream 必须等待主 stream 完成 input_wav_16k 的写入，
         # 否则 F0 可能读到半写入的缓冲区（数据竞争 → 偶发 NaN）。
         # 反向同步在 _sync_f0_parallel 中通过 wait_stream(f0_stream) 完成。
-        #
-        # **调用时机契约**：本方法必须在 _stage_extract_hubert **之后**调用。
-        # 这看着"浪费"——wait_stream 会连带等上 HuBERT 的图回放，F0 名义并行、实际串行——
-        # 但这正是必要的约束：一旦 F0 真的与 HuBERT 并发，side stream 上的 CUDA Graph
-        # 回放就会与主流的图回放重叠，跨流并发回放未定义（见 extract_features 注释），
-        # 实测会卡死音频回调。代价只有 0.61ms/2.7%（GPU 已饱和）。
         state.f0_stream.wait_stream(torch.cuda.current_stream(state.device))
 
-        # 在 side stream 上启动 F0 提取（原始值，未截断）
-        # extract_raw 内部使用 run_cuda_graph，会在当前 stream（f0_stream）上 capture/replay
-        # 第二个返回值（confidence）在本链路不参与任何计算，故不接收：
-        # 见 _stage_postprocess_f0 的说明。
+        # 在 side stream 上启动 F0 提取（原始值，未截断）；extract_raw 内部走
+        # run_cuda_graph，在当前 stream（f0_stream）上 capture/replay。
+        # 第二个返回值 confidence 在本链路不参与任何计算，故不接收。
         with torch.cuda.stream(state.f0_stream):
             f0_raw, _ = state.f0_extractor.extract_raw(
                 state.input_wav_16k, HUBERT_SAMPLE_RATE,
@@ -234,14 +211,8 @@ class InferencePipeline:
         ctx._f0_raw_untruncated = f0_raw
 
     def _sync_f0_parallel(self, ctx: InferenceContext) -> None:
-        """同步 F0 side stream，截断到 p_len，存入 ctx.f0_raw。
-
-        use_f0=False 时直接返回。
-        """
+        """同步 F0 side stream，截断到 p_len，存入 ctx.f0_raw。"""
         state = self.state
-        if not state.use_f0:
-            ctx._f0_raw_untruncated = None
-            return
 
         # 等待 side stream 上的 F0 提取完成
         if state.f0_stream is not None:
@@ -251,11 +222,10 @@ class InferencePipeline:
         p_len = ctx.p_len
 
         # 对齐到 p_len 帧，分两种情形（由 F0 提取器是否用尾部窗口决定）：
-        # - 整段窗口（f0 帧数 >= p_len）：取**前** p_len 帧——F0 与特征缓冲左对齐，
-        #   改成取尾部会让整体平移若干帧。
+        # - 整段窗口（f0 帧数 >= p_len）：取**前** p_len 帧——F0 与特征缓冲左对齐。
         # - 尾窗（f0 帧数 < p_len，见 FCPE_TAIL_WINDOW_SEC）：F0 只覆盖缓冲末端，
-        #   必须**右对齐**——左补零到 p_len，使 F0 的末帧落在下标 p_len-1。
-        #   中值滤波是因果的，前段补零不会影响合成器实际取用的尾部帧。
+        #   必须**右对齐**——左补零到 p_len。中值滤波是因果的，前段补零不影响
+        #   合成器实际取用的尾部帧。
         n = f0_raw.shape[0]
         if n >= p_len:
             f0 = f0_raw[:p_len]
@@ -263,51 +233,37 @@ class InferencePipeline:
             f0 = torch.nn.functional.pad(f0_raw, (p_len - n, 0))
 
         ctx.f0_raw = f0[None, :]
-        # 未截断的原始值是「单块临时状态」，用完即弃：留着会让 ctx 的
-        # 生命周期契约（reset 清除一切）不成立，调试/统计代码会读到陈旧 F0，
-        # 而且它是一条跨块活着的 GPU 张量引用。
+        # 未截断的原始值是单块临时状态：留着会让 ctx 的「reset 清除一切」契约
+        # 不成立，且它是一条跨块活着的 GPU 张量引用。
         ctx._f0_raw_untruncated = None
 
     def _stage_postprocess_f0(self, ctx: InferenceContext):
         """F0 后处理（音域映射 + 中值滤波 + 离散化）。
 
-        从 ctx 读取 stage_f0 提取的原始 F0，调用 postprocess_f0 做后处理。
-        pitchf 原样返回：formant 的比例补偿由合成器的 n_res 插值负责，此处不参与。
+        pitchf 原样返回：formant 的比例补偿由合成器的 n_res 插值负责。
 
         Returns:
-            (pitch, pitchf): 离散 F0 (1, p_len)、连续 F0 (1, p_len)
-            use_f0=False 时返回 (None, None)
+            (pitch, pitchf): 离散 F0、连续 F0，各 (1, p_len)
         """
         state = self.state
-        if not state.use_f0:
-            # 无 F0 模型：本阶段不产出音高，必须清掉上一次（有 F0 模型时）的统计，
-            # 否则 GUI 会永久显示切换前的陈旧音高。engine.input_pitch 对 None 返回 0。
-            state.last_input_pitch_gpu = None
-            return None, None
 
-        # 输入音高统计（音域映射之前，非零帧平均，用于 GUI 显示）。
-        # 全程定形 GPU 算子（掩码乘法 + 求和），不做布尔索引 / .item()——
-        # 那会输出数据依赖形状，每块强制同步 GPU 队列 2~3 次打断流水线。
-        # 取回 Python float 的唯一点在 runner 写完主输出之后（队列已排空，零等待）。
+        # 输入音高统计（音域映射之前，非零帧平均，用于 GUI 显示）。全程定形
+        # GPU 算子（掩码乘法 + 求和），不做布尔索引 / .item()——那会输出数据
+        # 依赖形状，每块强制同步 GPU 队列。
         f0_raw_flat = ctx.f0_raw.squeeze(0)
         mask = f0_raw_flat > 0
         state.last_input_pitch_gpu = ((f0_raw_flat * mask).sum(), mask.sum())
 
-        # confidence 刻意不传入：postprocess_f0 不消费它（pitchf 路径只有音域映射 +
-        # 中值滤波 + 离散化）。旧链路把 confidence 一路透传进后处理再丢弃，
-        # 既无收益，又在 FCPE 非 CUDA Graph 路径（confidence=None）触发过 None 下标崩溃。
+        # confidence 刻意不传入：postprocess_f0 不消费它。
         pitch, pitchf = postprocess_f0(
             f0_raw_flat,
             state.device,
             config=ctx.config,
         )
 
-        # **不要在这里乘 formant 比例**：合成器按 return_length2 帧合成时，会把
-        # 谐波源和隐变量一起 interpolate 到 n*upp（见 decoder.Generator.forward），
-        # 这一步对时长做了 L→n_res 的拉伸，恰好把重采样回 return_length 帧时的
-        # 升频抵掉。再乘一次比例会让音高再抬一遍：实测 formant=+2.5 时输出
-        # 基频 ×1.16（396Hz → 460Hz），听感上是"调性别因子顺带变了调"。
-        # 保持 pitchf 原值，音高不变、只有共振峰移动，这才是性别因子的语义。
+        # **不要在这里乘 formant 比例**：合成器按 return_length2 帧合成时会把
+        # 谐波源和隐变量一起 interpolate 到 n·upp（见 GeneratorNSF.forward），
+        # 恰好抵掉重采样回 return_length 帧的升频。再乘一次会让音高也抬上去。
         return pitch[None, :], pitchf[None, :]
 
     def _stage_upsample_features(self, feats: torch.Tensor) -> torch.Tensor:
@@ -327,8 +283,8 @@ class InferencePipeline:
 
         Args:
             feats: 上采样后的特征 (1, p_len, C)，100fps
-            pitch: 离散 F0 (1, p_len)，use_f0=False 时为 None
-            pitchf: 连续 F0 (1, p_len)，use_f0=False 时为 None
+            pitch: 离散 F0 (1, p_len)
+            pitchf: 连续 F0 (1, p_len)
 
         Returns:
             合成音频张量（model_sr 采样率，未做 formant 后处理）
@@ -338,11 +294,10 @@ class InferencePipeline:
         p_len_t = cached_long_tensor(state.long_tensor_cache, ctx.p_len, state.device)
         sid = cached_long_tensor(state.long_tensor_cache, state.sid, state.device)
 
-        # 合成器推理（只回传音频：中间量在图回放时没必要 clone，见 synthesis）
         inferred_audio = infer_synth_audio(
             state.synthesizer, feats, p_len_t,
             pitch, pitchf, sid,
-            state.use_f0, state.is_half,
+            state.is_half,
             skip_head=state.skip_head,
             return_length=state.return_length,
             return_length2=ctx.return_length2,

@@ -1,11 +1,8 @@
-"""z_p 固定噪声场的形状契约。
+"""z_p 确定性噪声场的形状契约。
 
-noise_z 的形状必须与 m_p 完全一致，否则 Synthesizer._z_sample 的形状校验
-判为不匹配、静默退回 randn_like——固定噪声场等于没接，而且不报任何错。
-
-历史偏差：长度曾按 skip_head + return_length 估，而 m_p 的实际长度来自
-feats_up = (hubert_frames + 1) * 2（+1 是上采样的末帧重复），两者恒差一帧，
-于是这个特性从上线起就一直没生效。这里锁死「必须精确算帧数」。
+noise_z 必须与 m_p 完全同形（形状不符当场报错，不会静默退回随机采样）。
+m_p 的实际长度来自 feats_up = (hubert_frames + 1) * 2（+1 是上采样的末帧重复），
+所以长度必须由 HuBERT 卷积栈精确算出，不能用 skip_head + return_length 估。
 """
 import unittest
 
@@ -64,52 +61,11 @@ class TestHubertFrameCount(unittest.TestCase):
             self.assertEqual(feats_up_len, 2 * frames + 2)
 
 
-class TestZSampleContract(unittest.TestCase):
-    """`_z_sample` 的静默退回契约：形状一致才用固定噪声场。
-
-    这条分支的失败是**无声**的——退回 randn_like 不报错、不告警，只是固定噪声场
-    等于没接，表现为持续/重复内容的咬字逐块随机漂移。所以两个方向都要锁：
-    命中时必须原样返回传入张量（不是复制、不是重新采样），不匹配时必须退回。
-    """
-
-    def _z_sample(self, m_p, z_noise):
-        from rvc.models.synthesizer import _SynthesizerTrnMsBase
-
-        # 该方法体内不引用 self，用 None 占位即可，避免构造整个模型
-        return _SynthesizerTrnMsBase._z_sample(None, m_p, z_noise)
-
-    def test_matching_shape_returns_the_same_tensor(self):
-        import torch
-
-        m_p = torch.zeros(1, 192, 56)
-        z = torch.ones(1, 192, 56)
-        out = self._z_sample(m_p, z)
-        self.assertIs(out, z, "命中时必须原样返回传入张量，否则固定噪声场没意义")
-
-    def test_mismatched_shape_falls_back(self):
-        import torch
-
-        m_p = torch.zeros(1, 192, 56)
-        for bad in (torch.ones(1, 192, 57), torch.ones(1, 192, 55),
-                    torch.ones(1, 192)):
-            out = self._z_sample(m_p, bad)
-            self.assertEqual(tuple(out.shape), tuple(m_p.shape))
-            self.assertIsNot(out, bad, "形状不符时必须退回重新采样")
-
-    def test_none_falls_back(self):
-        import torch
-
-        m_p = torch.zeros(1, 192, 56)
-        out = self._z_sample(m_p, None)
-        self.assertEqual(tuple(out.shape), tuple(m_p.shape))
-
-
 class TestRealHubertConfigFrames(unittest.TestCase):
     """用真实 assets/hubert/base/config.json 校验帧数，而不是假配置。
 
     假配置只能证明公式自洽；真实资产才能证明「runner 预生成的 noise_z 长度」
     与「upsample_features 实际输出长度」在被测环境里确实相等。
-    历史偏差（按 skip_head + return_length 估，恒差一帧）正是漏在这一步。
     """
 
     @classmethod
