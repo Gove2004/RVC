@@ -216,11 +216,13 @@ class WindowLifecycle:
     def _on_mode_passthrough(self):
         """原声档：麦克风原样转发到主输出（不经模型）。
 
-        从停止档进入；从变声档点击则先停引擎再开直通（同一路径逐级让位）。
+        从停止档进入；从变声档点击则先停引擎再开直通（同一路径逐级让位）；
+        加载中点原声 = 放弃这次加载（模型加载无法安全中断，线程照常跑完由
+        finished 自行回收），立刻开直通——用户要的是现在能出声。
         """
         if self._loading:
-            self._refresh_mode()
-            return
+            self._cancel_load()
+            self._reset_runtime_ui()
         if self.controller.is_running:
             self._stop()
         if self.controller.passthrough_running:

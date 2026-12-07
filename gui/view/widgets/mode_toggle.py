@@ -55,8 +55,11 @@ class ModeToggle(QWidget):
         self.set_mode("stop")
 
     def set_mode(self, mode: str) -> None:
-        """程序化设置当前档（不发 modeChanged）。mode 可为 'loading'（无勾选段，
-        仅停止可点——加载中取消加载的唯一出口）。"""
+        """程序化设置当前档（不发 modeChanged）。
+
+        mode 可为 'loading'：变声段显示「载入」并禁用（加载正在进行），原声与
+        停止仍可点——加载中切原声是「别再等了，先让我出声」的正当操作。
+        """
         if mode not in self._VALID:
             raise ValueError(f"未知档位: {mode}")
         self._mode = mode
@@ -65,7 +68,7 @@ class ModeToggle(QWidget):
         for m, b in self._buttons.items():
             checked = m == mode
             b.setChecked(checked)
-            b.setEnabled(not loading or m == "stop")
+            b.setEnabled(not loading or m != "convert")
             b.setStyleSheet(self._segment_qss(
                 self._COLORS[m] if checked else None,
                 self._radii_tmpls[m],

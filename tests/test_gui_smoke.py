@@ -398,5 +398,68 @@ class TestFormantCommitStop(unittest.TestCase):
         lc._save_gui_config.assert_not_called()
 
 
+class TestModeToggleLoadingState(unittest.TestCase):
+    """加载态只禁用「变声」段：原声与停止必须可点。
+
+    变声正在加载中，重复点没有意义；但加载可能要几秒，此时用户想直接出声
+    （原声）或退出（停止）是正当操作，不能被锁死。
+    """
+
+    def _toggle(self):
+        from gui.view.widgets.mode_toggle import ModeToggle
+
+        toggle = ModeToggle()
+        toggle.set_mode("loading")
+        return toggle
+
+    def test_passthrough_and_stop_enabled_while_loading(self):
+        toggle = self._toggle()
+        self.assertTrue(toggle._buttons["passthrough"].isEnabled())
+        self.assertTrue(toggle._buttons["stop"].isEnabled())
+
+    def test_convert_disabled_and_labelled_loading(self):
+        toggle = self._toggle()
+        self.assertFalse(toggle._buttons["convert"].isEnabled())
+        self.assertEqual(toggle._buttons["convert"].text(), "载入")
+
+    def test_leaving_loading_reenables_everything(self):
+        toggle = self._toggle()
+        toggle.set_mode("stop")
+        self.assertEqual(toggle._buttons["convert"].text(), "变声")
+        self.assertTrue(all(b.isEnabled() for b in toggle._buttons.values()))
+
+
+class TestPassthroughDuringLoading(unittest.TestCase):
+    """加载中切「原声」必须真的切过去：取消加载 + 立即开直通。"""
+
+    def _lifecycle(self):
+        from unittest import mock
+
+        from gui.view.lifecycle import WindowLifecycle
+
+        lc = WindowLifecycle.__new__(WindowLifecycle)
+        lc._loading = True
+        lc._cancel_load = mock.Mock()
+        lc._reset_runtime_ui = mock.Mock()
+        lc._refresh_mode = mock.Mock()
+        lc._stop = mock.Mock()
+        lc.tray = None
+        lc.controller = SimpleNamespace(
+            is_running=False, passthrough_running=False,
+            start_passthrough=mock.Mock())
+        lc.device_catalog = SimpleNamespace(
+            get_input_device_index=lambda i: 3,
+            get_output_device_index=lambda i: 7)
+        lc.input_combo = SimpleNamespace(currentIndex=lambda: 0)
+        lc.output_combo = SimpleNamespace(currentIndex=lambda: 0)
+        return lc
+
+    def test_cancels_load_and_starts_passthrough(self):
+        lc = self._lifecycle()
+        lc._on_mode_passthrough()
+        lc._cancel_load.assert_called_once()
+        lc.controller.start_passthrough.assert_called_once_with(3, 7)
+
+
 if __name__ == "__main__":
     unittest.main()
