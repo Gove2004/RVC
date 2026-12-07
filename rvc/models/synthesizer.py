@@ -27,6 +27,10 @@ _SR_BY_KEY = {
 # 即 flow 的起点 head - FLOW_CONTEXT_COMPENSATION_FRAMES，decoder 的起点 head。
 FLOW_CONTEXT_COMPENSATION_FRAMES = 24
 
+# z_noise 形状不符的告警只打一次（见 _z_sample）：这是进程级一次性提示，
+# 不是每块的运行日志。
+_z_noise_shape_warned = False
+
 
 class _SynthesizerTrnMsBase(nn.Module):
     """统一的 Synthesizer 基类 — 通过 use_f0 参数控制是否使用 F0。"""
@@ -183,9 +187,22 @@ class _SynthesizerTrnMsBase(nn.Module):
 
     def _z_sample(self, m_p: Tensor, z_noise: Tensor | None) -> Tensor:
         """z_p 采样噪声：传入预生成固定噪声场（形状须与 m_p 一致）则确定性
-        采样，否则逐次随机（randn_like，训练与未注入噪声场时的行为）。"""
-        if z_noise is not None and z_noise.shape == m_p.shape:
-            return z_noise
+        采样，否则逐次随机（randn_like，训练与未注入噪声场时的行为）。
+
+        形状不符时退回随机采样，但**只在首次告警一次**：这条降级是无声的
+        （输出照常、只是确定性渲染失效），曾经因为长度公式写错而整整一版
+        都没生效过。告警放在捕获期/首块即可暴露，不会每块刷日志。
+        """
+        global _z_noise_shape_warned
+        if z_noise is not None:
+            if z_noise.shape == m_p.shape:
+                return z_noise
+            if not _z_noise_shape_warned:
+                _z_noise_shape_warned = True
+                logger.warning(
+                    "z_noise 形状 %s 与 m_p %s 不一致，退回随机采样（确定性渲染失效）",
+                    tuple(z_noise.shape), tuple(m_p.shape),
+                )
         return torch.randn_like(m_p)
 
     def infer(
