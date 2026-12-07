@@ -7,7 +7,7 @@
   ├─ stage_preprocess   work 缓冲滚动 + work_sr→16k 重采样（只写当前块）
   ├─ stage_features     HuBERT 全窗特征（50fps）；F0 原始提取在 side stream 异步启动
   ├─ stage_f0           F0 同步/截断 + 音域映射/中值滤波/离散化 + 特征 ×2 上采样(100fps)
-  ├─ stage_synthesis    合成器推理（固定噪声场）→ 模型率→work_sr 重采样 → formant → 长度对齐
+  ├─ stage_synthesis    合成器推理（确定性噪声场）→ 模型率→work_sr 重采样 → formant → 长度对齐
   └─ stage_output       RMS 响度混合 → SOLA 拼接 → 音量钳制 → 硬件输出（主 + 可选副）
 ```
 
@@ -127,13 +127,24 @@ skip_head=250、return_length=16：
 - **16k 重采样只写当前块、不写修正帧**（70e5b4b）：写修正帧会每块改写上一块尾部
   10ms，HuBERT 历史逐块漂移。守卫测试：
   `test_16k_write_only_touches_current_block`。
-- **固定噪声场 `state.noise_z`（d2d2257）**：会话级固定，消除持续发声逐块渲染漂移。
-  `_z_sample` 形状不匹配时**静默退回 `randn_like`、不报错**——等于没接上。
-  改缓冲区长度/`extra_time` 后**必须重建 `noise_z`**。契约锁在
-  `tests/test_noise_z_shape.py`。合成器三处随机量的形状要求（改随机源先确认形状真被
-  接受，不符会静默退回随机）：`sine_rand_ini` (1,1,dim)（`synthesizer_decoder.py`
-  `_f02sine`）、sine 噪声 `randn_like(sine_waves)`、`z_sample` 与 `m_p` 同形
-  （`synthesizer.py:_z_sample`）；`upp = prod(upsample_rates)`。
+- **确定性噪声场必须随内容滚动**（`state.noise_z` / `state.exc_noise`，
+  `runner._advance_noise_fields`）：两类噪声（z_p 后验噪声、NSF 激励噪声）都是
+  **内容的函数**——同一绝对内容位置在任何块里必须拿到同一个 ε。缓冲每块左移
+  `adv` 帧，所以每块要把噪声场左移同量、尾部补新噪声（乒乓缓冲，热路径零分配）。
+  **只生成一次然后逐块复用等于每块重抽噪声**：内容与 ε 脱钩，交接处两份渲染的
+  幅度谱不同，100ms 交叉淡化就是在混合两个不同信号（重影/梳状）。
+  - 步长按内容算：z 场 `adv` 帧；激励场 `adv·upp` 样本（SineGen 收的是**未拉伸**
+    的 `return_length` 帧，stretching 发生在它之后，故不随 formant 档位变）。
+  - 两者都是**图输入张量**（key 后缀 `-dz` / `-dn`）。激励噪声尤其不能留给图内的
+    `randn_like`：curand 状态会被固化进图，回放永远得到同一组数。
+  - z 场长度 = `p_len - max(skip_head - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)`
+    （不是 `skip_head + return_length`，两者恒差一帧）；`_z_sample` 形状不符时
+    **静默退回 `randn_like`**（等于没接上）。激励场形状 `(1, return_length·upp, 1)`，
+    样本轴在 **dim=1**（`SineGen` 的 `(B, T, dim)` 布局）；形状不符在 SineGen 内
+    直接 raise，不静默降级。
+  - `reset_buffers()` 会把两类噪声场重新随机（预热/预捕获跑过多轮，场已被推进）。
+  - 契约锁在 `tests/test_noise_field_roll.py`（滚动语义/步长/乒乓/轴）与
+    `tests/test_noise_z_shape.py`（形状推导）。`upp = prod(upsample_rates)`。
 - **调 formant 不能动 pitchf**：decoder 里 `n_res` 的 interpolate 已把时长拉伸的降频
   抵掉；再乘一次比例音高会被抬一遍（实测 +2.5 档 396Hz→460Hz）。`pitchf` 原样进
   合成器，实测三档输出基频一致（396.04Hz）、频谱质心随档位移动（1173→1378/1031Hz）。

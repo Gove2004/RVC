@@ -31,6 +31,7 @@
 | 原子写 + 退避重试 | `test_atomic.py` | [training.md](training.md) |
 | 离散 pitch bin 对齐上游 | `test_pitch_map.py::TestCoarseF0MatchesUpstream`（1200 频点逐值） | [training.md](training.md) |
 | 固定噪声场形状 | `test_noise_z_shape.py` | [realtime-pipeline.md](realtime-pipeline.md) |
+| 噪声场随内容滚动（z/激励） | `test_noise_field_roll.py` | [realtime-pipeline.md](realtime-pipeline.md) |
 | GradScaler 初始倍率 | `test_train_pipeline_contracts.py::TestGradScalerInitScale` | [training.md](training.md) |
 | 续训 lr 不多衰减 | `test_train_pipeline_contracts.py::TestLrScheduleAcrossResume` | [training.md](training.md) |
 | scaler 状态进 checkpoint | `test_train_pipeline_contracts.py::TestGradScalerStateSurvivesResume` | [training.md](training.md) |
