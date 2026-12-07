@@ -133,7 +133,11 @@ class InferenceRunner:
         )
 
     def _init_noise_z(self) -> None:
-        """预生成 z_p 固定噪声场，形状须与 m_p 精确一致（use_f0 路径要切 flow_head）。"""
+        """预生成两类确定性噪声场：z_p 后验噪声、NSF 激励噪声。
+
+        两者的形状都必须精确（见各处注释）：z 场形状与 m_p 严格相等，激励场
+        长度 = return_length · upp（SineGen 收到的是**未拉伸**的 return_length 帧）。
+        """
         state = self.state
         # 必须在任何 CUDA Graph 捕获**之前**预生成（捕获期间建张量会落进图的
         # 私有内存池，跨图复用直接报错）。每次 init_processing 重建（块参数可能变了）。
@@ -154,8 +158,67 @@ class InferenceRunner:
             state.noise_z = torch.randn(
                 1, state.synthesizer.inter_channels, length,
                 device=state.device, dtype=dtype)
+            state.noise_z_scratch = torch.empty_like(state.noise_z)
+
+            # 激励噪声：只有 NSF 解码器（use_f0）才有谐波/噪声源
+            upp = int(getattr(state.synthesizer.dec, "upp", 0) or 0) if state.use_f0 else 0
+            n_exc = int(state.return_length) * upp
+            if upp > 0 and n_exc > 0:
+                state.exc_noise = torch.randn(
+                    1, n_exc, 1, device=state.device, dtype=dtype)
+                state.exc_noise_scratch = torch.empty_like(state.exc_noise)
+                state.exc_noise_upp = upp
+            else:
+                state.exc_noise = None
+                state.exc_noise_scratch = None
+                state.exc_noise_upp = 0
         else:
             state.noise_z = None
+            state.noise_z_scratch = None
+            state.exc_noise = None
+            state.exc_noise_scratch = None
+            state.exc_noise_upp = 0
+
+    def _advance_noise_fields(self) -> None:
+        """让两类噪声场随缓冲内容前进（内容 ↔ 噪声样本逐一绑定）。
+
+        每块调用一次，且必须在 `_stage_preprocess`（缓冲已左移）之后、合成之前。
+        步长按**内容**算：z 场按 10ms 帧（adv 帧），激励场按未拉伸域的样本
+        （adv·upp）。两者都是整数步长，因此不会随块数累积分数偏移。
+        """
+        state = self.state
+        zc = int(state.samples_per_centis)
+        if zc <= 0:
+            return
+        adv_frames = int(state.block_samples // zc)
+        # z 场形状 (1, C, L)：样本/帧轴在最后一维
+        self._roll_noise_field("noise_z", adv_frames, axis=-1)
+        if state.exc_noise_upp > 0:
+            # 激励场形状 (1, L·upp, 1)：样本轴在 dim=1（SineGen 的 (B, T, dim) 布局）
+            self._roll_noise_field("exc_noise", adv_frames * state.exc_noise_upp, axis=1)
+
+    def _roll_noise_field(self, attr: str, adv: int, axis: int) -> None:
+        """把噪声场沿 `axis` 轴左移 adv 并给尾部补新噪声（乒乓缓冲，零分配）。"""
+        state = self.state
+        cur = getattr(state, attr)
+        scratch = getattr(state, attr + "_scratch")
+        if cur is None or scratch is None or adv <= 0:
+            return
+        length = cur.shape[axis]
+        step = min(int(adv), length)
+        # inference_mode(False)：本方法在 process_block 的 inference_mode 内被调用，
+        # 而 .normal_() 之后这块张量还要作为图输入参与 copy_；与 runtime/graph.py
+        # 的静态张量同理，必须保持普通张量语义。
+        with torch.inference_mode(False):
+            if step >= length:
+                # 一屏全换（块长 >= 场长）：整场重新采样
+                scratch.normal_()
+            else:
+                scratch.narrow(axis, 0, length - step).copy_(
+                    cur.narrow(axis, step, length - step))
+                scratch.narrow(axis, length - step, step).normal_()
+        setattr(state, attr, scratch)
+        setattr(state, attr + "_scratch", cur)
 
     def warmup(self, n: int = 2) -> None:
         """预热推理引擎：用静音数据跑 n 个完整块。
@@ -218,13 +281,21 @@ class InferenceRunner:
             state.formant_factor = saved
 
     def reset_buffers(self) -> None:
-        """重置所有缓冲区（warmup 后调用，避免静音数据污染）。"""
+        """重置所有缓冲区（warmup/预捕获后调用，避免静音数据污染）。
+
+        噪声场也在这里重新随机：预热与 formant 预捕获跑过多轮 process_block，
+        每次都会推进噪声场，结束后它已经不对应"新会话的起点"。
+        """
         state = self.state
         self.effects.reset()
         if state.input_wav_work is not None:
             state.input_wav_work.zero_()
         if state.input_wav_16k is not None:
             state.input_wav_16k.zero_()
+        for name in ("noise_z", "exc_noise"):
+            field = getattr(state, name)
+            if field is not None:
+                field.normal_()
 
     def reset_error_state(self) -> None:
         self.state.reset_error_state()
@@ -269,6 +340,8 @@ class InferenceRunner:
             # ── stage_input：硬件输入 + 缓冲区滚动 + work_sr→16k 重采样 ──
             mono = self._stage_input(indata)
             self._stage_preprocess(mono)
+            # 缓冲已左移 adv，噪声场同步前进：同一绝对内容位置必须始终对应同一个 ε
+            self._advance_noise_fields()
 
             # ── stage_features / stage_f0：HuBERT 特征 + F0 原始提取 ──
             # self.pipeline 由 VoiceEngine._make_runner 构造时注入，恒非 None

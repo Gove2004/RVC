@@ -84,7 +84,24 @@ class EngineState:
     # （实测：比特级重复输入下 凤凰→粉王→安安，固定噪声后稳定期 2.5s→9s+）。
     # 固定后 z_p = m_p + exp(logs_p)·ε_fixed：内容不变则渲染不变，内容变化
     # 照常经 m_p/logs_p 体现。作为张量图输入传入，回放复用同一份值。
+    #
+    # **噪声必须随缓冲内容一起滚动**（见 runner._advance_noise_fields）：缓冲每块
+    # 左移 adv 帧，同一段内容落到噪声场的不同下标上。只"生成一次、每块原样复用"
+    # 等价于每块重抽噪声——内容与 ε 的绑定被切断，持续音/长音逐块重新诠释，
+    # 而 100ms 交叉淡化会把两份谱包络不同的渲染混在一起（重影/梳状）。
+    # 滚动后不变量：**同一绝对内容位置永远对应同一个 ε**。
     noise_z: torch.Tensor | None = None
+    # 上一项的滚动伙伴（乒乓缓冲，避免热路径每块分配）。两块形状/设备/dtype 相同。
+    noise_z_scratch: torch.Tensor | None = None
+
+    # NSF 激励噪声场（SineGen 的气声/清音激励），形状 (1, return_length·upp, 1)。
+    # 与 noise_z 同理：它是**逐样本**随机量，且被 CUDA Graph 固化（curand 状态进图），
+    # 不滚动就等于"按缓冲坐标锁定"的静态噪声场——同一清音（s/sh）每块拿到不同噪声，
+    # 交叉淡化时电平与频谱抖动。滚动步长 = adv · upp（未拉伸域，见 runner）。
+    exc_noise: torch.Tensor | None = None
+    exc_noise_scratch: torch.Tensor | None = None
+    # 一帧（10ms）激励对应多少个样本 = decoder 的 upp（upsample 率乘积）
+    exc_noise_upp: int = 0
 
     # 本块的输入音高（Hz，音域映射前；全清音/无 F0 模型时为 0）。
     # 由 runner 在「同步 D2H 写完主输出之后」取回成 Python float——
