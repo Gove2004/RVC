@@ -9,6 +9,7 @@ from unittest import mock
 
 import numpy as np
 
+from rvc.core.constants import HUBERT_FRAME_SIZE
 from rvc.core.errors import CancelledError
 from rvc.streaming import offline
 
@@ -104,6 +105,109 @@ class TestRunStream(unittest.TestCase):
         self.assertEqual(writer.call_args.kwargs["subtype"], "FLOAT")
 
 
+class _DelayedPassthroughRunner:
+    """假 runner：把输入定长滞后 `delay` 后原样吐出，模拟流式管线的时间轴。
+
+    `delay` 不是随手给的数字，而是从缓冲区几何**结构性**推出来的：合成器消费的
+    特征窗是 `[skip_head, skip_head+return_length)`，而 16k 缓冲里比这个窗多出来
+    的尾巴就是「已经采进来、还没进窗」的右侧上下文——它才是输出滞后的主项。
+    再加上 SOLA 缓冲与搜索窗：
+
+        delay = 右侧上下文样本 + sola_buffer + sola_search
+
+    右侧上下文按 16k 缓冲长度算，于是「16k 缓冲按哪个时长预留」这件事第一次有了
+    可执行断言：改成按 sola_buffer 预留，右侧上下文归零，实时延迟随之少
+    (crossfade - sola_buffer)——而离线裁剪量仍按 crossfade 算，两者立刻对不上。
+    """
+
+    def __init__(self, geo, frame_size):
+        self.state = SimpleNamespace(
+            crossfade_samples=geo.crossfade_samples,
+            sola_search_samples=geo.sola_search_samples,
+            block_samples=geo.block_samples,
+        )
+        right_ctx_frames = (geo.buffer_16k_samples // frame_size
+                            - geo.skip_head - geo.return_length)
+        self.right_ctx_frames = right_ctx_frames
+        self.delay = (right_ctx_frames * geo.samples_per_centis
+                      + geo.sola_buffer_samples + geo.sola_search_samples)
+        self._hist = np.zeros(0, dtype=np.float32)
+
+    def process_block(self, indata, outdata, frames):
+        seg = np.asarray(indata[:frames], dtype=np.float32)
+        if seg.ndim > 1:            # run_stream 喂 1D，真实设备回调给 2D
+            seg = seg[:, 0]
+        self._hist = np.concatenate([self._hist, seg])
+        end = len(self._hist) - self.delay
+        start = end - frames
+        outdata[:, 0] = 0.0
+        if end > 0:
+            seg = self._hist[max(start, 0):end]
+            if seg.size:
+                outdata[frames - seg.size:, 0] = seg
+
+
+class TestCropMatchesBufferGeometry(unittest.TestCase):
+    """离线裁剪量（crossfade+search）必须等于缓冲几何隐含的流式延迟。
+
+    这条耦合是隐式的：`buffer_geometry` 按**原始 crossfade** 预留 16k 缓冲
+    （`extra + crossfade + search + block`），而合成窗只取
+    `block + sola_buffer + search`——crossfade > sola_buffer 时多出的
+    (crossfade - sola_buffer) 就成了右侧上下文。谁要"顺手优化"把 16k 缓冲也按
+    sola_buffer 算（看着只是白搬几帧上下文），实时延迟会真的少一截，而
+    `offline.run_stream` 的裁剪量不变 ⇒ 离线输出整体前移、开头被砍。
+
+    `test_streaming_offline.py` 里原有的 `test_crop_compensates_streaming_delay`
+    是自证式的（expected 用同一条公式算），抓不住这类改动；这里把延迟改成从
+    几何推导 + 逐样本对齐，两边只要有一边没跟着改就会失败。
+    """
+
+    # 现役配置（block 50ms / crossfade 100ms，S 被上限压到 block）与
+    # crossfade < block 的组合（此时 S = crossfade，右侧上下文为 0）都要覆盖：
+    # 两种情况延迟都该是 crossfade + search，只是来源不同。
+    GEOMETRIES = (
+        (48000, 0.05, 0.10, 1.0),
+        (48000, 0.10, 0.04, 0.50),
+        (44100, 0.10, 0.10, 2.0),
+    )
+
+    def test_delay_from_geometry_equals_crop(self):
+        from rvc.streaming.buffers import buffer_geometry
+
+        for work_sr, block_time, crossfade_time, extra_time in self.GEOMETRIES:
+            with self.subTest(sr=work_sr, block=block_time, crossfade=crossfade_time):
+                geo = buffer_geometry(work_sr, block_time, crossfade_time, extra_time)
+                runner = _DelayedPassthroughRunner(geo, HUBERT_FRAME_SIZE)
+                self.assertGreaterEqual(
+                    runner.right_ctx_frames, 0,
+                    "消费窗超出 16k 缓冲：合成器会读到缓冲之外的内容")
+                self.assertEqual(
+                    runner.delay, geo.crossfade_samples + geo.sola_search_samples,
+                    "几何隐含延迟 ≠ 离线裁剪量：改 16k 缓冲预留口径就必须同步改 "
+                    "offline.run_stream 的 delay 与文档里的延迟公式")
+
+    def test_output_stays_aligned_with_input(self):
+        """端到端：脉冲输入经「延迟 + 裁剪」后必须回到原位置，不能整体平移。"""
+        from rvc.streaming.buffers import buffer_geometry
+
+        for work_sr, block_time, crossfade_time, extra_time in self.GEOMETRIES:
+            with self.subTest(sr=work_sr, block=block_time, crossfade=crossfade_time):
+                geo = buffer_geometry(work_sr, block_time, crossfade_time, extra_time)
+                runner = _DelayedPassthroughRunner(geo, HUBERT_FRAME_SIZE)
+                wav = np.zeros(work_sr // 2, dtype=np.float32)
+                pulses = [work_sr // 10, work_sr // 4, work_sr // 2 - 1]
+                wav[pulses] = 1.0
+                # pad 取固定倍数而不取 runner.delay：留边够宽，几何改坏时失败点落在
+                # 「脉冲位置平移」而不是「输出长度不够」，报错直接指向真正的毛病。
+                out = offline.run_stream(
+                    wav, runner, block=geo.block_samples,
+                    pad=3 * (geo.crossfade_samples + geo.sola_search_samples))
+                self.assertEqual(out.shape, wav.shape)
+                np.testing.assert_array_equal(
+                    np.flatnonzero(out != 0.0), np.array(pulses),
+                    "离线输出与输入时间轴错位：裁剪量与实际流式延迟不一致")
+
+
 class TestProcessFileNotReentrant(unittest.TestCase):
     """process_file 必须不可重入：并发调用要立刻报可读错，而非静默产生 CUDA 错。
 
@@ -116,11 +220,15 @@ class TestProcessFileNotReentrant(unittest.TestCase):
     """
 
     def _engine(self):
+        from rvc.core.config import InferenceParams
         from rvc.streaming.engine import VoiceEngine
 
         e = VoiceEngine.__new__(VoiceEngine)   # 绕过 __init__（要真 CUDA）
         import threading
         e._offline_lock = threading.Lock()
+        e._setup_lock = threading.Lock()
+        e._prewarm_active = False
+        e.runtime_params = InferenceParams()
         e.pipeline = SimpleNamespace(model_sr=40000)
         return e
 
@@ -148,6 +256,64 @@ class TestProcessFileNotReentrant(unittest.TestCase):
         finally:
             released.set()
             t.join(3.0)
+
+    def test_prewarm_holder_reported_as_prewarm(self):
+        """预暖也持 _offline_lock，报错不能诬告「有离线转换在跑」。
+
+        窗口刚开、后台预暖还在全量程捕获 formant 图（大几何可达数十秒）时点
+        「离线转换」就落在这条路径上——GUI 可达，不是理论路径。
+        """
+        import threading
+
+        e = self._engine()
+        acquired = threading.Event()
+        release = threading.Event()
+
+        def prewarm_holder():
+            e._offline_lock.acquire()
+            e._prewarm_active = True      # 与 prewarm_runner 的置位顺序一致
+            acquired.set()
+            release.wait(3.0)
+            e._prewarm_active = False
+            e._offline_lock.release()
+
+        t = threading.Thread(target=prewarm_holder, daemon=True)
+        t.start()
+        acquired.wait(3.0)
+        try:
+            with self.assertRaises(RuntimeError) as ctx:
+                e.process_file(SimpleNamespace(input_path="x.wav",
+                                               output_path="y.wav"))
+            msg = str(ctx.exception)
+            self.assertIn("后台预暖", msg)
+            self.assertIn("没有离线转换在跑", msg)
+            self.assertNotIn("不可重入", msg)
+        finally:
+            release.set()
+            t.join(3.0)
+
+    def test_setup_in_progress_raises_readable_error(self):
+        """setup 持锁启动实时流期间，离线转换必须立刻拒绝。
+
+        两者都经 _make_runner 重写同一份 pipeline.state（缓冲几何 / 确定性场 /
+        CUDA Graph），并发会互相踩坏；非阻塞报错优于等几十秒。
+        """
+        from rvc.core.config import OfflineParams
+
+        e = self._engine()
+        task = OfflineParams(input_path="x.wav", output_path="y.wav")
+        e._setup_lock.acquire()       # 模拟 setup 正持锁开流
+        try:
+            with mock.patch("rvc.streaming.offline.load_audio_at_sr",
+                            return_value=np.zeros(1600, dtype=np.float32)):
+                with self.assertRaises(RuntimeError) as ctx:
+                    e.process_file(task)
+            self.assertIn("实时引擎正在启动", str(ctx.exception))
+            # 被拒绝时不得留下任何副作用：锁释放、runner 未被替换
+        finally:
+            e._setup_lock.release()
+        self.assertFalse(e._offline_lock.locked(), "被拒绝后没释放 _offline_lock")
+        self.assertFalse(hasattr(e, "_runner"))
 
     def test_lock_released_after_failure(self):
         """异常路径也必须释放锁，否则引擎永久卡死。"""

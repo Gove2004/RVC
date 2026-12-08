@@ -75,6 +75,20 @@ class TestPrewarmCapture(unittest.TestCase):
         self.assertEqual(eng._prewarm_sig,
                          eng._runner_sig(40000, 2, 0.1, 0.1, 2.5))
         self.assertFalse(eng._offline_lock.locked())
+        self.assertFalse(eng._prewarm_active, "预暖结束后必须清位，否则报错文案长期诬告")
+
+    def test_active_flag_set_while_holding(self):
+        """预暖持锁期间置位——process_file 靠它区分「预暖」与「离线转换在跑」。"""
+        eng = _bare_engine()
+        seen = []
+
+        def record(*args, **kwargs):
+            seen.append(eng._prewarm_active)
+
+        eng._make_runner.side_effect = record
+        with mock.patch("rvc.streaming.engine.sd.query_devices", return_value=_QUERY):
+            eng.prewarm_runner("model", 0, 1, 0.1, 0.1, 2.5)
+        self.assertEqual(seen, [True])
 
     def test_failure_is_silent_and_releases_lock(self):
         eng = _bare_engine()
@@ -82,6 +96,7 @@ class TestPrewarmCapture(unittest.TestCase):
         with mock.patch("rvc.streaming.engine.sd.query_devices", return_value=_QUERY):
             eng.prewarm_runner("model", 0, 1, 0.1, 0.1, 2.5)  # 不抛
         self.assertFalse(eng._offline_lock.locked())
+        self.assertFalse(eng._prewarm_active)
         self.assertIsNone(eng._prewarm_sig)
 
 

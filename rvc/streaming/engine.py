@@ -88,11 +88,19 @@ class VoiceEngine:
         self._load_lock = threading.Lock()
         # 离线转换互斥锁：process_file 会替换 self._runner，两个并发调用会互相
         # 破坏 CUDA Graph 捕获。用非阻塞获取，冲突时立刻报错而非静默出错。
+        # 后台预暖也持这把锁（它同样在建 runner），持有者身份靠 _prewarm_active 区分。
         self._offline_lock = threading.Lock()
-        # runner 构建互斥锁：串行化 setup（主线程）与后台预暖 prewarm_runner。
-        # 两者都经 _make_runner 写共享 pipeline.state 并捕获图，必须互斥；
-        # 预暖持锁期间点击 setup 会等它完成，随后命中已捕获的图走纯 replay。
+        # runner 构建互斥锁：串行化 setup（主线程）、后台预暖 prewarm_runner 与
+        # 离线 process_file。三者都经 _make_runner 写共享 pipeline.state（缓冲几何、
+        # 确定性场、CUDA Graph）并捕获图，必须互斥；预暖持锁期间点击 setup 会等它
+        # 完成，随后命中已捕获的图走纯 replay。
         self._setup_lock = threading.Lock()
+        # 后台预暖是否正持 _offline_lock。process_file 拿锁失败时靠它区分「离线转换
+        # 在跑」与「预暖在捕获图」：两种情况给用户的建议完全不同（前者要等当前转换
+        # 结束或取消，后者只是引擎在后台热图，压根没有转换）。
+        # 读侧不加锁——只用于挑报错措辞。写入方（预暖）在拿到锁之后置位、放锁之前
+        # 清位，所以读到 True 就说明预暖确实还持着锁；最坏窗口只有收尾那几条指令。
+        self._prewarm_active = False
         # 后台预暖成功时的几何签名（见 _runner_sig）。setup 命中同签名时把
         # warmup 退化为少量 replay（图已捕获，无需 10 次爬频），缩短点击出声。
         self._prewarm_sig = None
@@ -263,6 +271,9 @@ class VoiceEngine:
             return
         if not self._offline_lock.acquire(blocking=False):
             return
+        # 置位后才算「预暖在跑」：process_file 拿不到 _offline_lock 时靠它区分是
+        # 预暖还是真在转换（清位在放锁之前，见 __init__ 里该字段的说明）。
+        self._prewarm_active = True
         try:
             with self._setup_lock:
                 if self.pipeline is None or self.running:
@@ -283,6 +294,7 @@ class VoiceEngine:
         except Exception:
             logger.warning("后台预暖失败（点击变声时正常预热）", exc_info=True)
         finally:
+            self._prewarm_active = False
             self._offline_lock.release()
 
     def _make_runner(self, work_sr, channels, block_time, crossfade_time, extra_time,
@@ -429,7 +441,16 @@ class VoiceEngine:
         # GUI 侧有三道守卫（_converting / is_running / is_engine_loading），当前
         # 不可达；这里兜住的是「非 GUI 调用方 / 将来守卫被改」的情况——
         # 拿到锁失败时给出可读报错，而不是让它变成难查的 CUDA 错误。
+        #
+        # 这把锁也由后台预暖持有（prewarm_runner），必须区分两种持有者：否则
+        # 窗口刚开、预暖还在全量程捕获 formant 图时点「离线转换」，用户会被告知
+        # 「已有离线转换正在进行」——而实际上一个转换都没有。
         if not self._offline_lock.acquire(blocking=False):
+            if self._prewarm_active:
+                raise RuntimeError(
+                    "后台预暖正在进行（正在预捕获 CUDA Graph，通常几秒到几十秒），"
+                    "当前并没有离线转换在跑。等预暖结束后再试即可。"
+                )
             raise RuntimeError(
                 "已有离线转换正在进行（process_file 不可重入）。"
                 "离线与实时共用同一 engine/runner，请等当前转换结束或取消后再试。"
@@ -444,16 +465,31 @@ class VoiceEngine:
         model_sr = self.pipeline.model_sr
         wav = offline.load_audio_at_sr(task.input_path, model_sr)
 
-        # 原地更新 runtime_params 字段（不替换对象引用，已创建的 runner 自动生效）
-        self.runtime_params.update_from(task)
+        # 与 setup 互斥，只包住「写共享 state」的这一小段——不是整个转换：
+        # update_from 会改所有持有该对象引用者看到的参数，_make_runner 会重写
+        # 缓冲几何/确定性场并捕获图，此刻若 setup 正在启动实时流，两边会互相
+        # 踩坏（engine 注释里记过并发捕获抛 AcceleratorError 的先例）。
+        # 锁序与 prewarm_runner 一致（先 offline 后 setup），不会成环。
+        # 非阻塞：setup 持锁直到开流完成（含 10 次预热与全量程 formant 预捕获），
+        # 等它会卡住调用方几十秒；直接报可读错更符合「引擎正在启动」这个事实。
+        if not self._setup_lock.acquire(blocking=False):
+            raise RuntimeError(
+                "实时引擎正在启动（尚未完成开流），此刻不能开始离线转换。"
+                "请等启动结束，或先停止实时变声再试。"
+            )
+        try:
+            # 原地更新 runtime_params 字段（不替换对象引用，已创建的 runner 自动生效）
+            self.runtime_params.update_from(task)
 
-        # 从 task 中读取缓冲区参数，与实时 setup 保持一致
-        self._runner = self._make_runner(
-            model_sr, 1,
-            task.buffer.block_time, task.buffer.crossfade_time, task.buffer.extra_time,
-            model_sr,
-            reset_buffers=False,   # 离线不清 pipeline 缓冲，避免丢掉 pad 上下文
-        )
+            # 从 task 中读取缓冲区参数，与实时 setup 保持一致
+            self._runner = self._make_runner(
+                model_sr, 1,
+                task.buffer.block_time, task.buffer.crossfade_time, task.buffer.extra_time,
+                model_sr,
+                reset_buffers=False,   # 离线不清 pipeline 缓冲，避免丢掉 pad 上下文
+            )
+        finally:
+            self._setup_lock.release()
         # 但必须重置有状态效果器（SOLA 缓冲等），避免 warmup 零块污染上下文缓存
         self._runner.effects.reset()
 

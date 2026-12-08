@@ -47,6 +47,12 @@ skip_head=250、return_length=11：
    - crossfade > block 时 16k 缓冲按**原始 crossfade** 预留、合成窗按
      `sola_buffer = min(crossfade, block, 100ms)` 算，于是缓冲比消费区多出
      `(crossfade - sola_buffer)/zc` 帧——多出的部分只作右侧上下文，代价是链路延迟变大。
+   **这帧数就是离线裁剪 `delay = crossfade + search` 的来源**：右侧上下文
+   `(crossfade - sola_buffer) + sola_buffer + search`。所以「16k 缓冲按哪个时长预留」
+   与「`offline.py` 的裁剪量」必须同进同退——把 16k 缓冲省成按 sola_buffer 预留，
+   实时延迟真的会少一截，而裁剪量不变就整体前移。裁剪量用 `test_streaming_offline.py::
+   TestCropMatchesBufferGeometry` 钉住（延迟由几何推导 + 脉冲逐样本对齐，两侧任一边
+   单独改都会真失败）。
    消费区必须落在 `p_len` 内（`_init_deterministic_fields` 有断言），多出的帧是
    合法上下文，不要试图"对齐掉"。
 
@@ -125,9 +131,16 @@ skip_head=250、return_length=11：
   HuBERT/F0/合成器图（不挂 `_runner`、不开流）。首次点击「变声」时 `setup` 命中同几何
   签名（`_runner_sig`）即把 warmup 退化为 2 次 replay，点击重活实测 2.55s→0.11s
   （2026-11-26，4a3c9e2，预暖几何命中路径；换机器需重测）。
-  互斥：`_setup_lock` 串行 setup 与预暖，预暖另持 `_offline_lock`（非阻塞，离线在跑则
-  跳过）。几何不匹配只是签名不命中、setup 照常现场捕获，无回归。预暖参数由 view 层
+  互斥：`_setup_lock` 串行 setup、预暖与离线的 runner 构建（三方都经 `_make_runner`
+  重写同一份 `pipeline.state`），预暖另持 `_offline_lock`（非阻塞，离线在跑则跳过）。
+  几何不匹配只是签名不命中、setup 照常现场捕获，无回归。预暖参数由 view 层
   在主线程解析（`_collect_prewarm_args`）。
+- **离线转换的锁与报错口径**（`process_file`）：拿 `_offline_lock` 非阻塞，失败时按
+  `_prewarm_active` 区分「后台预暖持锁」与「真有转换在跑」——预暖在窗口刚开时可能持锁
+  数十秒，报「已有离线转换正在进行」就是误报。`update_from` + `_make_runner`
+  这一段再取 `_setup_lock`（非阻塞，锁序与预暖一致：先 offline 后 setup），避免与
+  setup 并发写共享 state；setup 持锁到开流完成，等它会卡住调用方。契约仍是
+  「实时运行中不得调 `process_file`」——这条靠 GUI 守卫，不在引擎里判。
 - `reset_buffers()` 把 work 与 16k 双缓冲清零（warmup/预捕获后调用，避免静音污染）；
   启动时窗口全零 ⇒ 静音前导（HuBERT 全窗注意力，窗口内历史内容参与当前帧特征计算，
   见下文 HuBERT 条目）。

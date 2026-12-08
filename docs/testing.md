@@ -53,6 +53,8 @@
 | 变体白名单/接线 | `test_hubert_variant.py` | [training.md](training.md) |
 | 推理侧无精度开关 | `test_half_precision_only.py`（源码里不许再出现 is_half） | [assets.md](assets.md) |
 | 后台预暖签名命中 | `test_engine_prewarm.py` | [realtime-pipeline.md](realtime-pipeline.md) |
+| 离线裁剪量 = 缓冲几何隐含延迟 | `test_streaming_offline.py::TestCropMatchesBufferGeometry`（几何推导延迟 + 脉冲对齐，改 16k 缓冲预留口径会真失败） | [realtime-pipeline.md](realtime-pipeline.md) |
+| 离线转换 / 预暖 / setup 互斥与报错口径 | `test_streaming_offline.py::TestProcessFileNotReentrant` | [realtime-pipeline.md](realtime-pipeline.md) |
 | SOLA/效果链边界 | `test_sola_effects.py` | [measurements.md](measurements.md) |
 | 图缓存签名/回收 | `test_runtime_graph_cache.py` | [realtime-pipeline.md](realtime-pipeline.md) |
 
