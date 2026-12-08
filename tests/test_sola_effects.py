@@ -239,7 +239,7 @@ class TestFadeRegionStaysInsideBlock(unittest.TestCase):
 class TestRmsMixEffect(unittest.TestCase):
     def test_mix_one_is_identity_bypass(self):
         eff = RmsMixEffect()
-        eff.setup(16000)
+        eff.setup(16000, BLOCK)
         infer = torch.linspace(-1, 1, 1000)
         ref = torch.zeros(1000)
         out = eff.process(infer, ref, 1.0)
@@ -247,7 +247,7 @@ class TestRmsMixEffect(unittest.TestCase):
 
     def test_mix_zero_follows_quiet_reference(self):
         eff = RmsMixEffect()
-        eff.setup(16000)
+        eff.setup(16000, BLOCK)
         infer = 0.5 * torch.sin(2 * torch.pi * 220 * torch.arange(8000) / 16000)
         ref = 0.02 * torch.sin(2 * torch.pi * 220 * torch.arange(8000) / 16000)
         out = eff.process(infer, ref, 0.0)

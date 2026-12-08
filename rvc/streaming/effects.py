@@ -13,18 +13,58 @@ from rvc.dsp.sola import apply_sola
 
 
 class RmsMixEffect:
-    """RMS 响度包络混合 — 让转换后音量参考原始音量。"""
+    """RMS 响度包络混合 — 让转换后音量参考原始音量。
+
+    `_history` 是跨块状态，不是缓存优化：包络窗是 40ms 居中滑动窗，块的开头
+    20ms 需要块之前的内容。没有历史就只能拿块内开头倒放当过去，有声起始处
+    响度算低、增益算高，每块开头一次电平凸起。带上真实历史后，同一内容位置的
+    增益不再依赖块怎么切。
+
+    推进量按 `block_samples` 而不是块尾：相邻块的合成窗重叠
+    `sola_buffer + sola_search` 个样本，下一块的历史是「本块 block_samples
+    处再往前一个半窗」，块尾那截在下一块里已是更靠后的内容位置。
+    """
 
     def __init__(self):
         self._samples_per_centis = 0
+        self._block_samples = 0
+        self._history = None
 
-    def setup(self, sr: int):
+    def setup(self, sr: int, block_samples: int, device: str = "cpu"):
         self._samples_per_centis = sr // 100
+        self._block_samples = int(block_samples)
+        # 半窗宽 = 帧长//2 = 2 厘秒：reflect 只补右端时，左端靠这段真实过去
+        self._history = torch.zeros(
+            2, 2 * self._samples_per_centis, device=device)
+
+    def reset(self):
+        """清空历史（warmup 后调用，见 AudioProcessor.reset）。"""
+        if self._history is not None:
+            self._history.zero_()
 
     def process(self, infer: torch.Tensor, ref: torch.Tensor, rms_mix: float) -> torch.Tensor:
-        if rms_mix >= 1.0:
-            return infer
-        return apply_rms_mix(ref, infer, rms_mix, self._samples_per_centis)
+        out = (infer if rms_mix >= 1.0
+               else apply_rms_mix(ref, infer, rms_mix,
+                                  self._samples_per_centis, self._history))
+        # 旁路时也要推进：否则用户把 rms_mix 从 1 拖下来，第一块会拿一段陈旧
+        # 内容当过去。两次小拷贝，相比整条 RMS 链路可忽略。
+        self._advance_history(ref, infer)
+        return out
+
+    def _advance_history(self, ref: torch.Tensor, infer: torch.Tensor) -> None:
+        """把历史推进到「内容走到 block_samples 之前」——唯一推进点。
+
+        块长 ≥ 半窗时取本块的 `[block-half, block)`；块比半窗还短（把搬运算得
+        比 20ms 窗口更细）要跨两块拼——那段历史块内根本不存在。
+        """
+        half = 2 * self._samples_per_centis
+        b = self._block_samples
+        if b >= half:
+            self._history[0].copy_(ref[b - half:b])
+            self._history[1].copy_(infer[b - half:b])
+        else:
+            stacked = torch.stack([ref[:b], infer[:b]], dim=0)
+            self._history = torch.cat([self._history[:, b:], stacked], dim=1)
 
 
 class SolaEffect:
@@ -74,11 +114,14 @@ class AudioProcessor:
 
     def setup(self, sr: int, block_samples: int, sola_buffer_samples: int,
               sola_search_samples: int, device: str):
-        self.rms_mix.setup(sr)
+        self.rms_mix.setup(sr, block_samples, device)
         self.sola.setup(block_samples, sola_buffer_samples, sola_search_samples, device)
 
     def reset(self):
         """重置所有有状态的效果器（warmup 后调用）。"""
+        # RMS 也得重置：预热会喂静音并跑 prop 出真实输出，历史里留下的是那一段，
+        # 不对应新会话的起点。
+        self.rms_mix.reset()
         self.sola.reset()
 
     def process_output(self, infer, ref, rms_mix):

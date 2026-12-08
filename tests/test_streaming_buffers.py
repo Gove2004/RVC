@@ -12,7 +12,7 @@ import torch
 from rvc.core.config import FORMANT_MAX, FORMANT_MIN
 from rvc.core.constants import HUBERT_FRAME_SIZE
 from rvc.pipeline.state import EngineState
-from rvc.pipeline.synthesis import formant_frames
+from rvc.pipeline.synthesis import quantize_formant_frames
 from rvc.streaming.buffers import buffer_geometry, formant_frame_range
 from rvc.streaming.runner import InferenceRunner
 
@@ -66,27 +66,35 @@ class TestBufferGeometry(unittest.TestCase):
                 g = buffer_geometry(sr, 0.25, 0.10, 2.0)
                 self.assertEqual(g.block_samples_16k,
                                  HUBERT_FRAME_SIZE * g.block_samples // g.samples_per_centis)
-                # 16k 缓冲仍必须含 extra 上下文窗（HuBERT/F0 要看全窗）
+                # 16k 缓冲仍必须含 extra 上下文窗（HuBERT/F0 要看全窗），且尾巴
+                # 按 crossfade 算：比 work 缓冲多出的那截是 decoder 的右侧上下文
                 self.assertEqual(g.buffer_16k_samples,
                                  HUBERT_FRAME_SIZE
-                                 * (g.extra_samples + g.work_buffer_samples)
+                                 * (g.extra_samples + g.crossfade_samples
+                                    + g.sola_search_samples + g.block_samples)
                                  // g.samples_per_centis)
 
     def test_work_buffer_holds_only_output_tail(self):
         """work 缓冲只服务输出侧（RMS 参考 + work→16k 重采样），不含 extra。
 
-        此前它与 16k 缓冲复用同一个含 extra 的和式，导致每块白搬 extra_samples
-        个样本（现役配置约 408KB/块，占该块全部搬运量的 68%）。extra 上下文只对
-        16k 缓冲有意义，故两者必须分开算。
+        长度必须逐个样本等于合成窗（`return_length × samples_per_centis`）：
+        `apply_rms_mix` 取的是缓冲**前** n 个样本，与 `infer` 逐点对齐。按
+        crossfade 算会让缓冲比窗口长出 `crossfade - sola_buffer`——SOLA 只吃
+        min(crossfade, block, 10·zc)，多出来的既没人读，又让 RMS 参考整体前移
+        （block 20ms / crossfade 200ms 时错位 180ms，响度包络跟的是百毫秒前）。
         """
+        for bt, cf in ((0.25, 0.10), (0.05, 0.10), (0.02, 0.20), (0.05, 0.05)):
+            with self.subTest(block=bt, crossfade=cf):
+                g = buffer_geometry(40000, bt, cf, 2.0)
+                self.assertEqual(
+                    g.work_buffer_samples,
+                    g.sola_buffer_samples + g.sola_search_samples + g.block_samples)
+                self.assertEqual(g.work_buffer_samples,
+                                 g.return_length * g.samples_per_centis,
+                                 "work 缓冲必须与合成窗等长，否则 RMS 参考错位")
         g = buffer_geometry(40000, 0.25, 0.10, 2.0)
-        self.assertEqual(g.work_buffer_samples,
-                         g.crossfade_samples + g.sola_search_samples + g.block_samples)
         # extra 不得混进 work 缓冲
         self.assertLess(g.work_buffer_samples, g.extra_samples)
-        # 但必须够 RMS 用：参考长度 = converted 长度 = block+sola_buf+sola_search
-        self.assertGreaterEqual(g.work_buffer_samples,
-                                g.block_samples + g.sola_buffer_samples + g.sola_search_samples)
         # 且够重采样取尾部上下文
         self.assertGreaterEqual(g.work_buffer_samples,
                                 g.block_samples + 2 * g.samples_per_centis)
@@ -100,14 +108,14 @@ class TestFormantFrameRange(unittest.TestCase):
                 covered = set(formant_frame_range(rl, FORMANT_MIN, FORMANT_MAX))
                 for semitone in np.linspace(FORMANT_MIN, FORMANT_MAX, 201):
                     factor = 2.0 ** (float(semitone) / 12.0)
-                    frames, _ = formant_frames(factor, rl)
+                    frames = quantize_formant_frames(rl, factor)
                     self.assertIn(frames, covered)
 
-    def test_matches_formant_frames_at_both_ends(self):
+    def test_matches_quantized_frames_at_both_ends(self):
         rl = 36
         rng = formant_frame_range(rl, FORMANT_MIN, FORMANT_MAX)
-        self.assertEqual(rng.start, formant_frames(2.0 ** (FORMANT_MIN / 12.0), rl)[0])
-        self.assertEqual(rng.stop - 1, formant_frames(2.0 ** (FORMANT_MAX / 12.0), rl)[0])
+        self.assertEqual(rng.start, quantize_formant_frames(rl, 2.0 ** (FORMANT_MIN / 12.0)))
+        self.assertEqual(rng.stop - 1, quantize_formant_frames(rl, 2.0 ** (FORMANT_MAX / 12.0)))
 
     def test_never_below_one_frame(self):
         self.assertGreaterEqual(formant_frame_range(1, FORMANT_MIN, FORMANT_MAX).start, 1)

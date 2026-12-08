@@ -10,30 +10,38 @@ import torch
 import torch.nn.functional as F
 
 
-def fast_rms(wav: torch.Tensor, frame_length: int, hop_length: int) -> torch.Tensor:
+def fast_rms(wav: torch.Tensor, frame_length: int, hop_length: int,
+             left_context: torch.Tensor | None = None) -> torch.Tensor:
     """快速计算音频的RMS包络（支持 1D [N] 和 2D [B, N] 批处理）。
 
     通过在平方后进行平均池化实现，注意避免除以零（加clamping）。
 
-    **块内 reflect padding 是有意设计，不要「修」成跨块历史拼接**：
-    本函数对每次调用的输入独立做首尾镜像，所以同一段音频分块算与整段算
-    结果不同（实测帧级差异约 6e-2）。但两条真实路径都是分块调用——
-    实时走 runner.process_block，离线走 offline.run_stream 的同名逐块循环
-    （见 rvc/streaming/offline.py 顶部注释），块长同为 block_samples，
-    故**不存在「实时 ≠ 离线」**。实测块边界的一阶差分（max 0.0399）不高于
-    块内（max 0.0702），无可闻的边界跳变。
-    真正的边界是「分块 vs 整段一次调用」，而后者在生产中不存在。
-    若将来要让本函数支持整段调用，需同时给离线路径改成整段，别只改这里。
+    帧栅格：输出第 i 帧是输入第 i·hop 个样本**为中心**、宽 frame_length 的
+    均方根，故帧数 = N // hop + 1（比 N//hop 多 1 帧）。调用方
+    （`apply_rms_mix`）靠插值到目标长度消化这个差。
+
+    窗口两端在真实信号里都延伸到输入之外，处理方式不同：
+
+    - **左端用 left_context（真实过去）**，不要改回镜像。包络是连续流的函数，
+      与块怎么切无关；块内镜像把当前块开头 `frame_length//2`（现役 20ms）倒放
+      当历史，有声起始处会算出偏低的响度，增益随即偏高——每块开头一次电平凸起。
+    - **右端只能镜像**：实时路径上未来样本还没产生。它的影响范围是本块最后
+      `frame_length // 2` 个样本；而 `infer` 的尾部留了 sola_buffer + search
+      的余量（SOLA 只从里面取 block+sola_buffer 的样本），所以右端镜像落不到
+      实际输出的音频上（sola_buffer ≥ frame_length//2 时）。
+
+    不给 left_context 时左端也退回镜像——那是"整段一次算"的语义（离线分析、
+    测试）。两条生产路径都是分块调用，且都带历史（见 `RmsMixEffect`）。
 
     Args:
         wav: 输入音频张量 [N] 或 [B, N]
         frame_length: RMS计算的帧长
         hop_length: 帧移
+        left_context: 可选 [B, frame_length//2]（1D 输入时 [frame_length//2]）
+            的真实历史样本，替换左端镜像
 
     Returns:
         RMS包络张量 [frame_count] 或 [B, frame_count]
-        注意 frame_count = (N + 2*(frame_length//2) - frame_length)//hop + 1，
-        比 N//hop 多 1 帧；调用方（apply_rms_mix）靠插值到目标长度消化这个差。
     """
     padding = frame_length // 2
     if wav.dim() == 1:
@@ -41,14 +49,25 @@ def fast_rms(wav: torch.Tensor, frame_length: int, hop_length: int) -> torch.Ten
         squeeze = True
     else:
         squeeze = False
-    # reflect padding 要求 pad < 输入长度；过短输入给清晰报错而不是晦涩的 RuntimeError
-    if wav.shape[-1] <= padding:
-        raise ValueError(
-            f"fast_rms: 输入长度 {wav.shape[-1]} 必须 > 帧长一半 {padding}"
-            f"（frame_length={frame_length} 的 reflect padding 限制）"
-        )
+    if left_context is None:
+        # reflect padding 要求 pad < 输入长度；过短输入给清晰报错而不是晦涩的 RuntimeError
+        if wav.shape[-1] <= padding:
+            raise ValueError(
+                f"fast_rms: 输入长度 {wav.shape[-1]} 必须 > 帧长一半 {padding}"
+                f"（frame_length={frame_length} 的 reflect padding 限制）"
+            )
+        squared = F.pad(wav.unsqueeze(1), (padding, padding), mode="reflect")
+    else:
+        ctx = left_context.unsqueeze(0) if left_context.dim() == 1 else left_context
+        if ctx.shape[-1] != padding or ctx.shape[0] != wav.shape[0]:
+            raise ValueError(
+                f"fast_rms: left_context 形状 {tuple(ctx.shape)} 与 "
+                f"输入 {tuple(wav.shape)} 不匹配（要求 [{wav.shape[0]}, {padding}]）"
+            )
+        # 左端拼接真实历史后不再补 pad，帧中心仍在输入的第 i·hop 个样本上
+        squared = F.pad(torch.cat([ctx.to(wav.dtype), wav], dim=-1).unsqueeze(1),
+                        (0, padding), mode="reflect")
     # pad 结果是本函数私有张量，原地平方省一次 [B,1,N] 分配（数值与 **2 完全一致）
-    squared = F.pad(wav.unsqueeze(1), (padding, padding), mode="reflect")
     squared = squared.mul_(squared)
     result = torch.sqrt(torch.clamp(F.avg_pool1d(squared, frame_length, hop_length).squeeze(1), min=1e-8))
     return result.squeeze(0) if squeeze else result
@@ -59,7 +78,7 @@ def apply_rms_mix(
     converted: torch.Tensor,
     rms_mix: float,
     samples_per_centis: int,
-    ref_hz: int | None = None,
+    history: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """应用RMS音量包络混合（实时/离线共用）。
 
@@ -67,30 +86,24 @@ def apply_rms_mix(
     比两次独立 fast_rms 少一半 pad/avg_pool kernel launch。
 
     Args:
-        reference: 参考音频张量 [samples]
+        reference: 参考音频张量 [samples]，须与 converted 逐点同内容位置
         converted: 转换后的音频张量 [samples]
         rms_mix: 混合比例 0~1，0表示完全跟随参考音量，1表示保持原始
-        samples_per_centis: 每厘秒（10ms）样本数（实时路径参考与转换同采样率，直接传 sr//100）
-        ref_hz: 参考音频的厘秒 Hz（离线路径源 16k ≠ 目标 sr 时传 160；None = 与转换侧相同）
+        samples_per_centis: 每厘秒（10ms）样本数（即 sr//100）
+        history: 可选 [2, 2*samples_per_centis] 跨块历史（只读）。给了它，
+            包络就是连续流的函数，与块切法无关。推进由调用方负责——
+            只有它知道本块推进了多少样本（见 `RmsMixEffect.process`）
 
     Returns:
         音量调整后的转换音频 [samples]
     """
-    r_spc = ref_hz if ref_hz is not None else samples_per_centis
     n = converted.shape[0]
-
     # 合并为 [2, N] 批处理：通道0=参考，通道1=转换
-    # 参考截断到转换长度，与原逻辑 reference[:converted.shape[0]] 一致
     stacked = torch.stack([reference[:n], converted], dim=0)
-    # frame_length 用转换侧的 4 厘秒样本（参考侧 r_spc 可能不同，但实时路径两侧相同）
-    # 离线路径 ref_hz != hz 时，两侧帧长不同，不能合并——回退独立计算
-    if r_spc == samples_per_centis:
-        r = fast_rms(stacked, 4 * samples_per_centis, samples_per_centis)  # [2, M]
-        r1 = r[0]
-        r2 = r[1]
-    else:
-        r1 = fast_rms(reference[:n], 4 * r_spc, r_spc)
-        r2 = fast_rms(converted, 4 * samples_per_centis, samples_per_centis)
+    r = fast_rms(stacked, 4 * samples_per_centis, samples_per_centis,
+                 left_context=history)  # [2, M]
+    r1 = r[0]
+    r2 = r[1]
 
     # size=N+1 再 [:-1]：linear 插值在 align_corners=True 下首尾锚定到端点，
     # 多取一帧再截断可让第 i 个采样点对应第 i 帧的中心，避免整体偏移半帧。

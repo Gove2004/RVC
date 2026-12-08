@@ -5,8 +5,12 @@
 
 两条缓冲的长度口径**不同**，不要合并成一个和式：
 - `work_buffer_samples`（work_sr 域）：只服务输出侧（RMS 参考 + work_sr→16k
-  重采样），故 = crossfade + sola_search + block，**不含 extra**。
-- `buffer_16k_samples`（16k 域）：服务 HuBERT/F0，必须含 extra 上下文窗。
+  重采样），故 = sola_buffer + sola_search + block，**不含 extra**，且必须
+  逐个样本等于合成窗长度 `return_length × samples_per_centis`——RMS 参考取
+  缓冲**前** n 个样本与 `infer` 逐点对齐，两者不等就是整体错位。
+- `buffer_16k_samples`（16k 域）：服务 HuBERT/F0，含 extra 上下文窗；尾巴按
+  crossfade 算（不是 sola_buffer），多出的 `crossfade - sola_buffer` 是消费窗
+  右侧的余量，`dec_context_right` 就取它（见 runner._init_deterministic_fields）。
 """
 from __future__ import annotations
 
@@ -58,7 +62,16 @@ def buffer_geometry(work_sr: int, block_time: float, crossfade_time: float,
     # 输出侧（RMS 参考 + work_sr→16k 重采样）只需要「当前块 + SOLA 缓冲 + SOLA 搜索」
     # 这段尾巴：extra 上下文只对 16k 缓冲（HuBERT/F0 要看全窗）有意义。两者必须
     # 分开算——work 若复用同一个和式，每块会白搬 extra 段并放大常驻缓冲。
-    tail_samples = crossfade_samples + sola_search_samples + block_samples
+    #
+    # 这里用 sola_buffer_samples 而非 crossfade_samples。SOLA 只读
+    # min(crossfade, block, 10·zc) 这一段，多出来的部分没人读；更要紧的是
+    # `apply_rms_mix` 拿参考时取的是缓冲**前** n 个样本（n = 合成窗长度），
+    # 缓冲比 n 长多少，RMS 参考就整体前移多少——block 20ms / crossfade 200ms
+    # 时错位 8640 样本（180ms），响度包络跟的全是一百多毫秒前的内容。
+    tail_samples = sola_buffer_samples + sola_search_samples + block_samples
+    # 16k 缓冲的尾巴仍按 crossfade 算：它只决定 16k 缓冲有多长，而 16k 缓冲
+    # 比消费窗长出 `crossfade - sola_buffer`，正是 dec_context_right 的来源。
+    ctx_16k_samples = crossfade_samples + sola_search_samples + block_samples
     return BufferGeometry(
         samples_per_centis=zc,
         block_samples=block_samples,
@@ -73,7 +86,7 @@ def buffer_geometry(work_sr: int, block_time: float, crossfade_time: float,
         return_length=(block_samples + sola_buffer_samples + sola_search_samples) // zc,
         work_buffer_samples=tail_samples,
         # 16k 缓冲仍需 extra：HuBERT 与 F0 的上下文窗由 extra_time 决定。
-        buffer_16k_samples=HUBERT_FRAME_SIZE * (extra_samples + tail_samples) // zc,
+        buffer_16k_samples=HUBERT_FRAME_SIZE * (extra_samples + ctx_16k_samples) // zc,
     )
 
 
