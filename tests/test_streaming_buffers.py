@@ -77,21 +77,35 @@ class TestBufferGeometry(unittest.TestCase):
     def test_work_buffer_holds_only_output_tail(self):
         """work 缓冲只服务输出侧（RMS 参考 + work→16k 重采样），不含 extra。
 
-        长度必须逐个样本等于合成窗（`return_length × samples_per_centis`）：
-        `apply_rms_mix` 取的是缓冲**前** n 个样本，与 `infer` 逐点对齐。按
-        crossfade 算会让缓冲比窗口长出 `crossfade - sola_buffer`——SOLA 只吃
-        min(crossfade, block, 10·zc)，多出来的既没人读，又让 RMS 参考整体前移
-        （block 20ms / crossfade 200ms 时错位 180ms，响度包络跟的是百毫秒前）。
+        长度不变量：`work - 合成窗 == crossfade - sola_buffer`。`apply_rms_mix`
+        取的是缓冲**前** n 个样本，参考区间要落在与 `infer` 同一段内容上，就必须
+        让缓冲比窗口长出「消费窗末端到缓冲末端」的那段距离——它恰好等于
+        `crossfade - sola_buffer`（HuBERT 卷积栈 padding=0，p_len 比缓冲的 10ms
+        帧数多 0~1 帧，多出来的部分就是 dec_context_right 的来源）。
+        取少了参考整体后移、取多了前移，都是几十到上百毫秒级的包络错位。
         """
-        for bt, cf in ((0.25, 0.10), (0.05, 0.10), (0.02, 0.20), (0.05, 0.05)):
+        for bt, cf in ((0.25, 0.10), (0.05, 0.10), (0.02, 0.20), (0.05, 0.05),
+                       (0.03, 0.06), (0.10, 0.10)):
             with self.subTest(block=bt, crossfade=cf):
-                g = buffer_geometry(40000, bt, cf, 2.0)
+                g = buffer_geometry(48000, bt, cf, 1.0)
+                window = g.return_length * g.samples_per_centis
+                # 由 16k 缓冲反推：它铺满 C 个 10ms 帧，消费窗只吃末尾
+                # return_length 帧，末端因此比缓冲末端早 C - need 帧。
+                c_frames = g.buffer_16k_samples // HUBERT_FRAME_SIZE
+                need = g.skip_head + g.return_length
+                self.assertEqual(
+                    g.work_buffer_samples - window,
+                    (c_frames - need) * g.samples_per_centis,
+                    "work 比合成窗多出的那段，必须等于消费窗末端到缓冲末端的距离")
                 self.assertEqual(
                     g.work_buffer_samples,
-                    g.sola_buffer_samples + g.sola_search_samples + g.block_samples)
-                self.assertEqual(g.work_buffer_samples,
-                                 g.return_length * g.samples_per_centis,
-                                 "work 缓冲必须与合成窗等长，否则 RMS 参考错位")
+                    g.crossfade_samples + g.sola_search_samples + g.block_samples)
+                # 两条缓冲的尾巴必须等长（换算到 16k 域后）：同一个几何量，
+                # 16k 侧那一截就是 dec_context_right 的全部来源。
+                self.assertEqual(
+                    g.buffer_16k_samples
+                    - HUBERT_FRAME_SIZE * g.extra_samples // g.samples_per_centis,
+                    HUBERT_FRAME_SIZE * g.work_buffer_samples // g.samples_per_centis)
         g = buffer_geometry(40000, 0.25, 0.10, 2.0)
         # extra 不得混进 work 缓冲
         self.assertLess(g.work_buffer_samples, g.extra_samples)

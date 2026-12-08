@@ -397,8 +397,9 @@ class InferenceRunner:
             infer = self._stage_formant(infer)
 
             # ── stage_output：RMS + SOLA + 硬件输出 ──
-            # work 缓冲只存输出侧真正要用的尾巴（不含 extra 上下文，见 buffer_geometry），
-            # 故整段就是 RMS 参考，不需要按 extra_samples 偏移。
+            # work 缓冲不含 extra 上下文（见 buffer_geometry），但它比合成窗长
+            # `crossfade - sola_buffer`：那段正是消费窗末端到缓冲末端的距离，
+            # RMS 取缓冲前 n 个样本时才与 infer 落在同一段内容上。
             ref = state.input_wav_work
             block = self.effects.process_output(infer, ref, p_rms_mix)
 

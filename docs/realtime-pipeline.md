@@ -26,11 +26,14 @@
 `skip_head = extra_samples // zc`；
 `return_length = (block_samples + sola_buffer_samples + sola_search_samples) // zc`；
 消费区 = `feats[:, skip_head : skip_head + return_length]`。
-16k 缓冲窗 = extra + crossfade + sola_search + block；work 缓冲 = sola_buffer +
+16k 缓冲窗 = extra + crossfade + sola_search + block；work 缓冲 = crossfade +
 sola_search + block，**不含 extra 段**（无消费者，a1d3e03 去掉后每块少搬 95.8%）。
-work 缓冲必须逐个样本等于合成窗长度 `return_length × zc`——RMS 参考取缓冲前 n 个
-样本与 `infer` 逐点对齐，不等就是整体错位。16k 缓冲比 work 多出的
-`crossfade - sola_buffer` 是消费窗右侧余量，`dec_context_right` 取自它。
+work 缓冲比合成窗（`return_length × zc`）长出的那一段**必须**等于 `crossfade -
+sola_buffer`：RMS 参考取缓冲前 n 个样本，而消费窗末端比缓冲末端早 `C - need` 帧，
+这个差恒等于 `(crossfade - sola_buffer)/zc`。取少了参考整体后移（默认 50ms、
+block 20ms / crossfade 200ms 时 180ms），取多了前移，都是可听的包络错位。
+16k 缓冲尾巴与 work 等长，多出的 `crossfade - sola_buffer` 同时是消费窗右侧余量，
+`dec_context_right` 取自它。
 
 **两条恒等式 + 一条不等式**（2026-11-23 实测，2026-12-07 全网格复核）。
 示例几何 sr=40000 / block=0.05 / crossfade=0.10 / extra=2.5：
@@ -220,9 +223,9 @@ skip_head=250、return_length=11：
 - SOLA：sin² 交叉淡化窗（`fade_in + fade_out == 1` 精确成立）；互相关方向
   `F.conv1d`（`argmax` 即最相似起点）；NCC 归一化要除 `√BUF`；`dot/|seg|` ≡
   `|buf|·cos(θ)`（不改变 argmax）。RMS 参考取前部 `[:n]` 对齐转换块——这条依赖
-  「work 缓冲与合成窗等长」的不变量（`buffer_geometry` 里用 sola_buffer 而不是
-  crossfade 求和），改几何时一起看。包络窗的左端接真实历史
-  （`RmsMixEffect._history`），增益是连续流的函数、与块切法无关。
+  「work 缓冲比合成窗长 `crossfade - sola_buffer`」的不变量（`buffer_geometry` 里
+  用 crossfade 求和，**不是** sola_buffer），改几何时一起看。包络窗的左端接真实
+  历史（`RmsMixEffect._history`），增益是连续流的函数、与块切法无关。
   offset 在 `[0, search]` 内逐块自由取值（对齐相位），所以内容时序精度是
   **~±半周期**、不累积（实测脉冲串：中位 104ms、σ=2.4ms，见
   [measurements.md](measurements.md)）——别为了"更准的时间"去缩小搜索窗。

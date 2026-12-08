@@ -5,12 +5,13 @@
 
 两条缓冲的长度口径**不同**，不要合并成一个和式：
 - `work_buffer_samples`（work_sr 域）：只服务输出侧（RMS 参考 + work_sr→16k
-  重采样），故 = sola_buffer + sola_search + block，**不含 extra**，且必须
-  逐个样本等于合成窗长度 `return_length × samples_per_centis`——RMS 参考取
-  缓冲**前** n 个样本与 `infer` 逐点对齐，两者不等就是整体错位。
-- `buffer_16k_samples`（16k 域）：服务 HuBERT/F0，含 extra 上下文窗；尾巴按
-  crossfade 算（不是 sola_buffer），多出的 `crossfade - sola_buffer` 是消费窗
-  右侧的余量，`dec_context_right` 就取它（见 runner._init_deterministic_fields）。
+  重采样），**不含 extra**。它必须比合成窗长出一段 `crossfade - sola_buffer`，
+  理由见函数内注释——RMS 参考取缓冲**前** n 个样本，这段差就是「消费窗末端
+  到缓冲末端」的距离。
+- `buffer_16k_samples`（16k 域）：服务 HuBERT/F0，含 extra 上下文窗；尾巴同样
+  按 crossfade 算，多出的 `crossfade - sola_buffer` 就是消费窗右侧的余量，
+  `dec_context_right` 取它（见 runner._init_deterministic_fields）。两条缓冲的
+  尾巴因此**永远等长**，这不是重复，是同一个几何量的两个投影。
 """
 from __future__ import annotations
 
@@ -59,19 +60,24 @@ def buffer_geometry(work_sr: int, block_time: float, crossfade_time: float,
     sola_buffer_samples = min(crossfade_samples, block_samples, 10 * zc)
     sola_search_samples = zc
     extra_samples = int(np.round(extra_time * work_sr / zc)) * zc
-    # 输出侧（RMS 参考 + work_sr→16k 重采样）只需要「当前块 + SOLA 缓冲 + SOLA 搜索」
-    # 这段尾巴：extra 上下文只对 16k 缓冲（HuBERT/F0 要看全窗）有意义。两者必须
-    # 分开算——work 若复用同一个和式，每块会白搬 extra 段并放大常驻缓冲。
+    # 输出侧尾巴（RMS 参考 + work_sr→16k 重采样）不含 extra：extra 上下文只对
+    # 16k 缓冲（HuBERT/F0 要看全窗）有意义，work 若复用它每块白搬一段。
     #
-    # 这里用 sola_buffer_samples 而非 crossfade_samples。SOLA 只读
-    # min(crossfade, block, 10·zc) 这一段，多出来的部分没人读；更要紧的是
-    # `apply_rms_mix` 拿参考时取的是缓冲**前** n 个样本（n = 合成窗长度），
-    # 缓冲比 n 长多少，RMS 参考就整体前移多少——block 20ms / crossfade 200ms
-    # 时错位 8640 样本（180ms），响度包络跟的全是一百多毫秒前的内容。
-    tail_samples = sola_buffer_samples + sola_search_samples + block_samples
-    # 16k 缓冲的尾巴仍按 crossfade 算：它只决定 16k 缓冲有多长，而 16k 缓冲
-    # 比消费窗长出 `crossfade - sola_buffer`，正是 dec_context_right 的来源。
-    ctx_16k_samples = crossfade_samples + sola_search_samples + block_samples
+    # 但尾巴**必须比合成窗长 `crossfade - sola_buffer`**，这不是浪费：
+    # `apply_rms_mix` 拿参考时取的是缓冲**前** n 个样本（n = return_length·zc =
+    # block + sola_buffer + sola_search），而消费窗 [skip_head, skip_head+
+    # return_length) 的末端并不在缓冲末端。HuBERT 卷积栈 padding=0，p_len 比
+    # 缓冲的 10ms 帧数 C 多 0~1 帧，于是消费窗末端比「现在」早
+    # (C - need) 帧，而 C - need 恒等于 (crossfade - sola_buffer)/zc。
+    # 所以只有让 work - n 等于同一个差值，参考区间才与 infer 逐点同内容位置。
+    #
+    # 按 sola_buffer 求和会把这段差抹掉：参考整体后移 crossfade - sola_buffer
+    # （默认 50ms、block 20ms / crossfade 200ms 时 180ms），响度包络跟的是未来
+    # 那段内容；按 crossfade 以外的量求和则会前移。两个方向都是真实听感差异。
+    tail_samples = crossfade_samples + sola_search_samples + block_samples
+    # 16k 缓冲复用同一个尾巴长度：多出的 `crossfade - sola_buffer` 正是
+    # dec_context_right 的来源。两条缓冲的尾巴等长是同一个几何量，不是重复。
+    ctx_16k_samples = tail_samples
     return BufferGeometry(
         samples_per_centis=zc,
         block_samples=block_samples,
