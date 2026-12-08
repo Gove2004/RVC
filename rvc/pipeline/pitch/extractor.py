@@ -125,6 +125,25 @@ def postprocess_f0(f0, device, config=None) -> tuple[torch.Tensor, torch.Tensor]
     return normalize_f0_to_coarse(interpolate_unvoiced(f0)), f0
 
 
+def _tail_window(total: int, sr: int) -> tuple[int, int]:
+    """FCPE 尾部窗口的 (起始样本, 前导零帧数)。
+
+    起点**必须落在 10ms 帧栅格上**：调用方按 `skip_frames` 个前导零把结果补回
+    原始帧坐标，若窗口起点落在两个栅格点之间（`total - n_tail` 相对栅格差
+    `total % HUBERT_FRAME_SIZE` 个样本，最多 9.9ms），补出来的坐标就整体偏了
+    那点余量——F0 与内容错开不到一帧，却随缓冲长度每块变化。
+    所以宁可多带不足一帧的尾巴，也要让起点 = `skip_frames × 帧长`。
+
+    Returns:
+        (起始样本下标, 前导零帧数)；整段可用时返回 (0, 0)
+    """
+    n_tail = (int(sr * FCPE_TAIL_WINDOW_SEC) // HUBERT_FRAME_SIZE) * HUBERT_FRAME_SIZE
+    if n_tail <= 0 or total <= n_tail:
+        return 0, 0
+    skip_frames = (total - n_tail) // HUBERT_FRAME_SIZE
+    return skip_frames * HUBERT_FRAME_SIZE, skip_frames
+
+
 class F0Extractor(ABC):
     """F0 提取器抽象基类 — 统一接口。"""
 
@@ -286,16 +305,13 @@ class FCPEExtractor(F0Extractor):
         # 而最终只有 p_len 末尾的 return_length 帧进合成器——前段 F0 永远用不上，
         # 算它纯属浪费。
         #
-        # 窗口对齐到 10ms 帧网格，保证截断后的 mel 帧栅格与原输入重合（否则引入
-        # 亚帧偏移）。结果左补 skip_frames 个零**补回原始帧坐标**——这一步不能省：
-        # _sync_f0_parallel 按 `[:p_len]` 左对齐取样，若只补到 p_len，F0 会整体
-        # 错位 (跳过帧数 - (p_len - n)) 帧。
+        # 窗口起点对齐到 10ms 帧栅格（见 _tail_window），结果左补 skip_frames 个零
+        # **补回原始帧坐标**——这一步不能省：_sync_f0_parallel 按 `[:p_len]` 左对齐
+        # 取样，若坐标没补回来，F0 会整体错位 skip_frames 帧。
         total = audio.shape[-1]
-        n_tail = (int(sr * FCPE_TAIL_WINDOW_SEC) // HUBERT_FRAME_SIZE) * HUBERT_FRAME_SIZE
-        skip_frames = 0
-        if n_tail > 0 and total > n_tail:
-            skip_frames = (total - n_tail) // HUBERT_FRAME_SIZE
-            audio = audio[-n_tail:]
+        start, skip_frames = _tail_window(total, sr)
+        if start:
+            audio = audio[start:]
 
         wav_t = audio.to(self.device).unsqueeze(0).float()
 

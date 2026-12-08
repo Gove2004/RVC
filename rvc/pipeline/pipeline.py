@@ -220,16 +220,16 @@ class InferencePipeline:
         f0_raw = ctx._f0_raw_untruncated
         p_len = ctx.p_len
 
-        # 对齐到 p_len 帧，分两种情形（由 F0 提取器是否用尾部窗口决定）：
-        # - 整段窗口（f0 帧数 >= p_len）：取**前** p_len 帧——F0 与特征缓冲左对齐。
-        # - 尾窗（f0 帧数 < p_len，见 FCPE_TAIL_WINDOW_SEC）：F0 只覆盖缓冲末端，
-        #   必须**右对齐**——左补零到 p_len。清音帧恒为 0、滤波只取邻帧，前段补零不会影响
-        #   合成器实际取用的尾部帧。
+        # 对齐到 p_len 帧。两个提取器的返回都是**左对齐**的：下标 j 就是输入第
+        # j 个 10ms 帧（FCPE 的尾窗已用前导零补回原坐标，见 extract_raw 的契约），
+        # 特征帧 j 同样以缓冲起点为锚（HuBERT 卷积栈 padding=0，100fps 帧 j 从
+        # 第 160j 个样本起）。所以缺的帧必须补在**尾部**：补在头部等于把 F0 整体
+        # 往后推 (p_len - n) 帧，音高与内容错开 10~20ms，且随缓冲长度每块变。
         n = f0_raw.shape[0]
         if n >= p_len:
             f0 = f0_raw[:p_len]
         else:
-            f0 = torch.nn.functional.pad(f0_raw, (p_len - n, 0))
+            f0 = torch.nn.functional.pad(f0_raw, (0, p_len - n))
 
         ctx.f0_raw = f0[None, :]
         # 未截断的原始值是单块临时状态：留着会让 ctx 的「reset 清除一切」契约

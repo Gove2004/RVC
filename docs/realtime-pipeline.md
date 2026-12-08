@@ -203,10 +203,13 @@ skip_head=250、return_length=11：
   `FLOW_CONTEXT_COMPENSATION_FRAMES` 是 flow 分支相对 decoder 必须多看的上下文帧数，
   动它会让 `dec_head` 处隐变量与整段推理不一致。
 - **F0 每块重提取，两条路径窗口不同**：RMVPE 走整段缓冲区取前 p_len 帧；FCPE 只算
-  尾部 0.6s 窗口（`FCPE_TAIL_WINDOW_SEC`，前段 F0 永远用不上），帧数不足 p_len 时
-  **左补零右对齐**到 p_len。对齐规则在 `_sync_f0_parallel`：两者都保证末帧落在下标
-  `p_len-1`。RMVPE 感受野大且非因果，截尾窗会改变被消费帧的 F0 值（不等价）；
-  FCPE 能截尾是逐帧验证过的，不能套到 RMVPE。
+  尾部 0.6s 窗口（`FCPE_TAIL_WINDOW_SEC`，前段 F0 永远用不上）。两者返回的 F0 都
+  **左对齐**：下标 j 就是输入第 j 个 10ms 帧（FCPE 的尾窗起点落在帧栅格上，再用
+  前导零补回原坐标，见 `_tail_window`），而特征帧 j 同样以缓冲起点为锚（HuBERT
+  卷积栈 padding=0，100fps 帧 j 从第 160j 个样本起）。所以 `_sync_f0_parallel`
+  在帧数不足 p_len 时把零补在**尾部**——补在头部等于把 F0 整体往后推几帧，音高与
+  内容错开 10~20ms，且这个偏移随缓冲长度每块变。RMVPE 感受野大且非因果，截尾窗
+  会改变被消费帧的 F0 值（不等价）；FCPE 能截尾是逐帧验证过的，不能套到 RMVPE。
 - HuBERT 输入 N 帧 → 输出 **N−1 帧**（不是 N）。HuBERT 为纯 torch 复刻
   （`hubert_replica.py`），注意力**全窗非因果**：窗口内任何历史内容（含静音）都参与
   当前帧特征计算；卷积栈感受野仅 ~44ms（kernel/stride 推算 700 样本 @16k），跨秒级
