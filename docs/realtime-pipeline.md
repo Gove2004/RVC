@@ -190,5 +190,9 @@ skip_head=250、return_length=16：
   `|buf|·cos(θ)`（不改变 argmax）。RMS 参考取前部 `[:n]` 对齐转换块（52cdc3e）。
   **别去优化 SOLA 的算术**（剖析表里它"贵"是同步气泡，见
   [measurements.md](measurements.md)）。
-- 设备输出：WASAPI 共享模式设备缓冲远小于块长，"整块塞得下才写"在 Windows 永远不成立，
-  必须用待写队列（`pending` + `pending_pos`，上界 3 块超出丢最旧）。
+- **输出写入是整块同步的**：主流用 `sd.Stream(blocksize=block_samples)`，PortAudio
+  每次回调恒定给一整块，所以 `write_main_output` 直接把 `block_samples` 写进
+  `outdata`（同步 D2H + pinned 中转），不需要待写队列。块长若与设备实际帧数不符，
+  numpy 赋值会当场抛形状错 → 回调静音并累加错误计数（会显示在 GUI）。
+  **副输出是另一条流**（`sd.OutputStream`，独立节拍），才需要 `Out2Queue` 解耦：
+  容量 10，满则丢最旧，取块时块长不足补静音。
