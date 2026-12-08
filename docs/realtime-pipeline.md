@@ -188,6 +188,9 @@ skip_head=250、return_length=16：
 - SOLA：sin² 交叉淡化窗（`fade_in + fade_out == 1` 精确成立）；互相关方向
   `F.conv1d`（`argmax` 即最相似起点）；NCC 归一化要除 `√BUF`；`dot/|seg|` ≡
   `|buf|·cos(θ)`（不改变 argmax）。RMS 参考取前部 `[:n]` 对齐转换块（52cdc3e）。
+  offset 在 `[0, search]` 内逐块自由取值（对齐相位），所以内容时序精度是
+  **~±半周期**、不累积（实测脉冲串：中位 104ms、σ=2.4ms，见
+  [measurements.md](measurements.md)）——别为了"更准的时间"去缩小搜索窗。
   **别去优化 SOLA 的算术**（剖析表里它"贵"是同步气泡，见
   [measurements.md](measurements.md)）。
 - **输出写入是整块同步的**：主流用 `sd.Stream(blocksize=block_samples)`，PortAudio
