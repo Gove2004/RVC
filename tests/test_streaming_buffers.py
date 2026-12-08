@@ -27,6 +27,20 @@ class TestBufferGeometry(unittest.TestCase):
                              "sola_buffer_samples", "sola_search_samples"):
                     self.assertEqual(getattr(g, name) % zc, 0, name)
 
+    def test_sola_overlap_never_exceeds_block(self):
+        """淡化区不许越过当前块：越过后存下的尾巴是已淡化的采样。
+
+        apply_sola 原地改 `infer[:sola_buffer]`，存给下一块的尾巴是
+        `infer[block:block+sola_buffer]`。S > block 时两者重叠，下一块的交叉淡化
+        再乘一次窗，`fade_in + fade_out = 1` 不再成立（实测常量信号第二块塌到 0.5）。
+        """
+        for sr in (32000, 40000, 44100, 48000, 96000):
+            for block in (0.02, 0.05, 0.1, 0.25, 0.5):
+                for crossfade in (0.02, 0.05, 0.1, 0.5, 1.0):
+                    with self.subTest(sr=sr, block=block, crossfade=crossfade):
+                        g = buffer_geometry(sr, block, crossfade, 1.0)
+                        self.assertLessEqual(g.sola_buffer_samples, g.block_samples)
+
     def test_sola_overlap_capped_at_100ms(self):
         """上限只约束"能调多长"，用户自己的 crossfade_time 更短时原样保留。"""
         g = buffer_geometry(40000, 0.25, 0.50, 2.0)
@@ -34,6 +48,9 @@ class TestBufferGeometry(unittest.TestCase):
         self.assertEqual(g.crossfade_samples, 20000)
         short = buffer_geometry(40000, 0.25, 0.04, 2.0)
         self.assertEqual(short.sola_buffer_samples, short.crossfade_samples)
+        # crossfade 比 block 长时，重叠被压到 block（见上一条不变量）
+        narrow = buffer_geometry(40000, 0.05, 0.10, 2.0)
+        self.assertEqual(narrow.sola_buffer_samples, narrow.block_samples)
 
     def test_return_length_is_block_plus_sola(self):
         g = buffer_geometry(48000, 0.25, 0.10, 2.0)

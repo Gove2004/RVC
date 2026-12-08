@@ -4,6 +4,8 @@
 - apply_sola 输出恒为 block_samples 定长（SOLA 对齐契约）
 - 平滑周期信号的连续块经 SOLA 拼接后无跳变（不产生咔哒/重影）
 - 交叉淡化长于块长（buf > block）时稳态仍逐样本还原输入
+- 淡化区不许越过当前块（S ≤ block）：尾巴必须逐位干净，常量信号恒等，
+  幅度阶跃当块落位
 - NaN 防护：buffer 污染后输出仍有限值，buffer 复位为零
 - RmsMixEffect：rms_mix=1 恒等旁路；rms_mix=0 跟随参考响度
 - AudioProcessor 全链可在 CPU 上 setup/process 往返
@@ -103,12 +105,13 @@ class TestApplySola(unittest.TestCase):
 
 
 class TestApplySolaBufferLongerThanBlock(unittest.TestCase):
-    """buf > block 的良性证明：嵌套淡入被互补抵消，稳态逐样本还原输入。
+    """buf > block 时**稳态**仍逐样本还原输入——这正是缺陷长期藏住的原因。
 
-    buf 存的 tail 在落盘前已被原地淡入，但下一块混合时它的搭档是同一段
-    音频的另一次合成，fade_in + fade_out ≡ 1 会精确抵消；输出又只消费
-    buffer[:block]。若以后把 SOLA 换成归一化 OLA 或改 buffer 语义，这里
-    会立刻失败——届时必须同步约束 crossfade_time ≤ block_time。
+    buf 存的 tail 在落盘前已被原地淡入，但下一块混合时它的搭档是同一段音频的
+    另一次合成，`fade_in + fade_out ≡ 1` 会精确抵消，于是跳过污染区（前 buf
+    个样本）之后看不出任何异常。而污染区本身是错的：常量信号第二块塌到 0.5、
+    幅度阶跃后电平要多花一整块才落位（见 TestFadeRegionStaysInsideBlock），
+    所以几何侧把 `sola_buffer` 硬限到 `block`（`buffer_geometry`）。
     """
 
     def test_steady_state_restores_input(self):
@@ -128,7 +131,7 @@ class TestApplySolaBufferLongerThanBlock(unittest.TestCase):
             seg = torch.from_numpy(x[i * block:i * block + block + buf + search].copy())
             outs.append(eff.process(seg).numpy())
         joined = np.concatenate(outs)
-        # 启动淡入时长 = crossfade（与 block 无关），跳过 buf 样本再看稳态
+        # 前 buf 个样本是启动/污染区，稳态从 buf 之后开始
         np.testing.assert_allclose(
             joined[buf:], x[:joined.size][buf:], atol=1e-5, rtol=0,
             err_msg="buf > block 时稳态拼接不再还原输入（应恒等，容差 1e-5）",
@@ -183,6 +186,54 @@ class TestApplySolaLengthContract(unittest.TestCase):
         out = apply_sola(torch.randn(block + buf + search),
                          **self._args(block, buf, search))
         self.assertEqual(tuple(out.shape), (block,))
+
+
+class TestFadeRegionStaysInsideBlock(unittest.TestCase):
+    """淡化区必须落在当前输出块内（S ≤ block），否则存下的尾巴是已淡化的采样。
+
+    尾巴是 `infer` 的视图：`infer[:S] *= fade_in` 会把它原地改掉。S > block 时
+    被污染的尾巴在下一块再乘一次 fade_out，`fade_in + fade_out = 1` 不再成立——
+    实测常量信号第二块塌到 0.5、幅度阶跃后电平要多花一整块才落到位（每个音节的
+    收尾都被拖长一块）。几何侧上限由 `buffer_geometry` 保证。
+    """
+
+    BLOCK, SOLA, SEARCH = 1000, 1000, 100
+
+    def _effect(self, block=BLOCK, sola=SOLA, search=SEARCH):
+        eff = SolaEffect()
+        eff.setup(block_samples=block, sola_buffer_samples=sola,
+                  sola_search_samples=search, device="cpu")
+        return eff
+
+    def test_stored_tail_is_pristine(self):
+        """S ≤ block 时尾巴必须逐位等于原始输入（没被淡化改过）。"""
+        block, sola, search = self.BLOCK, self.SOLA, self.SEARCH
+        ls = torch.linspace(0, 1, steps=sola)
+        fade_in = torch.sin(0.5 * torch.pi * ls) ** 2
+        buffer = torch.zeros(sola)
+        # 常量输入：互相关处处相等 → argmax 必选 0，尾巴位置确定
+        infer = torch.ones(block + sola + search)
+        apply_sola(infer.clone(), buffer, torch.ones(1, 1, sola), fade_in, 1 - fade_in,
+                   block, sola, search)
+        self.assertTrue(torch.equal(buffer, torch.ones(sola)))
+
+    def test_constant_input_passes_through_after_startup(self):
+        eff = self._effect()
+        length = self.BLOCK + self.SOLA + self.SEARCH
+        outs = [eff.process(torch.full((length,), 1.0)) for _ in range(3)]
+        for i, out in enumerate(outs[1:], 2):
+            self.assertAlmostEqual(float(out.min()), 1.0, places=4, msg=f"第 {i} 块")
+            self.assertAlmostEqual(float(out.max()), 1.0, places=4, msg=f"第 {i} 块")
+
+    def test_step_settles_within_the_transition_block(self):
+        """幅度阶跃（音节起止）后，电平必须在当块内就落到位。"""
+        eff = self._effect()
+        length = self.BLOCK + self.SOLA + self.SEARCH
+        for level in (1.0, 1.0, 0.5):
+            out = eff.process(torch.full((length,), level))
+        # 最后一块应在交叉淡化结束时已完全落到 0.5
+        self.assertAlmostEqual(float(out[-1]), 0.5, places=4)
+        self.assertAlmostEqual(float(out.max()), 1.0, places=4)
 
 
 class TestRmsMixEffect(unittest.TestCase):

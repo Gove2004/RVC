@@ -45,10 +45,14 @@ def buffer_geometry(work_sr: int, block_time: float, crossfade_time: float,
     zc = work_sr // 100
     block_samples = int(np.round(block_time * work_sr / zc)) * zc
     crossfade_samples = int(np.round(crossfade_time * work_sr / zc)) * zc
-    # 重叠上限 100ms。上限只决定参数"能调到多长"，实际取多长由用户自己的
-    # crossfade_time 决定。重叠区是旧块尾部与新块头部按 sola_offset 错位相加，
-    # 错位相加会周期性相消；重叠越长，被相消区替换掉的原始音频越多。
-    sola_buffer_samples = min(crossfade_samples, 10 * zc)
+    # 重叠上限两道，别只留一道：
+    # - 10*zc：只决定参数"能调到多长"，实际取多长由用户自己的 crossfade_time 决定。
+    # - **block_samples：硬不变量**。交叉淡化改的是 `infer[:sola_buffer]`，存给下一块
+    #   的尾巴是 `infer[block : block+sola_buffer]`；两者重叠时被淡化过的采样会当作
+    #   "干净尾巴"存起来，下一块再一次窗 ⇒ fade_in + fade_out ≠ 1。
+    #   实测（block=50ms、S=100ms 的现役配置）：尾巴被污染 max|Δ|=0.156，常量信号
+    #   第二块输出塌到 0.5（S≤block 时严格恒等）。重叠越长，错位相消区也越长。
+    sola_buffer_samples = min(crossfade_samples, block_samples, 10 * zc)
     sola_search_samples = zc
     extra_samples = int(np.round(extra_time * work_sr / zc)) * zc
     # 输出侧（RMS 参考 + work_sr→16k 重采样）只需要「当前块 + SOLA 缓冲 + SOLA 搜索」

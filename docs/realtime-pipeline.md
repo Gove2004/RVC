@@ -31,10 +31,10 @@
 
 **两条恒等式 + 一条不等式**（2026-11-23 实测，2026-12-07 全网格复核）。
 示例几何 sr=40000 / block=0.05 / crossfade=0.10 / extra=2.5：
-zc=400、block=2000、crossfade=4000、sola_buffer=4000、search=400、extra=100000、
-skip_head=250、return_length=16：
+zc=400、block=2000、crossfade=4000、sola_buffer=2000、search=400、extra=100000、
+skip_head=250、return_length=11：
 
-1. `return_length × zc == block + sola_buffer + search`（16×400 = 6400）——恒等式。
+1. `return_length × zc == block + sola_buffer + search`（11×400 = 4400）——恒等式。
    合成器输出样本数**恰好**等于 SOLA 需要的 `block+buffer+search`，多一帧少一帧都会
    让 `apply_sola` 的长度断言失败（该断言是**紧的**）。
 2. `skip_head × zc == extra_samples`（250×400 = 100000）——恒等式。
@@ -44,17 +44,21 @@ skip_head=250、return_length=16：
    两个来源：
    - HuBERT 帧数 × 20ms 与缓冲长度不整除时差 0~1 帧（`p_len` 是
      `2×(T+1)`，`T` 按卷积栈算）；
-   - crossfade > 100ms 时 16k 缓冲按**原始 crossfade** 预留、合成窗按
-     `sola_buffer` 上限（100ms）算，于是缓冲比消费区多出
-     `(crossfade - 100ms)/zc` 帧——多出的部分只作右侧上下文，代价是链路延迟变大。
+   - crossfade > block 时 16k 缓冲按**原始 crossfade** 预留、合成窗按
+     `sola_buffer = min(crossfade, block, 100ms)` 算，于是缓冲比消费区多出
+     `(crossfade - sola_buffer)/zc` 帧——多出的部分只作右侧上下文，代价是链路延迟变大。
    消费区必须落在 `p_len` 内（`_init_deterministic_fields` 有断言），多出的帧是
    合法上下文，不要试图"对齐掉"。
 
 另两条不变量：
 
-- `sola_buffer = min(crossfade, 10*zc)`（上限 100ms，单源 `buffers.py:53`）：
-  crossfade>100ms 时被截到 10*zc，return_length 在 crossfade 变大后**不再增长**
-  （0.1s 和 0.5s 都是 16）。
+- `sola_buffer = min(crossfade, block, 10*zc)`（单源 `buffers.py:56`）：
+  `10*zc` 只决定参数能调多长；**`block` 是硬上限**——`apply_sola` 原地改
+  `infer[:sola_buffer]`，而存给下一块的尾巴是 `infer[block : block+sola_buffer]`，
+  两者一重叠，被淡化过的采样就当作"干净尾巴"存下来，下一块再乘一次窗，
+  `fade_in + fade_out = 1` 不再成立。实测（block=50ms、S=100ms）：尾巴污染
+  max|Δ|=0.156；常量信号第二块输出塌到 0.5；幅度阶跃（1.0→0.5）后电平要多花
+  一整块才落到位（S≤block 时当块就到位）。S≤block 时尾巴逐位等于原始输入。
 - **`(block + sola_buffer + search)` 恒为 zc 的整数倍**（实测 1680 组参数组合全部整除，
   覆盖 sr 32k~96k × block 0.02~0.5s × crossfade 0.02~1.0s × extra 0.5~5s）。
   `return_length` 用 `//` 整除安全，不会静默截断；改 `buffer_geometry` 新增不按 zc
