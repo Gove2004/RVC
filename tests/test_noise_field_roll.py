@@ -135,10 +135,25 @@ class TestNoiseFieldShapes(unittest.TestCase):
                          "z 场长度必须等于 m_p 长度")
 
     def test_exc_field_length(self):
+        """激励场覆盖**整个合成窗**（输出窗 + decoder 两侧上下文），不是只盖输出窗。"""
         st, _ = self._build()
-        self.assertEqual(st.exc_noise.shape[1], 16 * 4)
+        self.assertEqual(st.dec_context_left, 4)
+        self.assertEqual(st.dec_context_right, 4)
+        self.assertEqual(st.synth_window_frames, 16 + 4 + 4)
+        self.assertEqual(st.exc_noise.shape[1], st.synth_window_frames * 4)
         self.assertEqual(st.exc_noise_upp, 4)
         self.assertIsNotNone(st.sine_phase0)
+
+    def test_context_clamped_to_available_frames(self):
+        """左侧受 extra、右侧受消费窗余量限制：取不满就夹小，绝不允许越界。"""
+        _, p_len = self._build()
+        # 消费窗右侧只余 2 帧
+        st_tight, _ = self._build(return_length=p_len - 100 - 2)
+        self.assertEqual(st_tight.dec_context_right, 2)
+        # extra 只给得起 2 帧左侧历史
+        st_short, _ = self._build(skip_head=2)
+        self.assertEqual(st_short.dec_context_left, 2)
+        self.assertEqual(st_short.exc_noise.shape[1], st_short.synth_window_frames * 4)
 
 
 class TestSinePhaseAccumulator(unittest.TestCase):

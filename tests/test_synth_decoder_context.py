@@ -1,0 +1,130 @@
+"""合成窗口契约 — decoder 两侧上下文帧的补与丢（不需要 GPU、不需要权重）。
+
+`return_length` 窗口的第一帧就是要输出的那一帧，而 decoder 的卷积会在窗口边缘
+读到零填充：不补上下文，每块输出的前 4 帧都是「左边没有上下文」时合成的产物，
+与整段推理不一致（实测 GeneratorNSF 的帧级感受野正是 ±4 帧）。
+
+这里用桩件把窗口切片与「丢弃量」钉死：dec 输出的样本值等于其下标，于是返回
+张量的首尾样本值直接暴露出丢了多少帧。
+"""
+import unittest
+
+import torch
+
+from rvc.models.synthesizer import _SynthesizerTrnMsBase
+
+
+class _Dec:
+    """桩 decoder：upp=4，输出每个样本的值 = 其在拉伸后窗口内的下标。"""
+
+    upp = 4
+
+    def __init__(self):
+        self.seen = None
+
+    def __call__(self, z, f0, g=None, n_res=None, noise=None, phase0=None):
+        self.seen = (z.shape[-1], f0.shape[-1], n_res)
+        frames = z.shape[-1] if n_res is None else int(n_res)
+        return torch.arange(frames * self.upp, dtype=torch.float32).view(1, 1, -1)
+
+
+class _Flow:
+    def __call__(self, z, mask, g=None, reverse=False):
+        return z
+
+
+class _EncP:
+    def __init__(self, inter=2):
+        self.inter = inter
+
+    def __call__(self, phone, pitch, lengths, head):
+        b, _, t = phone.shape
+        t = t - head
+        m = torch.zeros(b, self.inter, t)
+        logs = torch.zeros(b, self.inter, t)
+        mask = torch.ones(b, 1, t)
+        return m, logs, mask
+
+
+def _fake_synth(p_len, inter=2):
+    synth = _SynthesizerTrnMsBase.__new__(_SynthesizerTrnMsBase)
+    synth.emb_g = lambda sid: torch.zeros(1, 4, 1)
+    synth.enc_p = _EncP(inter)
+    synth.flow = _Flow()
+    synth.dec = _Dec()
+    return synth
+
+
+class TestDecoderContext(unittest.TestCase):
+    def _run(self, skip_head, length, left, right, p_len=60):
+        synth = _fake_synth(p_len)
+        win = left + length + right
+        out = _SynthesizerTrnMsBase.infer(
+            synth,
+            phone=torch.zeros(1, 1, p_len),
+            phone_lengths=torch.tensor([p_len]),
+            pitch=torch.ones(1, p_len, dtype=torch.long),
+            nsff0=torch.full((1, p_len), 100.0),
+            sid=torch.tensor([0]),
+            skip_head=skip_head,
+            return_length=length,
+            return_length2=win,
+            z_noise=torch.zeros(1, 2, p_len - max(skip_head - 24, 0)),
+            exc_noise=torch.zeros(1, win * 4, 1),
+            phase0=torch.zeros(1, 1, 1),
+            dec_context=(left, right),
+        )[0]
+        return synth, out
+
+    def test_window_covers_both_sides_and_output_drops_them(self):
+        left, right, length = 4, 3, 11
+        synth, out = self._run(30, length, left, right)
+        # decoder 实际吃 left+length+right 帧，两侧都喂到了
+        frames, f0_frames, n_res = synth.dec.seen
+        self.assertEqual(frames, left + length + right)
+        self.assertEqual(f0_frames, left + length + right)
+        self.assertIsNone(n_res, "无 formant 时不该触发拉伸")
+        # 返回的正好是丢掉左右上下文之后的那一段（样本值 = 下标）
+        self.assertEqual(out.shape[-1], length * 4)
+        self.assertEqual(float(out[0, 0, 0]), left * 4)
+        self.assertEqual(float(out[0, 0, -1]), (left + length) * 4 - 1)
+
+    def test_zero_context_keeps_previous_behaviour(self):
+        synth, out = self._run(30, 11, 0, 0)
+        frames, f0_frames, _ = synth.dec.seen
+        self.assertEqual(frames, 11)
+        self.assertEqual(f0_frames, 11)
+        self.assertEqual(out.shape[-1], 11 * 4)
+        self.assertEqual(float(out[0, 0, 0]), 0.0)
+
+    def test_window_out_of_range_is_readable_error(self):
+        with self.assertRaises(ValueError) as ctx:
+            self._run(2, 11, 4, 0)          # 左侧要 4 帧，f0 里只剩 2 帧
+        self.assertIn("合成窗口越界", str(ctx.exception))
+
+    def test_formant_stretch_applies_to_window_then_drops_scaled(self):
+        """formant 拉伸按整窗算，丢的上下文也按同一比例换算。"""
+        left, right, length = 4, 0, 10
+        win = left + length + right           # 14
+        n_res = 28                            # 拉伸 2 倍
+        synth = _fake_synth(60)
+        out = _SynthesizerTrnMsBase.infer(
+            synth,
+            phone=torch.zeros(1, 1, 60),
+            phone_lengths=torch.tensor([60]),
+            pitch=torch.ones(1, 60, dtype=torch.long),
+            nsff0=torch.full((1, 60), 100.0),
+            sid=torch.tensor([0]),
+            skip_head=30, return_length=length, return_length2=n_res,
+            z_noise=torch.zeros(1, 2, 60 - 6),
+            exc_noise=torch.zeros(1, win * 4, 1),
+            phase0=torch.zeros(1, 1, 1),
+            dec_context=(left, right),
+        )[0]
+        scale = n_res / win
+        self.assertEqual(float(out[0, 0, 0]), round(left * scale) * 4)
+        self.assertEqual(out.shape[-1], round(length * scale) * 4)
+
+
+if __name__ == "__main__":
+    unittest.main()

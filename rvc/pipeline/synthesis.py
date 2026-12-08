@@ -37,23 +37,29 @@ def infer_synth_audio(
     z_noise,
     exc_noise,
     sine_phase0,
+    dec_context: tuple[int, int] = (0, 0),
 ) -> torch.Tensor:
     """合成一块音频。
 
-    skip_head/return_length/return_length2 是标量，不能作为 CUDA Graph 输入，
-    只能经闭包捕获，因此必须进 graph_key。feats/p_len_t/pitch/pitchf/sid 与三类
-    确定性场（z_noise/exc_noise/sine_phase0）是张量：作为图输入传入，回放时才用
-    静态张量地址；写成外部变量会让图读到陈旧数据（沙哑/失真）。
+    skip_head/return_length/return_length2 与 dec_context 是标量，不能作为 CUDA
+    Graph 输入，只能经闭包捕获，因此必须进 graph_key。feats/p_len_t/pitch/pitchf/sid
+    与三类确定性场（z_noise/exc_noise/sine_phase0）是张量：作为图输入传入，回放时
+    才用静态张量地址；写成外部变量会让图读到陈旧数据（沙哑/失真）。
+
+    dec_context=(left, right)：decoder 两侧补的上下文帧数（见
+    synthesizer.DECODER_CONTEXT_FRAMES）。它改变窗口形状，故进 graph_key。
     """
     tail = (skip_head, return_length, return_length2)
-    graph_key = f"synth-f0-rl2-{return_length2}-head-{skip_head}-len-{return_length}"
+    graph_key = (f"synth-f0-rl2-{return_length2}-head-{skip_head}-len-{return_length}"
+                 f"-ctx-{dec_context[0]}-{dec_context[1]}")
     pitch, pitchf = cast_pitch_tensors(pitch, pitchf)
     tensor_inputs = (feats, p_len_t, pitch, pitchf, sid, z_noise, exc_noise, sine_phase0)
 
     def call(feats_, p_len_t_, pitch_, pitchf_, sid_, z_noise_, exc_noise_, phase0_):
         return synthesizer.infer(
             feats_, p_len_t_, pitch_, pitchf_, sid_, *tail,
-            z_noise=z_noise_, exc_noise=exc_noise_, phase0=phase0_)[0]
+            z_noise=z_noise_, exc_noise=exc_noise_, phase0=phase0_,
+            dec_context=dec_context)[0]
 
     # 只回传音频：infer 的 x_mask 与 (z, z_p, m_p, logs_p) 都是块内中间量，
     # 图回放必须 clone 输出（静态缓冲下一块就被覆写）。

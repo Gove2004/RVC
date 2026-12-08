@@ -135,8 +135,8 @@ class InferenceRunner:
     def _init_deterministic_fields(self) -> None:
         """预生成三类确定性场：z_p 后验噪声、NSF 激励噪声、谐波源绝对相位。
 
-        形状必须精确：z 场与 m_p 严格同形；激励场长度 = return_length·upp
-        （SineGen 收到的是**未拉伸**的 return_length 帧）。形状不符会当场报错。
+        形状必须精确：z 场与 m_p 严格同形；激励场长度 = 合成窗帧数·upp
+        （SineGen 收到的是**未拉伸**的窗口帧）。
         """
         state = self.state
         if state.synthesizer is None or state.hubert_model is None:
@@ -146,7 +146,10 @@ class InferenceRunner:
         # 私有内存池，跨图复用直接报错）。每次 init_processing 重建（块参数可能变）。
         # 长度按 HuBERT 卷积栈精确算出，不能用 skip_head + return_length 估：
         # feats_up 的实际长度是 (hubert_frames + 1) * 2（+1 是上采样的末帧重复）。
-        from rvc.models.synthesizer import FLOW_CONTEXT_COMPENSATION_FRAMES
+        from rvc.models.synthesizer import (
+            DECODER_CONTEXT_FRAMES,
+            FLOW_CONTEXT_COMPENSATION_FRAMES,
+        )
         from rvc.pipeline.features import hubert_frame_count
 
         p_len = 2 * (hubert_frame_count(state.hubert_model, state.input_wav_16k.numel()) + 1)
@@ -163,6 +166,17 @@ class InferenceRunner:
                 f"缓冲几何与 HuBERT 帧数不匹配：p_len={p_len} < skip_head+return_length={need}"
                 f"（extra={state.extra_samples}, return_length={state.return_length}）"
             )
+
+        # decoder 两侧上下文：左靠 extra 提供的 skip_head 帧，右靠消费窗右侧的
+        # 余量 (p_len - need)。两者都不一定够（extra_time 很小、crossfade≈S 时余量
+        # 为 0），所以按实际可用量夹一次——夹到 0 就退化成"窗口裸边合成"，即
+        # 没有上下文补偿时的行为，不会越界。
+        # 左侧还受 dec_head = min(skip_head, FLOW_CONTEXT) 限制：z 只从 flow_head
+        # 起有值，再往左没有隐变量。
+        dec_head = int(state.skip_head) - flow_head
+        state.dec_context_left = max(0, min(DECODER_CONTEXT_FRAMES, dec_head))
+        state.dec_context_right = max(0, min(DECODER_CONTEXT_FRAMES, p_len - need))
+
         dtype = torch.float16
         state.noise_z = torch.randn(
             1, state.synthesizer.inter_channels, length,
@@ -170,7 +184,7 @@ class InferenceRunner:
         state.noise_z_scratch = torch.empty_like(state.noise_z)
 
         upp = int(state.synthesizer.dec.upp)
-        n_exc = int(state.return_length) * upp
+        n_exc = state.synth_window_frames * upp
         state.exc_noise = torch.randn(
             1, n_exc, 1, device=state.device, dtype=dtype)
         state.exc_noise_scratch = torch.empty_like(state.exc_noise)
@@ -241,7 +255,9 @@ class InferenceRunner:
         """预捕获给定 formant 量程内各档位的合成器图（必须在音频流启动前调用）。
 
         formant 经 return_length2 决定合成器输出形状，每换一个整数帧数就是另一
-        张图，各持一份私有显存池。缺图时捕获发生在音频回调线程里，单张捕获约 1s
+        张图，各持一份私有显存池。帧数的基准是**合成窗帧数**（含 decoder 上下文，
+        见 synth_window_frames）——infer 里的 n_res 就是按它取的，按 return_length
+        取会少覆盖几档。缺图时捕获发生在音频回调线程里，单张捕获约 1s
         （实测，首张含 cuDNN 冷启更贵），对听者就是一次断音。实时启动传入全量程
         （FORMANT_MIN..FORMANT_MAX，见 VoiceEngine._make_runner）：formant 下次
         启动才生效，运行中只回放，量程内每一档都必须在开流前备好。图挂在共享缓存
@@ -258,13 +274,13 @@ class InferenceRunner:
             return
 
         saved = state.formant_factor
-        ratio = state.return_length
+        ratio = state.synth_window_frames
         frames = state.block_samples
         indata = np.zeros((frames, state.channels), dtype=np.float32)
         outdata = np.zeros((frames, state.channels), dtype=np.float32)
         try:
             with torch.inference_mode():
-                for frames_rl2 in formant_frame_range(state.return_length, formant_min, formant_max):
+                for frames_rl2 in formant_frame_range(state.synth_window_frames, formant_min, formant_max):
                     # 该档位的代表因子：ceil(rl * (rl2/rl)) 恰为 rl2
                     state.formant_factor = frames_rl2 / ratio
                     self.process_block(indata, outdata, frames)
@@ -285,10 +301,13 @@ class InferenceRunner:
 
         `pitchf` 是整窗后处理后的连续 F0 (1, p_len)，首 adv 帧正是被下一块
         窗口起点跨过的那几帧。
+
+        窗口起点是 `skip_head - dec_context_left`（decoder 吃了左侧上下文，
+        激励也必须从同一帧起算，否则窗口内的正弦相位整体偏几帧）。
         """
         state = self.state
         adv = max(1, int(state.block_samples // state.samples_per_centis))
-        head = int(state.skip_head)
+        head = int(state.skip_head) - int(state.dec_context_left)
         seg = pitchf[:, head:head + adv]
         # fp32 里算增量再落回场的 dtype：一帧的周期数 = f0·upp/sr，与 SineGen
         # 内部的 cumsum+fmod 同口径

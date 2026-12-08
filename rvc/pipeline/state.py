@@ -41,6 +41,11 @@ class EngineState:
     extra_samples: int = 0
     skip_head: int = 0
     return_length: int = 0
+    # decoder 两侧补的上下文帧数（见 synthesizer.DECODER_CONTEXT_FRAMES）：
+    # 合成窗口 = left + return_length + right，两侧各占几帧，输出时丢弃。
+    # 由 _init_deterministic_fields 按实测感受野与可用余量算出，缺上下文时可为 0。
+    dec_context_left: int = 0
+    dec_context_right: int = 0
     samples_per_centis: int = 0  # 每厘秒（10ms）样本数 = sr//100
     channels: int = 1
 
@@ -73,7 +78,7 @@ class EngineState:
     # 上一项的滚动伙伴（乒乓缓冲，避免热路径每块分配）
     noise_z_scratch: torch.Tensor | None = None
 
-    # NSF 激励噪声场，形状 (1, return_length·upp, 1)。逐样本随机量且会被
+    # NSF 激励噪声场，形状 (1, 合成窗帧数·upp, 1)。逐样本随机量且会被
     # CUDA Graph 固化（curand 状态进图），不滚动就是「按缓冲坐标锁定」的静态
     # 噪声场：同一清音每块拿到不同噪声，交叉淡化时电平与频谱抖动。
     exc_noise: torch.Tensor | None = None
@@ -98,9 +103,9 @@ class EngineState:
     # 启动时预捕获全量程档位，运行中只回放。
     formant_factor: float = 1.0
 
-    # 量化后的有效共振峰比例（= 合成帧数 / return_length）。输出侧重采样按它
+    # 量化后的有效共振峰比例（= 合成帧数 / 合成窗帧数）。输出侧重采样按它
     # 把合成结果拉回 return_length 帧；必须用取整后的比例，才能与合成器帧数
-    # 严格配套。
+    # 严格配套。基准是含 decoder 上下文的整个窗口，不是 return_length。
     formant_ratio: float = 1.0
 
     # ── 模型缓存（ModelCache 实例）──
@@ -122,6 +127,11 @@ class EngineState:
     max_error_count: int = 3
     last_error: str = ""
     runtime_error_pending: bool = False
+
+    @property
+    def synth_window_frames(self) -> int:
+        """decoder 实际吃进去的帧数 = 左侧上下文 + 输出窗 + 右侧上下文。"""
+        return self.dec_context_left + self.return_length + self.dec_context_right
 
     def reset_error_state(self) -> None:
         self.error_count = 0

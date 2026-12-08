@@ -23,8 +23,20 @@ _SR_BY_KEY = {
 
 # flow 侧比 decoder 多看的左侧上下文帧数：flow（WaveNet 感受野更长）必须从
 # head - FLOW_CONTEXT_COMPENSATION_FRAMES 起算，dec_head 处切出的隐变量才与
-# 整段推理一致。decoder 从 head 起算。
+# 整段推理一致。
 FLOW_CONTEXT_COMPENSATION_FRAMES = 24
+
+# decoder 两侧必须补的上下文帧数（= 实测 GeneratorNSF 的帧级感受野，扰动单帧
+# 只影响 ±4 帧，再远的帧响应严格为 0）。
+#
+# 为什么非补不可：`return_length` 窗口的第一帧就是要输出的那一帧（引擎取
+# `infer[:block]`），而 conv_pre 用零填补左侧 → **每块输出的前 4 帧都是在
+# 「左边没有上下文」的条件下合成的**，与整段推理的结果不一致；右端同理，
+# 存给下一块做交叉淡化的尾巴也在右边缘。于是块边界两侧都是边缘合成产物，
+# 淡化的只是两种误差的混合，听感是随块率起伏的颗粒/毛刺。
+# 补上这 4+4 帧再丢弃，输出的每一帧都与整段推理等价（代价：decoder 多跑
+# 2×4 帧，见 runner 里 win 的长度）。
+DECODER_CONTEXT_FRAMES = 4
 
 
 class _SynthesizerTrnMsBase(nn.Module):
@@ -169,6 +181,7 @@ class _SynthesizerTrnMsBase(nn.Module):
         z_noise: Tensor,
         exc_noise: Tensor,
         phase0: Tensor,
+        dec_context: tuple[int, int] = (0, 0),
     ) -> tuple:
         """推理：从 skip_head 起合成 return_length 帧音频。
 
@@ -178,12 +191,19 @@ class _SynthesizerTrnMsBase(nn.Module):
         z_noise 与 m_p 同形（z_p 后验采样噪声），exc_noise 形状 (1, L·upp, 1)
         （激励噪声），phase0 是 (1,1,1) 的绝对相位（单位周）。同一段内容在任何
         块里因此得到相同渲染，交叉淡化才不会重影。
+
+        dec_context=(left, right) 给 decoder 两侧补的上下文帧数（见
+        DECODER_CONTEXT_FRAMES）：decoder 实际吃 left+return_length+right 帧，
+        输出按同样的比例丢掉两侧，返回的仍是「return_length 帧对应的音频」。
+        激励噪声与 phase0 必须按**补过上下文的**窗口准备（调用方负责）。
         """
         g = self.emb_g(sid).unsqueeze(-1)
         head = int(skip_head)
         flow_head = max(head - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)
         dec_head = head - flow_head
         length = int(return_length)
+        left, right = (int(dec_context[0]), int(dec_context[1]))
+        win = left + length + right
 
         m_p, logs_p, x_mask = self.enc_p(phone, pitch, phone_lengths, flow_head)
         if z_noise.shape != m_p.shape:
@@ -192,15 +212,39 @@ class _SynthesizerTrnMsBase(nn.Module):
             )
         z_p = (m_p + torch.exp(logs_p) * z_noise * 0.66666) * x_mask
         z = self.flow(z_p, x_mask, g=g, reverse=True)
-        z = z[:, :, dec_head : dec_head + length]
-        x_mask = x_mask[:, :, dec_head : dec_head + length]
-        nsff0 = nsff0[:, head : head + length]
 
-        # z 经 flow 已在 x_mask 外归零，无需再乘 x_mask
-        o = self.dec(z, nsff0, g=g, n_res=return_length2,
+        # 两侧各补 left/right 帧：decoder 的卷积在这几帧上有完整上下文，输出
+        # 的对应部分随后被丢掉。窗口越界是几何算错（调用方按 p_len 与 skip_head
+        # 夹过），这里给出可读报错而不是让切片静默变短。
+        z_lo, z_hi = dec_head - left, dec_head + length + right
+        f_lo, f_hi = head - left, head + length + right
+        if z_lo < 0 or z_hi > z.shape[-1] or f_lo < 0 or f_hi > nsff0.shape[-1]:
+            raise ValueError(
+                f"合成窗口越界：z[{z_lo}:{z_hi}]/{z.shape[-1]}、"
+                f"f0[{f_lo}:{f_hi}]/{nsff0.shape[-1]}（left={left}, right={right}）"
+            )
+        z = z[:, :, z_lo:z_hi]
+        x_mask = x_mask[:, :, z_lo:z_hi]
+        nsff0 = nsff0[:, f_lo:f_hi]
+
+        # formant：return_length2 是按**整个合成窗**（含上下文）算的帧数，
+        # 与 dec 内部的拉伸比例严格配套；丢上下文时按同一比例换算。
+        if int(return_length2) == win:
+            n_res = None
+            scale = 1.0
+        else:
+            n_res = int(return_length2)
+            scale = n_res / win
+
+        o = self.dec(z, nsff0, g=g, n_res=n_res,
                      noise=exc_noise, phase0=phase0)
+        if left or right:
+            drop = int(round(left * scale))
+            keep = int(round(length * scale))
+            o = o[:, :, drop * self.dec.upp:(drop + keep) * self.dec.upp]
 
         return o, x_mask, (z, z_p, m_p, logs_p)
+
 
 
 class SynthesizerTrnMsNSFsid(_SynthesizerTrnMsBase):

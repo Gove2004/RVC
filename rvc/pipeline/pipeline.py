@@ -97,8 +97,11 @@ class InferencePipeline:
         state = self.state
         ctx = self.ctx
 
+        # formant 的帧数基准是**合成窗帧数**（return_length + decoder 上下文）：
+        # infer 里的 n_res 与输出重采样的比例都以这个长度为准，按 return_length
+        # 算会让拉伸比例与实际喂进 decoder 的帧数对不上（音高与时长一起偏）。
         ctx.return_length2, state.formant_ratio = formant_frames(
-            state.formant_factor, state.return_length)
+            state.formant_factor, state.synth_window_frames)
 
         # 只提取 HuBERT 特征（50fps）。
         #
@@ -299,6 +302,7 @@ class InferencePipeline:
             z_noise=state.noise_z,
             exc_noise=state.exc_noise,
             sine_phase0=state.sine_phase0,
+            dec_context=(state.dec_context_left, state.dec_context_right),
         )
         return inferred_audio.squeeze(1).float().squeeze()
 
