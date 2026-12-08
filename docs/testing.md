@@ -48,6 +48,7 @@
 | 正弦相位 fp32 精度 | `test_train_pipeline_contracts.py::TestSineGenPhasePrecision` | [realtime-pipeline.md](realtime-pipeline.md) |
 | F0 阈值走图输入张量 | `test_train_pipeline_contracts.py::TestThresholdAsGraphInput` | [realtime-pipeline.md](realtime-pipeline.md) |
 | worker 恒 spawn | `test_train_dataset.py::test_workers_always_use_spawn` | [training.md](training.md) |
+| RMVPE 解码对齐上游 | `test_rmvpe_decode.py`（独立重写的 numpy 实现比对） | [measurements.md](measurements.md) |
 | HuBERT 复刻逐位等价 | `test_hubert_replica.py` | [assets.md](assets.md) |
 | 变体白名单/接线 | `test_hubert_variant.py` | [training.md](training.md) |
 | 推理侧无精度开关 | `test_half_precision_only.py`（源码里不许再出现 is_half） | [assets.md](assets.md) |
