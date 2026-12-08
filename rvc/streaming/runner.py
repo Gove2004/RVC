@@ -148,15 +148,11 @@ class InferenceRunner:
         # feats_up 的实际长度是 (hubert_frames + 1) * 2（+1 是上采样的末帧重复）。
         from rvc.models.synthesizer import (
             DECODER_CONTEXT_FRAMES,
-            FLOW_CONTEXT_COMPENSATION_FRAMES,
+            flow_lead_frames,
         )
         from rvc.pipeline.features import hubert_frame_count
 
         p_len = 2 * (hubert_frame_count(state.hubert_model, state.input_wav_16k.numel()) + 1)
-        # m_p 长度 = p_len - flow_head：infer 里 enc_p 收 flow_head 后统一切头，
-        # z 场必须与它同形。
-        flow_head = max(int(state.skip_head) - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)
-        length = p_len - flow_head
         # 消费区 [skip_head, skip_head+return_length) 必须落在 p_len 内：p_len 是
         # 2×(HuBERT 帧数+1)，与缓冲时长不整除时会比需求多 0~1 帧（crossfade>
         # 100ms 时更多），但绝不能少——少了消费窗会被截断成静默/错位。
@@ -171,11 +167,16 @@ class InferenceRunner:
         # 余量 (p_len - need)。两者都不一定够（extra_time 很小、crossfade≈S 时余量
         # 为 0），所以按实际可用量夹一次——夹到 0 就退化成"窗口裸边合成"，即
         # 没有上下文补偿时的行为，不会越界。
-        # 左侧还受 dec_head = min(skip_head, FLOW_CONTEXT) 限制：z 只从 flow_head
-        # 起有值，再往左没有隐变量。
-        dec_head = int(state.skip_head) - flow_head
-        state.dec_context_left = max(0, min(DECODER_CONTEXT_FRAMES, dec_head))
+        state.dec_context_left = max(0, min(DECODER_CONTEXT_FRAMES, int(state.skip_head)))
         state.dec_context_right = max(0, min(DECODER_CONTEXT_FRAMES, p_len - need))
+
+        # z 场从 flow_head 起（长度 = p_len - flow_head）：flow 的左侧上下文按
+        # decoder 窗**最左帧**再往前算，所以补了 left 帧之后 flow_head 必须跟着
+        # 前移 left 帧——不然新补的那 left 帧只有 24-left 帧 flow 历史，是边缘产物。
+        flow_head = flow_lead_frames(state.skip_head, state.dec_context_left)
+        # m_p 长度 = p_len - flow_head：infer 里 enc_p 收 flow_head 后统一切头，
+        # z 场必须与它同形。
+        length = p_len - flow_head
 
         dtype = torch.float16
         state.noise_z = torch.randn(

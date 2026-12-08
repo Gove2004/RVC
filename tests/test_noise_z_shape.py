@@ -96,21 +96,33 @@ class TestRealHubertConfigFrames(unittest.TestCase):
                 actual, runner_p_len,
                 f"n16={n16}: upsample 实际 {actual} vs runner 公式 {runner_p_len}")
 
-    def test_m_p_length_matches_noise_z_length(self):
-        """m_p 长度 = p_len - flow_head，runner 的 length 必须同式。"""
-        from rvc.models.synthesizer import FLOW_CONTEXT_COMPENSATION_FRAMES
+    def test_flow_context_covers_decoder_left_context(self):
+        """z 场起点必须同时容下 decoder 左上下文与 flow 自身的感受野。
+
+        flow 的预算按窗口最左帧算：最左帧 = skip_head - left，所以
+        flow_head ≤ skip_head - left - FLOW_CONTEXT；extra 不足时夹到 0。
+        """
+        from rvc.models.synthesizer import (
+            DECODER_CONTEXT_FRAMES,
+            FLOW_CONTEXT_COMPENSATION_FRAMES,
+            flow_lead_frames,
+        )
         model = _FakeHubert(self.kernel, self.stride)
         for n16 in (16000, 44960, 89920):
             p_len = 2 * (hubert_frame_count(model, n16) + 1)
-            for skip_head in (0, 24, 40, 100):
-                flow_head = max(skip_head - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)
-                # runner.py 的算法
-                runner_length = p_len - max(
-                    skip_head - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)
-                # Synthesizer.infer 里 enc_p 收到的帧数（= flow_head 之后的长度）
-                m_p_len = p_len - flow_head
-                self.assertEqual(runner_length, m_p_len,
-                                 f"n16={n16} skip_head={skip_head}")
+            for skip_head in (0, 2, 24, 28, 40, 100):
+                left = max(0, min(DECODER_CONTEXT_FRAMES, skip_head))
+                flow_head = flow_lead_frames(skip_head, left)
+                self.assertGreaterEqual(flow_head, 0, f"skip_head={skip_head}")
+                # 窗口最左帧（skip_head - left）绝不能早于 z 场起点
+                self.assertGreaterEqual(skip_head - left, flow_head,
+                                        f"skip_head={skip_head} left={left}")
+                if skip_head - left >= FLOW_CONTEXT_COMPENSATION_FRAMES:
+                    self.assertEqual(
+                        skip_head - left - flow_head,
+                        FLOW_CONTEXT_COMPENSATION_FRAMES,
+                        f"n16={n16} skip_head={skip_head}: flow 左上下文必须正好是感受野")
+                self.assertLessEqual(flow_head, p_len)
 
 
 def rvc_hubert_dir() -> str:

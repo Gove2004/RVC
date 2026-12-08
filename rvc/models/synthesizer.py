@@ -23,7 +23,7 @@ _SR_BY_KEY = {
 
 # flow 侧比 decoder 多看的左侧上下文帧数：flow（WaveNet 感受野更长）必须从
 # head - FLOW_CONTEXT_COMPENSATION_FRAMES 起算，dec_head 处切出的隐变量才与
-# 整段推理一致。
+# 整段推理一致。数值 = 3 层 coupling 各 (±4)·4 层 dilation=1 的 WaveNet。
 FLOW_CONTEXT_COMPENSATION_FRAMES = 24
 
 # decoder 两侧必须补的上下文帧数（= 实测 GeneratorNSF 的帧级感受野，扰动单帧
@@ -37,6 +37,23 @@ FLOW_CONTEXT_COMPENSATION_FRAMES = 24
 # 补上这 4+4 帧再丢弃，输出的每一帧都与整段推理等价（代价：decoder 多跑
 # 2×4 帧，见 runner 里 win 的长度）。
 DECODER_CONTEXT_FRAMES = 4
+
+
+def flow_lead_frames(skip_head: int, dec_context_left: int = 0) -> int:
+    """flow 分支必须多看的左侧帧数（=`skip_head` 之前还要往前铺几帧）。
+
+    上下文预算按 **decoder 窗的最左帧**算，不能按 `skip_head` 算：decoder 补了
+    `left` 帧上下文之后，最左帧比 `skip_head` 早 `left` 帧，flow 在那几帧上同样
+    需要完整感受野，否则补进来的左上下文**本身**就是边缘产物——补了等于没补。
+
+    返回值同时是 z 场的起点（场第 0 帧对应的绝对帧号），所以 runner 生成
+    `noise_z` 和 infer 切窗必须调同一个函数，否则场与 m_p 不同形。
+
+    Args:
+        skip_head: 输出窗起点（帧，相对缓冲起点）
+        dec_context_left: decoder 左侧补的上下文帧数
+    """
+    return max(int(skip_head) - int(dec_context_left) - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)
 
 
 class _SynthesizerTrnMsBase(nn.Module):
@@ -199,11 +216,12 @@ class _SynthesizerTrnMsBase(nn.Module):
         """
         g = self.emb_g(sid).unsqueeze(-1)
         head = int(skip_head)
-        flow_head = max(head - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)
-        dec_head = head - flow_head
         length = int(return_length)
         left, right = (int(dec_context[0]), int(dec_context[1]))
         win = left + length + right
+        # flow 的左侧上下文从窗口最左帧再往前算（见 flow_lead_frames）
+        flow_head = flow_lead_frames(head, left)
+        dec_head = head - flow_head
 
         m_p, logs_p, x_mask = self.enc_p(phone, pitch, phone_lengths, flow_head)
         if z_noise.shape != m_p.shape:

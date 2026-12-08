@@ -127,12 +127,34 @@ class TestNoiseFieldShapes(unittest.TestCase):
         return st, p_len
 
     def test_length_matches_m_p(self):
-        from rvc.models.synthesizer import FLOW_CONTEXT_COMPENSATION_FRAMES
+        from rvc.models.synthesizer import flow_lead_frames
 
         st, p_len = self._build()
-        flow_head = max(100 - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)
+        flow_head = flow_lead_frames(st.skip_head, st.dec_context_left)
         self.assertEqual(st.noise_z.shape[-1], p_len - flow_head,
                          "z 场长度必须等于 m_p 长度")
+
+    def test_flow_context_covers_decoder_left_context(self):
+        """decoder 补的左侧上下文自己也必须有完整 flow 感受野。
+
+        flow 的上下文预算按窗口**最左帧**算：最左帧 = skip_head - left，所以
+        flow_head 必须再往前 left 帧。按 skip_head 算会让新补的 left 帧只有
+        FLOW_CONTEXT-left 帧历史，补进来的上下文本身是边缘产物。
+        """
+        from rvc.models.synthesizer import (
+            FLOW_CONTEXT_COMPENSATION_FRAMES,
+            flow_lead_frames,
+        )
+
+        st, _ = self._build()                       # skip_head=100
+        self.assertEqual(st.dec_context_left, 4)
+        flow_head = flow_lead_frames(100, st.dec_context_left)
+        self.assertEqual(
+            100 - flow_head, 4 + FLOW_CONTEXT_COMPENSATION_FRAMES,
+            "flow 历史必须覆盖「decoder 左上下文 + flow 自身感受野」")
+        # extra 不够时夹到 0，绝不给负起点
+        self.assertEqual(flow_lead_frames(10, 4), 0)
+        self.assertEqual(flow_lead_frames(0, 0), 0)
 
     def test_exc_field_length(self):
         """激励场覆盖**整个合成窗**（输出窗 + decoder 两侧上下文），不是只盖输出窗。"""

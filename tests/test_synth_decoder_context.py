@@ -29,7 +29,11 @@ class _Dec:
 
 
 class _Flow:
+    def __init__(self):
+        self.seen_len = None
+
     def __call__(self, z, mask, g=None, reverse=False):
+        self.seen_len = z.shape[-1]
         return z
 
 
@@ -55,6 +59,13 @@ def _fake_synth(p_len, inter=2):
     return synth
 
 
+def _z_noise_len(p_len, skip_head, left):
+    """z 场长度必须与 m_p 同形（起点 = flow_lead_frames）。"""
+    from rvc.models.synthesizer import flow_lead_frames
+
+    return p_len - flow_lead_frames(skip_head, left)
+
+
 class TestDecoderContext(unittest.TestCase):
     def _run(self, skip_head, length, left, right, p_len=60):
         synth = _fake_synth(p_len)
@@ -69,7 +80,7 @@ class TestDecoderContext(unittest.TestCase):
             skip_head=skip_head,
             return_length=length,
             return_length2=win,
-            z_noise=torch.zeros(1, 2, p_len - max(skip_head - 24, 0)),
+            z_noise=torch.zeros(1, 2, _z_noise_len(p_len, skip_head, left)),
             exc_noise=torch.zeros(1, win * 4, 1),
             phase0=torch.zeros(1, 1, 1),
             dec_context=(left, right),
@@ -97,6 +108,24 @@ class TestDecoderContext(unittest.TestCase):
         self.assertEqual(out.shape[-1], 11 * 4)
         self.assertEqual(float(out[0, 0, 0]), 0.0)
 
+    def test_flow_context_precedes_decoder_left_edge(self):
+        """z 场起点在「窗口最左帧」再往前 FLOW_CONTEXT 帧。
+
+        decoder 补了 left 帧左上下文后，最左帧 = skip_head - left；flow 在那几帧
+        上同样需要完整感受野，否则补进来的上下文本身是边缘产物。
+        """
+        from rvc.models.synthesizer import (
+            FLOW_CONTEXT_COMPENSATION_FRAMES,
+            flow_lead_frames,
+        )
+
+        left, skip_head, p_len = 4, 30, 60
+        synth, _ = self._run(skip_head, 11, left, 0)
+        flow_head = p_len - synth.flow.seen_len
+        self.assertEqual(flow_head, flow_lead_frames(skip_head, left))
+        self.assertEqual(skip_head - left - flow_head,
+                         FLOW_CONTEXT_COMPENSATION_FRAMES)
+
     def test_window_out_of_range_is_readable_error(self):
         with self.assertRaises(ValueError) as ctx:
             self._run(2, 11, 4, 0)          # 左侧要 4 帧，f0 里只剩 2 帧
@@ -116,7 +145,7 @@ class TestDecoderContext(unittest.TestCase):
             nsff0=torch.full((1, 60), 100.0),
             sid=torch.tensor([0]),
             skip_head=30, return_length=length, return_length2=n_res,
-            z_noise=torch.zeros(1, 2, 60 - 6),
+            z_noise=torch.zeros(1, 2, _z_noise_len(60, 30, left)),
             exc_noise=torch.zeros(1, win * 4, 1),
             phase0=torch.zeros(1, 1, 1),
             dec_context=(left, right),
