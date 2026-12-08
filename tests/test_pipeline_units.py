@@ -2,13 +2,16 @@
 
 - engine.load_model 快路径必须同时比对 pth 与 hubert 变体（否则离线页选了 base
   却沿用 chinese 特征器，音色发闷且无告警）
+- 模型缓存 key 必须含文件身份（同名 pth 覆盖后要重新加载）
 - formant 重采样核缓存的键必须含两侧频率（upp_res 可在不同 sr 下撞出同值）
 - normalize_f0_to_coarse 的 torch 分支必须与 numpy 分支逐值等价，且不使用
   布尔掩码索引（数据依赖形状 → 每块强制同步 + 无法进 CUDA Graph）
 """
 import math
+import os
 import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -171,6 +174,50 @@ class TestModelSessionsCache(unittest.TestCase):
         self.assertIs(getattr(self.loader.return_value.load.return_value.synthesizer,
                               "_rvc_cuda_graph_cache", None), sentinel,
                       "只换 hubert 变体时合成器仍复用同一对象，图缓存同样不该被拆")
+
+
+class TestModelFileIdentity(unittest.TestCase):
+    """同名 pth 被覆盖后必须重新加载（缓存 key 含 mtime/size）。
+
+    否则「换了模型但声音没变」是无声故障：LRU 命中旧权重，日志一切正常。
+    """
+
+    def setUp(self):
+        import tempfile
+
+        from rvc.pipeline.cache import InferenceCache
+        from rvc.pipeline.sessions import ModelSessions
+
+        self.sessions = ModelSessions("cpu", True, InferenceCache())
+        self._patchers = _patched_load()
+        started = [p.start() for p in self._patchers]
+        self.addCleanup(lambda: [p.stop() for p in self._patchers])
+        started[0].return_value = object()
+        self.loader = started[1]
+        self.loader.return_value.load.side_effect = lambda _p: _FakeBundle()
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        self.path = str(Path(self.tmp) / "m.pth")
+        Path(self.path).write_bytes(b"v1")
+
+    def test_overwrite_triggers_reload(self):
+        first = self.sessions.load(self.path)
+        self.sessions.load(self.path)
+        self.assertEqual(self.loader.return_value.load.call_count, 1,
+                         "同一文件重复加载应命中缓存")
+
+        Path(self.path).write_bytes(b"v2-different")
+        os.utime(self.path, ns=(1, 1))          # 确保 mtime 变化可观测
+        second = self.sessions.load(self.path)
+
+        self.assertEqual(self.loader.return_value.load.call_count, 2,
+                         "文件被覆盖后必须重新加载，不能命中旧权重")
+        self.assertIsNot(first.synthesizer, second.synthesizer)
+
+    def test_missing_file_does_not_crash_key(self):
+        """文件不存在时 stamp=None，键仍可构造（错误留给加载器抛）。"""
+        self.sessions.load(str(Path(self.tmp) / "nope.pth"))
+        self.assertEqual(self.loader.return_value.load.call_count, 1)
 
 
 class TestInferenceCacheEviction(unittest.TestCase):

@@ -258,8 +258,9 @@ class FCPEExtractor(F0Extractor):
             return self.mel(wav_t)
         if not self._mel_fallback_warned:
             logger.warning(
-                "FCPE mel 前端退回 torchfcpe 原实现（sr=%s，复刻 sample_rate=%s）："
-                "该路径每块含两次设备同步", sr, self.mel.sample_rate if self.mel else None,
+                "FCPE mel 前端退回 torchfcpe 原实现（%s）：该路径每块含两次设备同步",
+                "复刻前端不可用（torchfcpe 布局变了）" if self.mel is None
+                else f"sr={sr}，复刻 sample_rate={self.mel.sample_rate}",
             )
             self._mel_fallback_warned = True
         return self.model.wav2mel(wav_t, sr)

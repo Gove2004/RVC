@@ -12,8 +12,9 @@ CUDAGraph 与其静态输入/输出张量占的显存不会随引用消失立刻
 捕获图时可能复用同一批地址（见 runtime/graph.py 的内存地址竞争说明）——
 把回收动作放在「值被遗忘」的那一行，比指望 GC 时机可靠。
 
-失效语义（现状契约）：仅 LRU 容量淘汰，无文件 mtime 校验——
-同名 pth 被外部覆盖后仍会返回旧权重，属已知且被接受的现状。
+失效语义：key 由会话层构造为 `(device, is_half, pth_path, (mtime_ns, size))`——
+同名 pth 被外部覆盖后 mtime/size 变化，缓存自然不命中并重新加载。
+不要退化成只按路径：那会让"换了模型但声音没变"变成无声故障。
 """
 from rvc.runtime.lru import LRUCache
 from rvc.runtime.graph import purge_cuda_graphs

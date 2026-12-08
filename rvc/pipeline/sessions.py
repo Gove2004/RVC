@@ -30,6 +30,19 @@ class ModelSession:
     model_sr: int
 
 
+def _file_stamp(path: str) -> tuple[int, int] | None:
+    """模型文件的身份戳（mtime_ns, size）；文件不存在时 None。
+
+    缓存 key 必须含它：否则「同名 pth 被外部覆盖后重新加载」会命中旧权重，
+    表现为"换了模型但声音没变"——没有任何报错，极难排查。
+    """
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
 class ModelSessions:
     """模型会话层 — 统一管理模型加载与缓存。"""
 
@@ -69,8 +82,9 @@ class ModelSessions:
             else:
                 logger.info("  · HuBERT（缓存, %s）", hubert_variant)
 
-            # key 必须含设备与精度：权重按加载时的 dtype/device 落地
-            syn_key = (self.device, self.is_half, pth_path)
+            # key 必须含设备与精度：权重按加载时的 dtype/device 落地；
+            # 还要含文件的 (mtime, size)：同名文件被覆盖后要重新加载。
+            syn_key = (self.device, self.is_half, pth_path, _file_stamp(pth_path))
             syn = self.inference_cache.get_synthesizer(syn_key)
             if syn is None:
                 syn = SynthesizerLoader(self._device_config()).load(pth_path)

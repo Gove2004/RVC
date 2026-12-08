@@ -64,6 +64,8 @@ rank 0   rvc/core                      # 配置 / 常量 / 异常（最底层，
 - **模型缓存的回收点在「淘汰」，不在「加载」**：命中缓存拿到的就是上次那个对象，
   它的图仍然有效；在加载侧 purge 等于每次切回旧模型都重捕获。`LRUCache.set` 把被
   淘汰值回报调用方，由 `InferenceCache` 显式回收（模型清图、提取器 `release()`）。
+  缓存 key 含 `(device, is_half, pth_path, (mtime_ns, size))`：同名 pth 被覆盖后
+  必须重新加载，否则「换了模型但声音没变」是无声故障。
 - **`load_model` 刻意不清 F0 提取器的 CUDA Graph**：F0 提取器与 pth 无关，图跨重启
   复用安全；换 F0 方法走 `switch_f0_method→release` 自清，换模型走淘汰侧回收，
   几何/形状变化经签名重捕获（阈值走图输入张量，不触发重捕获）。
