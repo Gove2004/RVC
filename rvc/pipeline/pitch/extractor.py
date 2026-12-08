@@ -231,6 +231,9 @@ class FCPEExtractor(F0Extractor):
             if self._has_mel_frontend else None
         )
         self._mel_fallback_warned = False
+        # 阈值作为常驻图输入张量：值变了原地 fill_（地址不变），拖滑条不重捕获
+        self._threshold_value: float | None = None
+        self._threshold_t = torch.zeros(1, dtype=torch.float32, device=device)
         # 局部窗口偏移表：图捕获与非图手动解码都要求它常驻设备，故不再与
         # 「CUDA Graph 是否可用」绑定（旧逻辑只在图可用时创建，导致非图路径
         # 一旦需要它就直接 AttributeError）。
@@ -260,6 +263,13 @@ class FCPEExtractor(F0Extractor):
             )
             self._mel_fallback_warned = True
         return self.model.wav2mel(wav_t, sr)
+
+    def _threshold_tensor(self, value: float) -> torch.Tensor:
+        """阈值 → 常驻图输入张量（值变时原地 fill_，地址不变即不重捕获）。"""
+        if value != self._threshold_value:
+            self._threshold_t.fill_(float(value))
+            self._threshold_value = float(value)
+        return self._threshold_t
 
     def extract_raw(self, audio: torch.Tensor, sr: int) -> tuple[torch.Tensor, torch.Tensor]:
         """只提取原始 F0 和 confidence，不做后处理。
@@ -298,7 +308,7 @@ class FCPEExtractor(F0Extractor):
                 with _suppress_torchfcpe_output():
                     mel = self._mel(wav_t, sr)  # 退回 torchfcpe MelModule（会刷屏）
 
-            def graphable_infer(mel_input):
+            def graphable_infer(mel_input, thred_t):
                 model = self.model.model
                 latent = model(mel_input)
                 batch, frames, _ = latent.shape
@@ -310,15 +320,15 @@ class FCPEExtractor(F0Extractor):
                 local_latent = torch.gather(latent, -1, local_index)
                 decoded = torch.sum(local_cents * local_latent, dim=-1, keepdim=True) / torch.sum(local_latent, dim=-1, keepdim=True)
                 confidence_mask = torch.ones_like(confidence)
-                confidence_mask.masked_fill_(confidence <= params.f0.fcpe_confidence_threshold, float("-inf"))
+                confidence_mask.masked_fill_(confidence <= thred_t, float("-inf"))
                 decoded = decoded * confidence_mask
                 f0 = 10.0 * torch.pow(2.0, decoded / 1200.0)
                 return f0, confidence.squeeze(-1)
 
             f0, conf = run_cuda_graph(
                 self.model.model,
-                f"fcpe-core-local_argmax-conf-{params.f0.fcpe_confidence_threshold}",
-                graphable_infer, mel,
+                "fcpe-core-local_argmax",
+                graphable_infer, mel, self._threshold_tensor(params.f0.fcpe_confidence_threshold),
             )
         else:
             with _suppress_torchfcpe_output():

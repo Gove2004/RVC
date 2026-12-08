@@ -66,7 +66,7 @@ rank 0   rvc/core                      # 配置 / 常量 / 异常（最底层，
   淘汰值回报调用方，由 `InferenceCache` 显式回收（模型清图、提取器 `release()`）。
 - **`load_model` 刻意不清 F0 提取器的 CUDA Graph**：F0 提取器与 pth 无关，图跨重启
   复用安全；换 F0 方法走 `switch_f0_method→release` 自清，换模型走淘汰侧回收，
-  改阈值/块时长经签名 key 自动重捕获。
+  几何/形状变化经签名重捕获（阈值走图输入张量，不触发重捕获）。
 - **训练数据集用 `NamedTuple` 而非 dataclass**：DataLoader 的 `pin_memory=True` 只对
   namedtuple 逐元素重建并钉页（torch 内部按 `_fields` 识别）；dataclass 被原样返回，
   钉页**静默失效**，`non_blocking` 拷贝语义随之漂移。

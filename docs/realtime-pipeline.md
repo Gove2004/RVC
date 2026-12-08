@@ -86,12 +86,12 @@ skip_head=250、return_length=16：
 ### CUDA Graph 契约
 
 - 图签名 = key + 张量 shape/stride/dtype/device（`rvc/runtime/graph.py`）。
-  **标量进图闭包必须进 `graph_key`**（如 `return_length2`、F0 阈值），否则错误命中
-  旧图（输出长度错误、爆音）；张量走参数（地址静态）。
-- **F0 阈值回调活读，两条路径行为不同**（`extractor.py`）：RMVPE 阈值 per-call
-  传参（`:177`），不进图键，改值即时生效不重捕获；FCPE 阈值进图键
-  （`fcpe-core-local_argmax-conf-{threshold}`，`:312`），拖滑条逐档触发重捕获
-  （约 1s/档，成本见 [measurements.md](measurements.md)）。
+  **闭包里的 Python 标量必须进 `graph_key`**（如 `return_length2`），否则错误命中
+  旧图（输出长度错误、爆音）。能改成**图输入张量**的标量就别进 key：进 key 意味着
+  每换一个值就重捕获一次（~1s，发生在音频回调里就是一次断音）。
+- **F0 阈值走图输入张量**（`extractor.py` / `rmvpe/model.py`）：拒绝/接受阈值读自
+  常驻的 1 元素张量，值变了原地 `fill_`（地址不变 → 图复用），拖滑条**不重捕获**。
+  key 里因此不再带阈值（`rmvpe-decode`、`fcpe-core-local_argmax`）。
 - 捕获期间**禁止数据依赖形状操作**：布尔掩码索引、`.item()`、`if tensor` 都会让捕获失败。
 - **F0 side stream 的图回放不能与主流图回放并发**（各持私有显存池，PyTorch 要求
   同流同序）；F0 与 HuBERT 真并发实测挂死（见 pipeline.py 注释）。FCPE 的 mel 前端

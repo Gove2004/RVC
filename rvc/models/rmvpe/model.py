@@ -36,6 +36,11 @@ class RMVPE:
 
         self.model = self._load_model(model_path, is_half)
         cents_mapping = 20 * np.arange(360) + 1997.3794084376191
+        # 阈值作为**图输入张量**（而不是编进 cache key）：值变了原地 fill_，地址
+        # 不变，所以拖阈值滑条不会触发重捕获（一次捕获 ~1s，发生在音频回调里
+        # 就是一次断音）。
+        self._threshold_value: float | None = None
+        self._threshold_t = torch.zeros(1, dtype=torch.float32, device=self.device)
         # cents 表与局部窗口偏移都常驻 GPU：解码必须在设备端完成，
         # 否则逐帧回 CPU 会在 sounddevice 回调里引入隐式同步（音频 glitch 源）。
         self.cents_mapping = torch.from_numpy(np.pad(cents_mapping, (4, 4))).float().to(self.device)
@@ -90,10 +95,18 @@ class RMVPE:
             lambda a: self.mel_extractor(a, center=True), audio_t,
         )
         hidden = self.mel2hidden(mel).squeeze(0)
+        thred_t = self._threshold_tensor(thred)
         return run_cuda_graph(
-            self.model, "rmvpe-decode-conf-%s" % thred,
-            lambda h: self.decode_with_confidence(h, thred=thred), hidden,
+            self.model, "rmvpe-decode",
+            lambda h, t: self.decode_with_confidence(h, thred=t), hidden, thred_t,
         )
+
+    def _threshold_tensor(self, value: float) -> Tensor:
+        """阈值 → 常驻图输入张量（值变时原地 fill_，地址不变即不重捕获）。"""
+        if value != self._threshold_value:
+            self._threshold_t.fill_(float(value))
+            self._threshold_value = float(value)
+        return self._threshold_t
 
     def to_local_average_cents(self, salience: Tensor | np.ndarray,
                                thred: float = RMVPE_THRESHOLD_INFER,

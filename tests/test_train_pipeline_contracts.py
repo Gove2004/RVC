@@ -345,6 +345,38 @@ class TestSineGenPhasePrecision(unittest.TestCase):
                         "fp16 输入下正弦与 fp32 参考差过大——相位计算掉回 fp16 了")
 
 
+class TestThresholdAsGraphInput(unittest.TestCase):
+    """F0 阈值必须是**图输入张量**，不能编进 cache key。
+
+    编进 key 的代价：拖阈值滑条逐档重捕获（一次 ~1s），而捕获发生在音频回调里，
+    听感就是一次断音。这里锁住「值变了原地 fill_、张量地址不变」这个前提。
+    """
+
+    def _fake(self, cls):
+        obj = cls.__new__(cls)          # 绕过 __init__（会加载模型）
+        obj._threshold_value = None
+        obj._threshold_t = torch.zeros(1, dtype=torch.float32)
+        return obj
+
+    def test_fcpe_threshold_tensor_reused(self):
+        from rvc.pipeline.pitch.extractor import FCPEExtractor
+
+        obj = self._fake(FCPEExtractor)
+        t1 = obj._threshold_tensor(0.01)
+        t2 = obj._threshold_tensor(0.90)
+        self.assertIs(t1, t2, "阈值张量被重建了——地址一变图就会重捕获")
+        self.assertAlmostEqual(float(t2.item()), 0.9, places=6)
+
+    def test_rmvpe_threshold_tensor_reused(self):
+        from rvc.models.rmvpe.model import RMVPE
+
+        obj = self._fake(RMVPE)
+        t1 = obj._threshold_tensor(0.03)
+        t2 = obj._threshold_tensor(0.30)
+        self.assertIs(t1, t2)
+        self.assertAlmostEqual(float(t2.item()), 0.3, places=6)
+
+
 class TestHubertCacheEviction(unittest.TestCase):
     """训练侧 HuBERT 缓存用 LRUCache：写入方法是 insert，返回被淘汰值作回收钩子。
 
