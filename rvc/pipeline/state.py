@@ -43,7 +43,8 @@ class EngineState:
     return_length: int = 0
     # decoder 两侧补的上下文帧数（见 synthesizer.DECODER_CONTEXT_FRAMES）：
     # 合成窗口 = left + return_length + right，两侧各占几帧，输出时丢弃。
-    # 由 _init_deterministic_fields 按实测感受野与可用余量算出，缺上下文时可为 0。
+    # 由 _init_deterministic_fields 按「块内输出逼近整段推理所需的帧数」与可用
+    # 余量算出，余量不足时可为 0（退化成窗口裸边合成）。
     dec_context_left: int = 0
     dec_context_right: int = 0
     samples_per_centis: int = 0  # 每厘秒（10ms）样本数 = sr//100

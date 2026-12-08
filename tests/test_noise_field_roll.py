@@ -142,15 +142,16 @@ class TestNoiseFieldShapes(unittest.TestCase):
         FLOW_CONTEXT-left 帧历史，补进来的上下文本身是边缘产物。
         """
         from rvc.models.synthesizer import (
+            DECODER_CONTEXT_FRAMES,
             FLOW_CONTEXT_COMPENSATION_FRAMES,
             flow_lead_frames,
         )
 
         st, _ = self._build()                       # skip_head=100
-        self.assertEqual(st.dec_context_left, 4)
+        self.assertEqual(st.dec_context_left, DECODER_CONTEXT_FRAMES)
         flow_head = flow_lead_frames(100, st.dec_context_left)
         self.assertEqual(
-            100 - flow_head, 4 + FLOW_CONTEXT_COMPENSATION_FRAMES,
+            100 - flow_head, DECODER_CONTEXT_FRAMES + FLOW_CONTEXT_COMPENSATION_FRAMES,
             "flow 历史必须覆盖「decoder 左上下文 + flow 自身感受野」")
         # extra 不够时夹到 0，绝不给负起点
         self.assertEqual(flow_lead_frames(10, 4), 0)
@@ -158,10 +159,13 @@ class TestNoiseFieldShapes(unittest.TestCase):
 
     def test_exc_field_length(self):
         """激励场覆盖**整个合成窗**（输出窗 + decoder 两侧上下文），不是只盖输出窗。"""
+        from rvc.models.synthesizer import DECODER_CONTEXT_FRAMES
+
         st, _ = self._build()
-        self.assertEqual(st.dec_context_left, 4)
-        self.assertEqual(st.dec_context_right, 4)
-        self.assertEqual(st.synth_window_frames, 16 + 4 + 4)
+        self.assertEqual(st.dec_context_left, DECODER_CONTEXT_FRAMES)
+        self.assertEqual(st.dec_context_right, DECODER_CONTEXT_FRAMES)
+        self.assertEqual(st.synth_window_frames,
+                         16 + 2 * DECODER_CONTEXT_FRAMES)
         self.assertEqual(st.exc_noise.shape[1], st.synth_window_frames * 4)
         self.assertEqual(st.exc_noise_upp, 4)
         self.assertIsNotNone(st.sine_phase0)
