@@ -167,8 +167,10 @@ class PreProcessor:
         return done
 
     def _prepare_exp_dir(self):
-        # 预处理指纹 = (input_dir, input_hash, sr, per)：与上次不一致则清空
-        # 切片产物与 checkpoint（旧 checkpoint 对应旧素材，留着会从错误数据续训）
+        # 预处理指纹 = (input_dir, input_hash_fine, sr, per)：与上次不一致则清空
+        # 切片产物与 checkpoint（旧 checkpoint 对应旧素材，留着会从错误数据续训）。
+        # 只用纳秒级指纹：秒级那份识别不了「同秒内替换同尺寸文件」，两处口径不一致
+        # 会出现「清空判定说没变、续训判定说过期」的分裂。
         self.exp_dir.mkdir(parents=True, exist_ok=True)
         current = build_exp_manifest(self.input_dir, self.sr, self.per)
         manifest_path = self.exp_dir / _MANIFEST_NAME
@@ -184,8 +186,8 @@ class PreProcessor:
                 logger.warning("实验目录有预处理产物但无 manifest.json，判定指纹未知，清空重建")
                 clear_exp_runtime(self.exp_dir)
         else:
-            previous_key = {k: previous.get(k) for k in ("input_dir", "input_hash", "sr", "per")}
-            current_key = {k: current.get(k) for k in ("input_dir", "input_hash", "sr", "per")}
+            previous_key = {k: previous.get(k) for k in ("input_dir", "input_hash_fine", "sr", "per")}
+            current_key = {k: current.get(k) for k in ("input_dir", "input_hash_fine", "sr", "per")}
             if previous_key != current_key:
                 clear_exp_runtime(self.exp_dir)
         # 先写 pending，run() 完成后才转正（见 run 里的说明）
@@ -264,15 +266,11 @@ def build_exp_manifest(input_dir: str | Path, sr: int, per: float):
             st = p.stat()
             entries.append((str(p.relative_to(root)).replace("\\", "/"),
                             st.st_size, st.st_mtime_ns))
-    # 两档指纹：
-    # - input_hash     秒级（兼容既有 manifest，老实验不会因换口径被迫重预处理）
-    # - input_hash_fine 纳秒级：同秒内替换同尺寸文件也能识别（新 manifest 才写）
-    coarse_lines = sorted(f"{rel}|{size}|{ns // 1_000_000_000}"
-                          for rel, size, ns in entries)
+    # 指纹用纳秒级 (size, mtime_ns)：同秒内替换同尺寸文件也能识别。不再保留
+    # 秒级粗指纹——两档并存时调用点容易各取一档，判定就会分裂。
     fine_lines = sorted(f"{rel}|{size}|{ns}" for rel, size, ns in entries)
     return {
         "input_dir": str(root),
-        "input_hash": hashlib.sha1("\n".join(coarse_lines).encode("utf-8")).hexdigest(),
         "input_hash_fine": hashlib.sha1("\n".join(fine_lines).encode("utf-8")).hexdigest(),
         "sr": sr,
         "per": per,
