@@ -38,14 +38,16 @@ SR_OPTIONS = ("40k", "48k")
 
 def _detect_ckpt_epoch(exp_dir: Path) -> int:
     from rvc.train.checkpoint import checkpoints_dir as _ckpt_dir
-    from rvc.train.checkpoint import checkpoint_epoch, latest_checkpoint_path
+    from rvc.train.checkpoint import latest_checkpoint_path, recorded_epoch
 
     directory = _ckpt_dir(exp_dir)
     g = latest_checkpoint_path(str(directory), "G") or latest_checkpoint_path(str(exp_dir), "G")
     d = latest_checkpoint_path(str(directory), "D") or latest_checkpoint_path(str(exp_dir), "D")
     if not g or not d:
         return 0
-    return min(checkpoint_epoch(g), checkpoint_epoch(d))
+    # 用文件里记录的 epoch，不用文件名：上游的 G_<global_step>/G_2333333.pth
+    # 按文件名读出来是几千到几百万轮，会让「总轮次必须大于它」永远成立不了
+    return min(recorded_epoch(g), recorded_epoch(d))
 
 
 def run_wizard(log: TrainLogger, device: str, fp16: bool, vram_gb: float, argv_dir: str,

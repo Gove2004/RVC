@@ -43,6 +43,7 @@
 | GradScaler 初始倍率 | `test_train_pipeline_contracts.py::TestGradScalerInitScale` | [training.md](training.md) |
 | 续训 lr 不多衰减 | `test_train_pipeline_contracts.py::TestLrScheduleAcrossResume` | [training.md](training.md) |
 | scaler 状态进 checkpoint | `test_train_pipeline_contracts.py::TestGradScalerStateSurvivesResume` | [training.md](training.md) |
+| 上游 checkpoint 续训 | `test_train_resume.py`（键名 / iteration / 参数注册顺序） | [training.md](training.md) |
 | SineGen 可训练 | `test_train_pipeline_contracts.py::TestSineGenStaysTrainable` | [training.md](training.md) |
 | 正弦相位 fp32 精度 | `test_train_pipeline_contracts.py::TestSineGenPhasePrecision` | [realtime-pipeline.md](realtime-pipeline.md) |
 | F0 阈值走图输入张量 | `test_train_pipeline_contracts.py::TestThresholdAsGraphInput` | [realtime-pipeline.md](realtime-pipeline.md) |

@@ -225,8 +225,8 @@ class TestLrScheduleAcrossResume(unittest.TestCase):
     trainer.py 用 `last_epoch = start_epoch - 2` 重建 ExponentialLR。这个 -2 很容易
     被误认为 off-by-one 而"顺手修正"：ExponentialLR.get_lr() 是纯乘性（在当前 lr
     上再乘 gamma），看着像会多衰减一次。实测（含续训）偏差为 0，即 -2 是对的——
-    last_epoch>=0 时构造走 closed-form 路径，用 initial_lr*gamma^last_epoch 重算，
-    不做累乘。所以别改这个 -2，改之前先让本文件失败。
+    构造时的 `_initial_step` 原样保留优化器里的 lr，衰减只发生在 `step()`。
+    所以别改这个 -2，改之前先让本文件失败。
     """
 
     GAMMA = 0.999875  # 40k/48k 配置里的 lr_decay

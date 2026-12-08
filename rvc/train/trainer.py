@@ -29,6 +29,7 @@ from rvc.train.checkpoint import (
     load_checkpoint,
     load_train_json,
     prune_keep_latest,
+    recorded_epoch,
     save_checkpoint_pair,
 )
 from rvc.train.dataset import BucketSampler, TextAudioCollateMultiNSFsid, TextAudioLoaderMultiNSFsid
@@ -56,6 +57,19 @@ def grad_scaler_init_scale() -> int:
     """
     return max(1, _env_nonnegative_int(
         "RVC_TRAIN_INIT_SCALE", TRAIN_GRAD_SCALER_INIT_SCALE_DEFAULT))
+
+
+def ensure_epochs_left(start_epoch: int, epochs: int) -> None:
+    """续训起点必须还有轮次可跑。
+
+    总轮次填的是终点：checkpoint 已训到的 epoch ≥ 终点时循环一次都不进，原先
+    只会在 train() 末尾报「训练在首个 epoch 前已停止」，看不出是总轮次没调高。
+    外来的 checkpoint（上游模型动辄训到几百轮）最容易撞上这一条。
+    """
+    if start_epoch > epochs:
+        raise RuntimeError(
+            f"checkpoint 已训到 epoch {start_epoch - 1}，总轮次 {epochs} 不大于它；"
+            f"续训请把总轮次设为 {start_epoch} 以上（填的是目标终点，不是新增轮数）")
 
 
 def training_dataloader_options(device: str) -> dict:
@@ -187,6 +201,7 @@ class Trainer:
             _, epoch_g = load_checkpoint(latest_g, self.synthesizer, self.optim_g, self.scaler)
             _, epoch_d = load_checkpoint(latest_d, self.net_d, self.optim_d)
             self.start_epoch = min(epoch_g, epoch_d) + 1
+            ensure_epochs_left(self.start_epoch, self.cfg.epochs)
             self.log(f"恢复训练: epoch {self.start_epoch}（G={Path(latest_g).name} D={Path(latest_d).name}）")
         else:
             if self.cfg.pretrain_g:
@@ -369,7 +384,8 @@ class Trainer:
         keep_ckpts = max(self.cfg.keep_ckpts, 1)
         removed = []
         for prefix in ("G", "D"):
-            removed += prune_keep_latest(ckpt_dir, f"{prefix}_*.pth", keep_ckpts)
+            removed += prune_keep_latest(ckpt_dir, f"{prefix}_*.pth", keep_ckpts,
+                                         epoch_of=recorded_epoch)
         if removed:
             self.log(f"清理旧 checkpoint: {len(removed)} 个（每组保留最新 {keep_ckpts} 个）")
 

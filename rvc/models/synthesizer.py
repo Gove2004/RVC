@@ -77,17 +77,10 @@ class _SynthesizerTrnMsBase(nn.Module):
         self.gin_channels = gin_channels
         self.spk_embed_dim = spk_embed_dim
 
-        # Text Encoder（v2 的 HuBERT 特征是 768 维，phone_dim 由子类指定）
-        self.enc_p = TextEncoder(
-            phone_dim,
-            inter_channels,
-            hidden_channels,
-            filter_channels,
-            n_heads,
-            n_layers,
-            kernel_size,
-            float(p_dropout),
-        )
+        # 注册顺序即参数顺序，也就决定了 optimizer state 的下标对齐。上游 v2 在
+        # 768 子类里 del 掉 enc_p 再重建，把编码器排到了末尾；这里按同样顺序注册
+        # （dec, enc_q, flow, emb_g, enc_p），否则加载上游 checkpoint 时 Adam 的
+        # 动量会整体错位装到别的层上——权重对得上，动量对不上。
 
         # Decoder：NSF 谐波声码器（激励源由 pitch 驱动）
         self.dec = GeneratorNSF(
@@ -120,6 +113,18 @@ class _SynthesizerTrnMsBase(nn.Module):
 
         # Speaker Embedding
         self.emb_g = nn.Embedding(self.spk_embed_dim, gin_channels)
+
+        # Text Encoder（v2 的 HuBERT 特征是 768 维，phone_dim 由子类指定）
+        self.enc_p = TextEncoder(
+            phone_dim,
+            inter_channels,
+            hidden_channels,
+            filter_channels,
+            n_heads,
+            n_layers,
+            kernel_size,
+            float(p_dropout),
+        )
         logger.debug("  · 配置: gin=%d, spk=%d", gin_channels, self.spk_embed_dim)
 
     def remove_weight_norm(self) -> None:

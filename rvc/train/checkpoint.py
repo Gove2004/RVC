@@ -93,11 +93,33 @@ checkpoint_epoch = _epoch_extractor(r"_(\d+)\.pth$")
 exported_epoch = _epoch_extractor(r"_e(\d+)\.pth$")
 
 
+def recorded_epoch(path) -> int:
+    """checkpoint 里记录的 epoch（权威），读不到时回退文件名序号。
+
+    文件名里的数字不一定是 epoch：上游把它写成 global_step（`G_1560.pth`
+    里 iteration 是 20），`if_latest` 模式下干脆固定写 `G_2333333.pth`。
+    按文件名排序/取最大值会把这类文件当成最新或最旧，续训起点、向导的
+    「已训到 epoch N」、淘汰顺序会一起错位。
+
+    读的是 map_location="meta"：只解析 pickle 不落张量（50MB 文件约 50ms），
+    与文件体积基本无关。
+    """
+    try:
+        state = torch.load(path, map_location="meta", weights_only=False)
+        return int(state["iteration"])
+    except KeyError:
+        return checkpoint_epoch(path)
+
+
+def _checkpoint_order(path):
+    return (recorded_epoch(path), checkpoint_epoch(path))
+
+
 def latest_checkpoint_path(dir_path: str, prefix: str):
     paths = glob.glob(os.path.join(dir_path, f"{prefix}_*.pth"))
     if not paths:
         return None
-    return max(paths, key=checkpoint_epoch)
+    return max(paths, key=_checkpoint_order)
 
 
 def prune_keep_latest(dir_path, pattern: str, keep: int, epoch_of=checkpoint_epoch) -> list:

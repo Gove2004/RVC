@@ -32,9 +32,21 @@
 - **`Detected call of lr_scheduler.step() before optimizer.step()` 警告 ≠ 顺序写错**：
   触发条件是"该优化器一次真 step 都没执行过"（`_opt_called` 只在未跳过时置位）。
   调用顺序本来就是 optimizer 在前、scheduler 在 epoch 末，勿动。
-- **`last_epoch = start_epoch - 2` 是对的，别当 off-by-one 改**：`ExponentialLR` 在
-  `last_epoch >= 0` 走 closed-form 重算而非累乘，续训不会多衰减一次。
+- **`last_epoch = start_epoch - 2` 是对的，别当 off-by-one 改**：构造时走 `_initial_step`，
+  它原样保留优化器里的 lr，只有 `step()` 才乘 gamma，续训因此不会多衰减一次。
   锁在 `TestLrScheduleAcrossResume`。
+- **上游 checkpoint 续训的三个前提**（每个错了都不报错，只是走偏）：
+  1. 权重键名是 legacy `weight_g/weight_v`：torch 的 parametrization 自带映射，
+     `strict=True` 直接装得上，不许改成 `strict=False` 掩盖缺失键；
+  2. epoch 只认文件里的 `iteration`（`recorded_epoch()`）：上游文件名是
+     global_step（`G_1560.pth` 里是 epoch 20），`if_latest` 模式固定写
+     `G_2333333.pth`。按文件名排序会让续训永远停在那份外来文件上（每轮重跑同一
+     epoch），向导也会把「总轮次必须大于已训轮次」顶到几百万轮；
+  3. 参数注册顺序就是 optimizer state 的下标顺序：上游 768 子类 `del self.enc_p`
+     再重建，编码器排到最后。本仓库按 `dec, enc_q, flow, emb_g, enc_p` 注册，
+     顺序改错不会让权重装载失败，只会让 Adam 动量整体错位。
+  总轮次 ≤ 已训轮次时 `setup()` 直接 raise（`ensure_epochs_left`），否则只会在
+  `train()` 末尾看到「训练在首个 epoch 前已停止」。以上锁在 `tests/test_train_resume.py`。
 - **GradScaler 状态进 checkpoint**：save/load 都带可选 `scaler` 参数；`setup()` 里
   scaler 必须在恢复逻辑**之前**创建；旧格式缺 `scaler` 键走默认值不 KeyError。
   锁在 `TestGradScalerStateSurvivesResume`。测往返必须用 `enabled=True` 的 scaler
