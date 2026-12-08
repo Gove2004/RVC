@@ -209,8 +209,8 @@ class Trainer:
             if self.cfg.pretrain_d:
                 self._load_pretrained(self.net_d, self.cfg.pretrain_d, "D")
 
-        self.scheduler_g = torch.optim.lr_scheduler.ExponentialLR(self.optim_g, gamma=self.train_cfg["lr_decay"], last_epoch=self.start_epoch - 2)
-        self.scheduler_d = torch.optim.lr_scheduler.ExponentialLR(self.optim_d, gamma=self.train_cfg["lr_decay"], last_epoch=self.start_epoch - 2)
+        self.scheduler_g = self._make_scheduler(self.optim_g)
+        self.scheduler_d = self._make_scheduler(self.optim_d)
 
         filelist = str(Path(self.cfg.exp_dir) / "filelist.txt")
         loader_options = training_dataloader_options(self.cfg.device)
@@ -227,6 +227,22 @@ class Trainer:
         )
         if len(self.loader) == 0:
             raise RuntimeError("训练样本不足，无法组成 batch")
+
+    def _make_scheduler(self, optimizer):
+        """重建 lr 调度；checkpoint 没有 scheduler 历史时按当前 lr 反推基准 lr。
+
+        构造时的 initial step 不会改 lr，但 `initial_lr` 缺了就 KeyError——带优化器
+        状态、却没有 scheduler 历史的 checkpoint（上游早期/外部脚本产出的都有）
+        因此接不上。按 `lr / gamma^last_epoch` 反推基准 lr，构造后 lr 恰好等于
+        文件里存的 lr，后续按同一 gamma 继续衰减。
+        """
+        gamma = self.train_cfg["lr_decay"]
+        last_epoch = self.start_epoch - 2
+        for group in optimizer.param_groups:
+            if "initial_lr" not in group:
+                group["initial_lr"] = float(group["lr"]) / (gamma ** max(last_epoch, 0))
+        return torch.optim.lr_scheduler.ExponentialLR(
+            optimizer, gamma=gamma, last_epoch=last_epoch)
 
     def _load_pretrained(self, model, path: str, label: str) -> None:
         """加载预训练权重（必须完全匹配）。

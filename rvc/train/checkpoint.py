@@ -59,11 +59,20 @@ def load_checkpoint(path: str, model, optimizer=None, scaler=None):
     只会得到一个半随机模型，而续训日志上看不出任何异样。
 
     scaler 缺省不恢复（fp32 训练本就没有）。
+
+    传了 optimizer 但文件里没有优化器状态时直接 raise：官方预训练底模
+    （f0G40k.pth）和导出模型都只有权重，按续训接下去等于把 Adam 动量清零、
+    lr 时间表从头算，而日志上看不出任何异样。
     """
     # 安全前提：训练 checkpoint 由本流程 torch.save 产出，来源可信，故 weights_only=False。
     checkpoint = torch.load(path, map_location="cpu", weights_only=False)
     model.load_state_dict(checkpoint["model"], strict=True)
     saved_optimizer = checkpoint.get("optimizer")
+    if optimizer is not None and saved_optimizer is None:
+        raise RuntimeError(
+            f"checkpoint 不含优化器状态，不能按续训载入: {path}\n"
+            "它多半是预训练底模或导出模型；从底模开始训请用「预训练底模」选项"
+            "（只加载权重），导出模型要先在训练里产出对应 checkpoint")
     if optimizer is not None and saved_optimizer is not None:
         optimizer.load_state_dict(saved_optimizer)
     saved_scaler = checkpoint.get("scaler")

@@ -46,7 +46,11 @@
      再重建，编码器排到最后。本仓库按 `dec, enc_q, flow, emb_g, enc_p` 注册，
      顺序改错不会让权重装载失败，只会让 Adam 动量整体错位。
   总轮次 ≤ 已训轮次时 `setup()` 直接 raise（`ensure_epochs_left`），否则只会在
-  `train()` 末尾看到「训练在首个 epoch 前已停止」。以上锁在 `tests/test_train_resume.py`。
+  `train()` 末尾看到「训练在首个 epoch 前已停止」。
+- **`4_checkpoints` 里只认真正的训练 checkpoint**：文件里没有 `optimizer` 状态时
+  `load_checkpoint` 直接 raise，不会把动量清零、lr 从头算地"接着训"（官方底模
+  `f0G40k.pth`、导出模型都属于这类，它们只有权重）。从底模开始训走「预训练底模」
+  选项。以上锁在 `tests/test_train_resume.py`。
 - **GradScaler 状态进 checkpoint**：save/load 都带可选 `scaler` 参数；`setup()` 里
   scaler 必须在恢复逻辑**之前**创建；旧格式缺 `scaler` 键走默认值不 KeyError。
   锁在 `TestGradScalerStateSurvivesResume`。测往返必须用 `enabled=True` 的 scaler

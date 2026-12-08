@@ -18,6 +18,7 @@ from pathlib import Path
 
 import torch
 
+from rvc.core.config import TrainConfig
 from rvc.models.state_dict_keys import to_legacy
 from rvc.models.synthesizer import SynthesizerTrnMsNSFsid
 from rvc.nn.discriminator import MultiPeriodDiscriminatorV2
@@ -27,7 +28,7 @@ from rvc.train.checkpoint import (
     prune_keep_latest,
     recorded_epoch,
 )
-from rvc.train.trainer import ensure_epochs_left
+from rvc.train.trainer import Trainer, ensure_epochs_left
 
 # 只影响规模，不影响键名与注册顺序
 _MODEL_CFG = dict(
@@ -119,6 +120,66 @@ class TestUpstreamCheckpointLoads(unittest.TestCase):
                                         g_opt2.state[param]["exp_avg"]), str(index))
             self.assertEqual(int(g_opt.state[saved[index]]["step"]),
                              int(g_opt2.state[param]["step"]), str(index))
+
+
+class TestOptimizerlessCheckpointRejected(unittest.TestCase):
+    """官方预训练底模/导出模型只有权重，按续训接下去会静默丢优化器状态。"""
+
+    def test_pretrain_file_rejected_as_resume(self):
+        g = _build_g()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "G_77.pth"
+            torch.save({"model": to_legacy(g.state_dict()), "iteration": 77,
+                        "learning_rate": _BASE_LR}, path)  # 上游底模就是这个形状
+            with self.assertRaises(RuntimeError) as ctx:
+                load_checkpoint(str(path), _build_g(),
+                                torch.optim.AdamW(g.parameters(), _BASE_LR))
+            self.assertIn("优化器状态", str(ctx.exception))
+
+    def test_weights_only_load_still_allowed(self):
+        """不传 optimizer 时就是纯权重装载（预训练流程走这条）。"""
+        g = _build_g()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "G_77.pth"
+            torch.save({"model": to_legacy(g.state_dict()), "iteration": 77,
+                        "learning_rate": _BASE_LR}, path)
+            fresh = _build_g()
+            _, epoch = load_checkpoint(str(path), fresh, None)
+            self.assertEqual(epoch, 77)
+
+
+class TestSchedulerRebuildWithoutHistory(unittest.TestCase):
+    """带优化器状态但没有 scheduler 历史的 checkpoint 必须能接上 lr。
+
+    torch 的 ExponentialLR 在 last_epoch >= 0 时要求 param_groups 里有
+    initial_lr（KeyError），而 initial_lr 只是上一次构造 scheduler 时留下的。
+    外部产出的 checkpoint 没有它，续训不能在这里崩，也不能凭空多衰减一次。
+    """
+
+    def _trainer(self, tmp) -> Trainer:
+        return Trainer(TrainConfig(exp_dir=str(Path(tmp) / "exp"), epochs=10),
+                       export_dir=Path(tmp) / "models")
+
+    def test_lr_preserved_then_decays_once(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        trainer = self._trainer(tmp.name)
+        gamma = trainer.train_cfg["lr_decay"]
+        trainer.start_epoch = 6  # 已训到 epoch 5
+
+        model = torch.nn.Linear(2, 2)
+        opt = torch.optim.AdamW(model.parameters(), lr=7e-5)
+        _touch(model, opt)
+        self.assertNotIn("initial_lr", opt.param_groups[0],
+                         "用例前提：checkpoint 里没有 scheduler 历史")
+
+        sched = trainer._make_scheduler(opt)
+        self.assertAlmostEqual(opt.param_groups[0]["lr"], 7e-5, places=12,
+                               msg="续训后的第一个 epoch 必须沿用文件里的 lr")
+        opt.step()  # 换到 epoch 末再走调度（顺序与训练循环一致）
+        sched.step()
+        self.assertAlmostEqual(opt.param_groups[0]["lr"], 7e-5 * gamma, places=14,
+                               msg="epoch 末只衰减一次")
 
 
 class TestParameterOrderMatchesUpstream(unittest.TestCase):
