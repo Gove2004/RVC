@@ -103,11 +103,6 @@ class EngineState:
     # 启动时预捕获全量程档位，运行中只回放。
     formant_factor: float = 1.0
 
-    # 量化后的有效共振峰比例（= 合成帧数 / 合成窗帧数）。输出侧重采样按它
-    # 把合成结果拉回 return_length 帧；必须用取整后的比例，才能与合成器帧数
-    # 严格配套。基准是含 decoder 上下文的整个窗口，不是 return_length。
-    formant_ratio: float = 1.0
-
     # ── 模型缓存（ModelCache 实例）──
     inference_cache: Any = None
 

@@ -26,7 +26,7 @@ from rvc.core.constants import (
     HUBERT_FRAME_SIZE,
     HUBERT_SAMPLE_RATE,
 )
-from rvc.pipeline.synthesis import apply_formant_resample, formant_resample_ratio
+from rvc.pipeline.synthesis import apply_formant_resample, formant_resample_pair
 from rvc.streaming.buffers import buffer_geometry, formant_frame_range
 from rvc.streaming.effects import AudioProcessor
 from rvc.streaming.output import write_main_output
@@ -89,7 +89,6 @@ class InferenceRunner:
         # 每换一个 formant 档位就是另一张合成器图（输出形状随 return_length2 变），
         # 全量程档位在 prewarm_formant 里预捕获，运行中只回放。
         state.formant_factor = 2.0 ** (float(self.runtime_params.voice.formant) / 12.0)
-        state.formant_ratio = 1.0
 
         # work_sr 滚动缓冲区
         state.input_wav_work = torch.zeros(geo.work_buffer_samples, device=state.device)
@@ -190,8 +189,12 @@ class InferenceRunner:
             1, n_exc, 1, device=state.device, dtype=dtype)
         state.exc_noise_scratch = torch.empty_like(state.exc_noise)
         state.exc_noise_upp = upp
-        # 谐波源绝对相位：从 0 起累加，每块推进"已滚出窗口"的帧相位增量
-        state.sine_phase0 = torch.zeros(1, 1, 1, device=state.device, dtype=dtype)
+        # 谐波源绝对相位：从 0 起累加，每块推进"已滚出窗口"的帧相位增量。
+        # dtype 与噪声场分开：相位是 [0,1) 的周期数，fp16 的半 ulp 在这里是
+        # 2.4e-4 周 = 0.088°，每块给正弦激励一次 -56dB 量级的相位量化；fp32
+        # 直接到 1e-7 量级，而 SineGen 内部本来就按 fp32 算相位（见 _f02sine）。
+        # 噪声场保持 fp16：它们是 fp16 卷积的直接输入，多存几位没有意义。
+        state.sine_phase0 = torch.zeros(1, 1, 1, device=state.device, dtype=torch.float32)
         state.sine_upp = upp
 
     def _advance_noise_fields(self) -> None:
@@ -492,24 +495,29 @@ class InferenceRunner:
     # ── stage_synthesis：formant 重采样 + 长度对齐 ──
 
     def _stage_formant(self, infer: torch.Tensor) -> torch.Tensor:
-        """formant 共振峰偏移（重采样实现）+ 长度对齐。
+        """formant 共振峰偏移（变速率重采样）+ 长度对齐。
 
-        比例取自 state.formant_ratio——它是 state.formant_factor 经合成帧数取整
-        后的有效值，必须与合成器实际渲染的帧数严格配套。
-        比例 1.0（formant=0）时跳过重采样，只做长度对齐。
+        拉伸在合成器里（按 n_res 帧合成），压缩在这里，两者用**同一对整数**
+        表达，比例精确互逆——见 formant_resample_pair。比例 1.0（formant=0，
+        即 rl2 == synth_window_frames）时整段跳过。
+
+        长度对齐的余量是设计好的：`expected` 里的 sola_search 部分 SOLA 从不
+        读取（它只用 block + sola_buffer），所以即使输入略短、尾部补了零，补的
+        也落在这段死区里。合成器那边按 ceil 取窗（见 synthesizer.infer），实际
+        不会短。
         """
         state = self.state
-
         expected = state.block_samples + state.sola_buffer_samples + state.sola_search_samples
 
-        factor = state.formant_ratio
-        if factor != 1.0:
-            upp_res = formant_resample_ratio(factor, state.work_sr)
-            if upp_res != state.work_sr // 100:
-                infer = apply_formant_resample(
-                    infer[: state.return_length * upp_res],
-                    factor, state.work_sr, state.resample_kernel, state.device,
-                ).squeeze()
+        orig, new = formant_resample_pair(
+            self.ctx.return_length2, state.synth_window_frames)
+        if orig != new:
+            # 拉伸域里覆盖一整个输出块所需的样本数。向上取整：重采样输出长度是
+            # ceil(L·new/orig)，取整下沿会少一个样本，然后又被当成"输入短了"。
+            need = (expected * orig + new - 1) // new
+            infer = apply_formant_resample(
+                infer[:need], orig, new, state.resample_kernel, state.device,
+            ).squeeze()
 
         # 统一长度对齐（formant 重采样可能改变长度，SOLA 期望固定长度）
         if infer.shape[0] > expected:

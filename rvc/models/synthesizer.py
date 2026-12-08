@@ -3,6 +3,7 @@
 权重文件（`*.pth`）由 `rvc.pipeline.loader` 装配，本模块只描述网络结构。
 """
 import logging
+import math
 
 import torch
 from torch import Tensor, nn
@@ -258,7 +259,11 @@ class _SynthesizerTrnMsBase(nn.Module):
                      noise=exc_noise, phase0=phase0)
         if left or right:
             drop = int(round(left * scale))
-            keep = int(round(length * scale))
+            # 取整方向必须朝外：输出侧要 ceil(块长·rl2/win) 个样本才能压满一整块
+            # （见 runner._stage_formant），length·scale 四舍五入向下就会短半帧，
+            # 短的那截被当"输入不够"补零。多留的样本只是右侧上下文，输出侧截掉。
+            produced = win if n_res is None else int(return_length2)
+            keep = min(int(math.ceil(length * scale)), produced - drop)
             o = o[:, :, drop * self.dec.upp:(drop + keep) * self.dec.upp]
 
         return o, x_mask, (z, z_p, m_p, logs_p)

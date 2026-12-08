@@ -79,39 +79,39 @@ def quantize_formant_frames(return_length: int, formant_factor: float) -> int:
     return max(1, int(math.floor(return_length * formant_factor + 0.5)))
 
 
-def formant_frames(formant_factor: float, return_length: int) -> tuple[int, float]:
-    """formant 因子 → (合成器输出帧数, 有效共振峰比例)。
+def formant_resample_pair(return_length2: int, window_frames: int) -> tuple[int, int]:
+    """formant 压缩重采样的一对整数频率：(orig_freq, new_freq)。
 
-    合成器按 n 帧合成、再重采样回 `return_length` 帧：帧率变了、时长没变，
-    共振峰随比例移动而音高不变。两个返回值必须来自同一次算术——帧数与重采样
-    比例各算一遍会让输出长度与重采样核错位。
+    合成器把 `window_frames` 帧摊成 `return_length2` 帧（拉伸比 rl2/win），
+    输出侧必须按**同一比例的倒数**把 rl2 帧压回 win 帧。取整数频率对
+    (rl2, win) 时这个比例精确相等——重采样器只接受整数频率，一旦按采样率
+    的厘秒率去近似（orig ≈ factor·sr/100），两者就差了千分之一量级：
+    formant=1.1 时压缩比 1.10417 对拉伸比 1.10526，音高偏低 1.7 音分、
+    每块还漏掉几个样本的内容。
+
+    两个数很小（现役 21 与 19）不影响质量：TatResample 的核按频率**比**构建，
+    归一化截止频率只由比例决定（≈0.45 倍奈奎斯特），与频率的绝对大小无关，
+    核长 `2·ceil(6·orig/(0.99·min)) + orig` 约 35 个输入样本。
     """
-    frames = quantize_formant_frames(return_length, formant_factor)
-    return frames, frames / return_length
+    return int(return_length2), int(window_frames)
 
 
-def formant_resample_ratio(factor: float, sr: int) -> int:
-    """formant 重采样的 orig_freq（单位 100Hz），单源：runner 与重采样核共用。"""
-    return int(math.floor(factor * sr // 100))
+def apply_formant_resample(audio: torch.Tensor, orig_freq: int, new_freq: int,
+                           resample_kernel: dict, device: str) -> torch.Tensor:
+    """formant 偏移用重采样实现（保留共振峰位置，改变音高）。
 
-
-def apply_formant_resample(audio: torch.Tensor, factor: float, sr: int, resample_kernel: dict, device: str) -> torch.Tensor:
-    """formant 偏移用重采样实现（保留共振峰位置，改变音高）。"""
-    sr100 = sr // 100
-    upp_res = formant_resample_ratio(factor, sr)
-    if upp_res == sr100:
+    比例由 `formant_resample_pair` 给出，缓存键就是那对频率，不存在复用
+    错核的可能。
+    """
+    if orig_freq == new_freq:
         return audio
-
-    # 缓存键必须含两侧频率：upp_res 由 factor·sr 派生，不同 sr 在特定 factor 下
-    # 会撞出同一个 upp_res（48000×1.0208 与 44100×1.1111 都得 490），而核的
-    # new_freq 是 sr//100——只按 upp_res 缓存会复用错采样率的核。
-    key = (upp_res, sr100)
+    key = (orig_freq, new_freq)
     if key not in resample_kernel:
         if len(resample_kernel) >= _RESAMPLE_KERNEL_LIMIT:
             resample_kernel.clear()
         resample_kernel[key] = TatResample(
-            orig_freq=upp_res,
-            new_freq=sr100,
+            orig_freq=orig_freq,
+            new_freq=new_freq,
             dtype=torch.float32,
         ).to(device)
     return resample_kernel[key](audio)

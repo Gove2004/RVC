@@ -18,7 +18,7 @@ import numpy as np
 import torch
 
 from rvc.pipeline.pitch.postprocess import normalize_f0_to_coarse
-from rvc.pipeline.synthesis import apply_formant_resample, formant_resample_ratio
+from rvc.pipeline.synthesis import apply_formant_resample
 from rvc.streaming.engine import VoiceEngine
 
 
@@ -63,28 +63,19 @@ class TestLoadModelFastPath(unittest.TestCase):
 
 
 class TestFormantResampleKernelCache(unittest.TestCase):
-    def test_ratio_is_derived_from_both_factor_and_sr(self):
-        self.assertEqual(formant_resample_ratio(1.0, 40000), 400)
-        self.assertEqual(formant_resample_ratio(2 ** (2 / 12), 40000), 448)
-
-    def test_same_upp_res_across_sample_rates_uses_distinct_kernels(self):
-        """490 这个 upp_res 在 48000 与 44100 下都能撞出来，核却不同。"""
+    def test_kernel_is_keyed_by_the_frequency_pair(self):
+        """缓存键就是那对频率，不存在"同一个 orig 在不同 sr 下复用错核"。"""
         kernels = {}
-        audio48 = torch.zeros(1, 4000)
-        audio44 = torch.zeros(1, 4000)
-        f48 = 490 / 480          # int(factor*48000//100) == 490
-        f44 = 490 / 441          # int(factor*44100//100) == 490
-        apply_formant_resample(audio48, f48, 48000, kernels, "cpu")
-        apply_formant_resample(audio44, f44, 44100, kernels, "cpu")
+        audio = torch.zeros(1, 4000)
+        apply_formant_resample(audio, 21, 19, kernels, "cpu")
+        apply_formant_resample(audio, 25, 19, kernels, "cpu")
+        self.assertEqual(set(kernels), {(21, 19), (25, 19)})
+        self.assertIsNot(kernels[(21, 19)], kernels[(25, 19)])
 
-        self.assertEqual(set(kernels), {(490, 480), (490, 441)},
-                         "不同工作采样率必须各自持有重采样核")
-        self.assertIsNot(kernels[(490, 480)], kernels[(490, 441)])
-
-    def test_identity_when_ratio_matches(self):
+    def test_identity_when_frequencies_match(self):
         kernels = {}
         audio = torch.arange(8, dtype=torch.float32)
-        out = apply_formant_resample(audio, 1.0, 40000, kernels, "cpu")
+        out = apply_formant_resample(audio, 31, 31, kernels, "cpu")
         self.assertIs(out, audio)
         self.assertEqual(kernels, {})
 
@@ -365,22 +356,31 @@ class TestFormantRestartSemantics(unittest.TestCase):
         params.voice.formant = -2.5
         self.assertEqual(runner.state.formant_factor, before)
 
-    def test_stage_formant_uses_quantized_ratio(self):
-        """重采样比例取量化后的 formant_ratio，而不是原始 formant_factor。"""
+    def test_stage_formant_uses_quantized_frames(self):
+        """压缩比例由量化后的合成帧数决定：rl2 帧压回合成窗帧数帧。"""
+        from rvc.pipeline.synthesis import quantize_formant_frames
+
         runner, _ = self._runner(0.0)
         state = runner.state
-        state.formant_ratio = 36 / 31
+        win = state.synth_window_frames
+        state.formant_factor = 2 ** (2.5 / 12)
+        rl2 = quantize_formant_frames(win, state.formant_factor)
+        self.assertNotEqual(rl2, win, "2.5 半音必须真的换档，否则测不到拉伸")
+        runner.ctx.return_length2 = rl2
         expected = (state.block_samples + state.sola_buffer_samples
                     + state.sola_search_samples)
-        infer = torch.zeros(36 * (state.block_samples // 31))
-        out = runner._stage_formant(infer)
+        # 拉伸域里覆盖一整块所需的样本数（合成器按 ceil 出窗，必须够）
+        need = (expected * rl2 + win - 1) // win
+        out = runner._stage_formant(torch.ones(need))
         self.assertEqual(out.shape[0], expected, "formant 处理后必须对齐到固定块长")
+        self.assertGreater(float(out[-1]), 0.0,
+                           "尾部被补零了——合成窗没给够拉伸样本")
 
-    def test_stage_formant_is_identity_when_ratio_is_one(self):
+    def test_stage_formant_is_identity_when_frames_are_neutral(self):
         runner, _ = self._runner(0.0)
         state = runner.state
         state.formant_factor = 1.2          # 原始因子不为 1
-        state.formant_ratio = 1.0           # 但量化后落回基准帧数
+        runner.ctx.return_length2 = state.synth_window_frames   # 但量化后落回基准帧数
         expected = (state.block_samples + state.sola_buffer_samples
                     + state.sola_search_samples)
         infer = torch.zeros(expected)
@@ -396,17 +396,20 @@ class TestFormantDoesNotShiftPitch(unittest.TestCase):
     396Hz → 460Hz）。所以 pitchf 必须原样返回。
     """
 
-    def _pitchf_for(self, ratio: float) -> torch.Tensor:
+    def _pitchf_for(self, formant_factor: float) -> torch.Tensor:
         from rvc.core.config import InferenceParams
         from rvc.pipeline.context import InferenceContext
         from rvc.pipeline.pipeline import InferencePipeline
         from rvc.pipeline.state import EngineState
+        from rvc.pipeline.synthesis import quantize_formant_frames
 
         pipe = InferencePipeline.__new__(InferencePipeline)
         pipe.state = EngineState(device="cpu")
         pipe.state.return_length = 31
-        pipe.state.formant_ratio = ratio
+        pipe.state.formant_factor = formant_factor
         pipe.ctx = InferenceContext()
+        # 量化后的合成帧数是「最可能被顺手乘进 pitchf」的那个量，一并摆好
+        pipe.ctx.return_length2 = quantize_formant_frames(31, formant_factor)
         pipe.ctx.config = InferenceParams()
         pipe.ctx.f0_raw = torch.full((1, 16), 200.0)
         _, pitchf = pipe._stage_postprocess_f0(pipe.ctx)
@@ -463,30 +466,44 @@ class TestRunnerPrewarmWiring(unittest.TestCase):
 class TestFormantPrewarmCoverage(unittest.TestCase):
     """预捕获必须覆盖滑条上的每一个位置，否则拖动时仍会在回调线程补捕获。"""
 
-    def test_quantized_frames_and_ratio_agree(self):
-        from rvc.pipeline.synthesis import formant_frames, quantize_formant_frames
-        for factor in (0.866, 1.0, 1.1547):
-            frames, ratio = formant_frames(factor, 31)
-            self.assertEqual(frames, quantize_formant_frames(31, factor))
-            self.assertEqual(frames, max(1, int(math.floor(31 * factor + 0.5))))
-            self.assertAlmostEqual(ratio, frames / 31, places=12)
+    def test_stretch_and_compression_are_exact_reciprocals(self):
+        """拉伸比 rl2/win 与压缩比 new/orig 必须严格互逆。
+
+        重采样只接受整数频率，按采样率的厘秒率去近似（orig ≈ factor·sr/100）
+        会差千分之一量级：formant=1.1 时音高偏低 1.7 音分、每块漏几个样本。
+        """
+        from fractions import Fraction
+
+        from rvc.pipeline.synthesis import formant_resample_pair, quantize_formant_frames
+
+        for window in (19, 31, 47):
+            for semitone in (-2.5, -1.0, 0.0, 1.1, 2.5):
+                factor = 2.0 ** (semitone / 12.0)
+                rl2 = quantize_formant_frames(window, factor)
+                orig, new = formant_resample_pair(rl2, window)
+                self.assertEqual(orig, rl2)
+                self.assertEqual(new, window)
+                self.assertEqual(Fraction(new, orig),
+                                 Fraction(1) / Fraction(rl2, window),
+                                 f"window={window} 半音={semitone} 的比例不互逆")
 
     def test_neutral_formant_is_exact_noop(self):
-        """中性点（0 半音）必须落在 1.0 比例上，不能被取整推到相邻档。"""
-        from rvc.pipeline.synthesis import formant_frames
+        """中性点（0 半音）必须落回基准帧数，且这一档不触发重采样。"""
+        from rvc.pipeline.synthesis import formant_resample_pair, quantize_formant_frames
         for rl in (16, 31, 47):
-            frames, ratio = formant_frames(1.0, rl)
-            self.assertEqual((frames, ratio), (rl, 1.0))
+            self.assertEqual(quantize_formant_frames(rl, 1.0), rl)
+            orig, new = formant_resample_pair(rl, rl)
+            self.assertEqual(orig, new)
 
     def test_every_slider_position_hits_a_prewarmed_slot(self):
         from rvc.core.config import FORMANT_MAX, FORMANT_MIN
-        from rvc.pipeline.synthesis import formant_frames, quantize_formant_frames
+        from rvc.pipeline.synthesis import quantize_formant_frames
 
         return_length = 31
         steps = 101  # 滑条 -2.5..2.5，步长 0.05
         positions = [FORMANT_MIN + i * (FORMANT_MAX - FORMANT_MIN) / (steps - 1)
                      for i in range(steps)]
-        needed = {formant_frames(2 ** (f / 12), return_length)[0] for f in positions}
+        needed = {quantize_formant_frames(return_length, 2 ** (f / 12)) for f in positions}
         lo = quantize_formant_frames(return_length, 2 ** (FORMANT_MIN / 12))
         hi = quantize_formant_frames(return_length, 2 ** (FORMANT_MAX / 12))
         self.assertLessEqual(needed, set(range(lo, hi + 1)),

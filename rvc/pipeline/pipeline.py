@@ -6,8 +6,8 @@
 - extract_features（stage_features：HuBERT 特征提取；F0 原始提取也在本方法末尾启动）
   → postprocess_features（stage_f0：F0 同步/截断 + 后处理 + 特征上采样）
   → synthesize_audio（stage_synthesis）
-- formant 因子存于 state.formant_factor，运行中可变；其量化后的有效比例写在
-  state.formant_ratio，供输出侧重采样使用（见 EngineState）
+- formant 因子存于 state.formant_factor；量化后的合成帧数写在 ctx.return_length2，
+  输出侧再用同一对整数把帧数压回来（见 synthesis.formant_resample_pair）
 
 对外接口：__init__ / load() / extract_features() / postprocess_features() / synthesize_audio()
 """
@@ -22,7 +22,7 @@ from rvc.pipeline.cache import default_inference_cache
 from rvc.pipeline.features import extract_hubert_features, upsample_features
 from rvc.pipeline.pitch.extractor import postprocess_f0, create_f0_extractor
 from rvc.pipeline.sessions import ModelSessions
-from rvc.pipeline.synthesis import cached_long_tensor, formant_frames, infer_synth_audio
+from rvc.pipeline.synthesis import cached_long_tensor, infer_synth_audio, quantize_formant_frames
 from rvc.core.constants import HUBERT_SAMPLE_RATE
 
 logger = logging.getLogger(__name__)
@@ -83,8 +83,9 @@ class InferencePipeline:
         注意：ctx.reset() 由 inference_runner 在调用本方法前执行（runner 管理 ctx 生命周期），
         本方法不 reset ctx，只填充本阶段字段。
 
-        formant 因子从 state.formant_factor 读，并把「合成帧数 / 基准帧数」这一
-        量化后的有效比例写回 state.formant_ratio，供输出侧重采样使用。
+        formant 因子从 state.formant_factor 读，量化成合成帧数写入
+        ctx.return_length2；输出侧按同一对整数把帧数压回来（见
+        synthesis.formant_resample_pair），比例不在管线里以浮点传递。
         本方法不接受 config 参数——那会和 ctx.config 构成两个真相源。
 
         输入音频固定取自 state.input_wav_16k（16kHz 滚动缓冲区），它是本阶段
@@ -100,8 +101,8 @@ class InferencePipeline:
         # formant 的帧数基准是**合成窗帧数**（return_length + decoder 上下文）：
         # infer 里的 n_res 与输出重采样的比例都以这个长度为准，按 return_length
         # 算会让拉伸比例与实际喂进 decoder 的帧数对不上（音高与时长一起偏）。
-        ctx.return_length2, state.formant_ratio = formant_frames(
-            state.formant_factor, state.synth_window_frames)
+        ctx.return_length2 = quantize_formant_frames(
+            state.synth_window_frames, state.formant_factor)
 
         # 只提取 HuBERT 特征（50fps）。
         #
