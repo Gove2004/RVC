@@ -11,6 +11,13 @@ import numpy as np
 MEL_HTK_SLOPE = 1127.0
 MEL_HTK_F0 = 700.0
 
+# Slaney mel 刻度（librosa 默认 htk=False）：1kHz 以下线性（200/3 Hz 每 mel），
+# 以上对数。参数逐字取自 librosa.filters.mel / hz_to_mel。
+MEL_SLANEY_F_SP = 200.0 / 3.0
+MEL_SLANEY_MIN_LOG_HZ = 1000.0
+MEL_SLANEY_MIN_LOG_MEL = MEL_SLANEY_MIN_LOG_HZ / MEL_SLANEY_F_SP   # 15.0
+MEL_SLANEY_LOGSTEP = float(np.log(6.4) / 27.0)
+
 # 人声 F0 量程（RMVPE 的输出范围；F0 → mel 归一化边界共用同一公式）
 F0_MIN = 50.0   # Hz
 F0_MAX = 1100.0  # Hz
@@ -24,28 +31,40 @@ def hz_to_mel_htk(freq, xp=np):
 
 
 def _hz_to_mel(freq: np.ndarray | float, htk: bool = False) -> Any:
-    """Hz → mel 刻度。
+    """Hz → mel 刻度：htk=True 走 HTK，htk=False 走 Slaney（librosa 默认口径）。
 
-    **两个分支都是 HTK 刻度**，只是写法不同：2595·log10(1+f/700) 与
-    1127·ln(1+f/700) 数学等价（2595/ln10 = 1127.0），实测滤波器差异在
-    1e-17 量级（65664 个元素里个别点差最后一位，是浮点实现差异而非逻辑差异）。
-    保留 htk 参数只为对齐 librosa 的调用签名，本仓两个调用点取值不同
-    （RMVPE 传 True、训练侧显式传 True）但产出的滤波器等价。
-
-    注意这与 librosa 的语义**不同**：librosa 的 htk=False 是 Slaney 刻度
-    （1kHz 以下线性、以上对数），取点与本函数相差可达数百 Hz。若将来要与
-    librosa 默认口径对齐，必须实现 Slaney 分段，不能靠翻转这个布尔值。
+    两个刻度**不等价**（1kHz 以下 Slaney 线性、HTK 对数），用途也因此分开：
+    - HTK：RMVPE 的 mel 前端（官方权重按 `librosa.filters.mel(..., htk=True)` 训练）；
+    - Slaney：训练侧 mel 损失（上游 `train/mel_processing.py` 用的是 librosa 默认）。
     """
+    freq = np.asarray(freq, dtype=np.float64)
     if htk:
         return 2595.0 * np.log10(1.0 + freq / MEL_HTK_F0)
-    return MEL_HTK_SLOPE * np.log(1.0 + freq / MEL_HTK_F0)
+    mels = freq / MEL_SLANEY_F_SP
+    log_t = freq >= MEL_SLANEY_MIN_LOG_HZ
+    if np.any(log_t):
+        mels = np.where(
+            log_t,
+            MEL_SLANEY_MIN_LOG_MEL + np.log(np.maximum(freq, 1e-12) / MEL_SLANEY_MIN_LOG_HZ) / MEL_SLANEY_LOGSTEP,
+            mels,
+        )
+    return mels
 
 
 def _mel_to_hz(mel: np.ndarray | float, htk: bool = False) -> Any:
-    """mel 刻度 → Hz（_hz_to_mel 的逆；两个分支都是 HTK，见其说明）。"""
+    """mel 刻度 → Hz（_hz_to_mel 的逆）。"""
+    mel = np.asarray(mel, dtype=np.float64)
     if htk:
         return MEL_HTK_F0 * (10.0 ** (mel / 2595.0) - 1.0)
-    return MEL_HTK_F0 * (np.exp(mel / MEL_HTK_SLOPE) - 1.0)
+    freqs = MEL_SLANEY_F_SP * mel
+    log_t = mel >= MEL_SLANEY_MIN_LOG_MEL
+    if np.any(log_t):
+        freqs = np.where(
+            log_t,
+            MEL_SLANEY_MIN_LOG_HZ * np.exp(MEL_SLANEY_LOGSTEP * (mel - MEL_SLANEY_MIN_LOG_MEL)),
+            freqs,
+        )
+    return freqs
 
 
 def _fft_frequencies(sr: float, n_fft: int) -> np.ndarray:

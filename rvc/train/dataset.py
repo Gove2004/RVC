@@ -224,9 +224,10 @@ class TextAudioLoaderMultiNSFsid(Dataset):
 
     def _cached_spec(self, filename: str, wav: torch.Tensor, mtime: float) -> torch.Tensor:
         """计算 STFT 频谱，缓存 key 包含全部 STFT 参数（重新预处理自动失效）。"""
+        # v2：谱 epsilon 与上游对齐（sqrt(|X|²+2e-7)）后，旧缓存不能再用。
         spec_name = (
             f"{Path(filename).stem}.sr{self.sampling_rate}"
-            f".n{self.filter_length}.h{self.hop_length}.w{self.win_length}.spec.pt"
+            f".n{self.filter_length}.h{self.hop_length}.w{self.win_length}.v2.spec.pt"
         )
         spec_path = self.spec_cache_dir / spec_name
         cache_valid = (

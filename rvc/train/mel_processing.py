@@ -1,5 +1,12 @@
 """训练侧频谱计算 — STFT 线性谱与 Mel 谱。
 
+系数与上游 `train/mel_processing.py` **逐字对齐**（谱 epsilon 2e-7、log 下限
+2e-6、mel 基用 librosa 默认的 Slaney 刻度）：现存模型都是上游训出来的，
+微调时的损失口径必须与它们一致，否则等于换了个目标函数。
+
+Mel 刻度与 RMVPE 那边**故意不同**：RMVPE 官方权重按 `htk=True` 训练，
+这里按 librosa 默认（Slaney）。别"顺手统一"。
+
 Hann 窗口和 Mel 滤波器按参数 key 缓存，避免每次重复构造。
 """
 import torch
@@ -9,8 +16,12 @@ from rvc.dsp.mel import mel_filter_bank
 mel_basis = {}
 hann_window = {}
 
+# 上游常数，逐字对齐：sqrt(|X|² + 2e-7)、log(clamp(x, min=2e-6))
+_STFT_EPS = 2e-7
+_LOG_CLIP = 2e-6
 
-def dynamic_range_compression_torch(x, c=1, clip_val=1e-5):
+
+def dynamic_range_compression_torch(x, c=1, clip_val=_LOG_CLIP):
     return torch.log(torch.clamp(x, min=clip_val) * c)
 
 
@@ -52,16 +63,15 @@ def spectrogram_torch(y, n_fft, sampling_rate, hop_size, win_size):
         onesided=True,
         return_complex=True,
     )
-    return torch.sqrt(spec.real.pow(2) + spec.imag.pow(2) + 1e-6)
+    return torch.sqrt(spec.real.pow(2) + spec.imag.pow(2) + _STFT_EPS)
 
 
 def spec_to_mel_torch(spec, n_fft, num_mels, sampling_rate, fmin, fmax):
     key = f"{sampling_rate}_{n_fft}_{num_mels}_{fmin}_{fmax}_{spec.dtype}_{spec.device}"
     if key not in mel_basis:
-        # 显式 htk=True：与推理侧 RMVPE 同刻度（见 rvc/dsp/mel.py）。
-        # 两个取值在本实现里数值等价，写 True 是让「用 HTK 刻度」在调用点可见。
+        # htk=False（Slaney）：上游训练侧用的就是 librosa 默认口径。
         mel = mel_filter_bank(sr=sampling_rate, n_fft=n_fft, n_mels=num_mels,
-                              fmin=fmin, fmax=fmax, htk=True)
+                              fmin=fmin, fmax=fmax, htk=False)
         mel_basis[key] = torch.from_numpy(mel).to(dtype=spec.dtype, device=spec.device)
     melspec = torch.matmul(mel_basis[key], spec)
     return spectral_normalize_torch(melspec)

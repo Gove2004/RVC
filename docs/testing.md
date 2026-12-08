@@ -30,6 +30,7 @@
 | 移除键存档兼容（airflow） | `test_config_roundtrip.py::test_from_dict_ignores_removed_airflow_key` | [parameters.md](parameters.md) |
 | 原子写 + 退避重试 | `test_atomic.py` | [training.md](training.md) |
 | 离散 pitch bin 对齐上游 | `test_pitch_map.py::TestCoarseF0MatchesUpstream`（1200 频点逐值） | [training.md](training.md) |
+| mel 刻度两套口径各自对齐 | `test_pipeline_units.py::TestMelScaleBranches`（与 librosa HTK / 默认逐值） | [training.md](training.md) |
 | 固定噪声场形状 | `test_noise_z_shape.py` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 噪声场随内容滚动（z/激励/相位） | `test_noise_field_roll.py` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 只接受带 F0 的模型 | `test_state_dict_keys.py::TestOnlyF0ModelsAccepted` | [architecture.md](architecture.md) |

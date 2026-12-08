@@ -279,7 +279,16 @@ class Trainer:
                 y_hat, ids_slice, _, y_mask, (z, z_p, m_p, logs_p, m_q, logs_q) = self.synthesizer(phone, phone_lengths, pitch, pitchf, spec, spec_lengths, sid)
                 mel = spec_to_mel_torch(spec, self.mel_config["filter_length"], self.mel_config["n_mel_channels"], self.cfg.sr, self.mel_config["mel_fmin"], self.mel_config["mel_fmax"])
                 y_mel = vits_blocks.slice_segments(mel, ids_slice, self.segment_size)
-                y_hat_mel = mel_spectrogram_torch(y_hat.squeeze(1), self.mel_config["filter_length"], self.mel_config["n_mel_channels"], self.cfg.sr, self.mel_config["hop_length"], self.mel_config["win_length"], self.mel_config["mel_fmin"], self.mel_config["mel_fmax"])
+                # 与上游逐字对齐：生成音频的 mel 在**关闭 autocast** 下用 fp32 算，
+                # 再按训练精度落 half（fp16 matmul 的频谱会多一层舍入）
+                with torch.amp.autocast("cuda", enabled=False):
+                    y_hat_mel = mel_spectrogram_torch(
+                        y_hat.float().squeeze(1),
+                        self.mel_config["filter_length"], self.mel_config["n_mel_channels"],
+                        self.cfg.sr, self.mel_config["hop_length"], self.mel_config["win_length"],
+                        self.mel_config["mel_fmin"], self.mel_config["mel_fmax"])
+                if self.cfg.fp16_run:
+                    y_hat_mel = y_hat_mel.half()
                 wave_slice = vits_blocks.slice_segments(wave, ids_slice * self.mel_config["hop_length"], self.train_cfg["segment_size"])
                 y_d_hat_r, y_d_hat_g, _, _ = self.net_d(wave_slice, y_hat.detach())
                 loss_disc = discriminator_loss(y_d_hat_r, y_d_hat_g)

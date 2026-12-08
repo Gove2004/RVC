@@ -514,36 +514,15 @@ class TestInputPitchTelemetry(unittest.TestCase):
 
 
 class TestMelScaleBranches(unittest.TestCase):
-    """mel 刻度：htk 两个分支在本实现里**数值等价**，且 htk=True 与 librosa 一致。
+    """mel 刻度：htk=True 与 htk=False **不等价**，各自对齐自己的调用方。
 
-    两个分支产出逐位相同的滤波器（2595/ln10 = 1127.0，两式数学等价），所以
-    训练/推理口径自洽。本类锁住三件事：
-    1. 两个分支等价（若有人把 htk=False 真改成 Slaney，这里会失败并提醒他
-       训练产物会变、需要重新训练）
-    2. htk=True 与 librosa 逐位一致（RMVPE 官方权重依赖这一支）
-    3. 推理与训练两个调用点产出的滤波器相同
+    - `htk=True` = HTK 刻度，RMVPE 官方权重按 `librosa.filters.mel(..., htk=True)` 训练；
+    - `htk=False` = Slaney 刻度（1kHz 以下线性），上游训练侧 `mel_processing.py`
+      用的是 librosa **默认**口径。
+
+    所以两个调用点取不同刻度是有意的：训练侧对齐上游损失口径，推理侧对齐 RMVPE
+    权重。别"顺手统一"——统一任意一边都会让对应那一边失真。
     """
-
-    def test_two_branches_are_numerically_equivalent(self):
-        from rvc.dsp.mel import mel_filter_bank
-
-        for sr, n_fft, n_mels, fmin, fmax in (
-            (40000, 2048, 125, 0.0, None),
-            (48000, 2048, 128, 0.0, None),
-            (16000, 1024, 128, 30.0, 8000.0),
-        ):
-            with self.subTest(sr=sr, n_mels=n_mels):
-                a = mel_filter_bank(sr=sr, n_fft=n_fft, n_mels=n_mels,
-                                    fmin=fmin, fmax=fmax, htk=True)
-                b = mel_filter_bank(sr=sr, n_fft=n_fft, n_mels=n_mels,
-                                    fmin=fmin, fmax=fmax, htk=False)
-                # 用 atol 而非 array_equal：2595·log10 与 1127·ln 数学等价，
-                # 但浮点实现不同，个别点会差最后一位（实测 6.7e-17，
-                # 65664 个元素里 1 个）。这是舍入而非逻辑差异。
-                np.testing.assert_allclose(
-                    a, b, atol=1e-12, rtol=0,
-                    err_msg="htk 两分支不再等价——若有意改成 Slaney 刻度，"
-                            "训练产物会变，必须重新训练并同步推理侧")
 
     def test_htk_true_matches_librosa(self):
         """htk=True 必须与 librosa 一致（RMVPE 官方权重按此训练）。"""
@@ -561,15 +540,37 @@ class TestMelScaleBranches(unittest.TestCase):
         np.testing.assert_allclose(ours, lib, atol=1e-6,
                                    err_msg="htk=True 与 librosa 不再一致")
 
-    def test_inference_and_training_filters_agree(self):
-        """推理侧（RMVPE, htk=True）与训练侧（默认）产出的滤波器必须相同。"""
+    def test_slaney_matches_librosa_default(self):
+        """htk=False 必须与 librosa 默认（Slaney）一致——训练侧损失口径依赖它。"""
+        try:
+            import librosa
+        except ImportError:
+            self.skipTest("librosa 未安装")
         from rvc.dsp.mel import mel_filter_bank
 
-        # 用同一组参数模拟两个调用点的取值差异
+        for sr, n_fft, n_mels, fmin, fmax in (
+            (40000, 2048, 125, 0.0, None),
+            (48000, 2048, 128, 0.0, None),
+            (16000, 1024, 128, 30.0, 8000.0),
+        ):
+            with self.subTest(sr=sr, n_mels=n_mels):
+                ours = mel_filter_bank(sr=sr, n_fft=n_fft, n_mels=n_mels,
+                                       fmin=fmin, fmax=fmax, htk=False)
+                lib = librosa.filters.mel(sr=sr, n_fft=n_fft, n_mels=n_mels,
+                                          fmin=fmin, fmax=fmax)
+                np.testing.assert_allclose(
+                    ours, lib, atol=1e-6, rtol=0,
+                    err_msg="htk=False 与 librosa 默认（Slaney）不一致")
+
+    def test_two_branches_are_not_interchangeable(self):
+        """两个刻度必须真的不同；若哪天相等了，说明 Slaney 实现被改回了 HTK。"""
+        from rvc.dsp.mel import mel_filter_bank
+
         kw = dict(sr=16000, n_fft=1024, n_mels=128, fmin=30.0, fmax=8000.0)
-        inference = mel_filter_bank(**kw, htk=True)      # rmvpe/transforms.py
-        training = mel_filter_bank(**kw)                  # 训练侧历史默认值
-        np.testing.assert_allclose(inference, training, atol=1e-12, rtol=0)
+        a = mel_filter_bank(**kw, htk=True)
+        b = mel_filter_bank(**kw, htk=False)
+        self.assertGreater(float(np.abs(a - b).max()), 1e-3,
+                           "两个刻度变成同一个了：训练侧损失口径会与上游不一致")
 
     def test_unsupported_norm_raises(self):
         from rvc.dsp.mel import mel_filter_bank

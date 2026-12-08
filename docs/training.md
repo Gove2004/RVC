@@ -53,6 +53,15 @@
   两项都不能单边改：连续插值会把擦音变成正弦（实测清音帧 23%→3.5%、擦音低频
   谐波 +42%）；bin 不插值则给模型喂没训过的 bin1。改口径必须同步
   `F0_PIPELINE_VERSION`，旧 npy 会整体重算。
+- **训练侧 mel/损失口径必须与上游逐字一致**：`train/mel_processing.py` 的 STFT
+  epsilon 用 `2e-7`、log 下限 `2e-6`（上游常数），mel 基用 **librosa 默认的 Slaney
+  刻度**（`mel_filter_bank(htk=False)`）；生成音频的 mel 在 **关闭 autocast** 下
+  用 fp32 算完再落 half（上游 `y_hat_mel` 就是这么算的，fp16 matmul 会多一层舍入）。
+  这三处都只影响损失，不影响推理——但微调上游模型时损失口径错了，等于换了目标函数。
+  注意与 RMVPE 刻意不同：RMVPE 官方权重按 `htk=True`（HTK 刻度）训练，别"顺手统一"。
+- **模型配置与上游导出一致**：`build_model_config(40000, …)` 产出的 18 项列表与
+  `assets/models/*.pth` 的 `config` 逐项相等（已对照验证），改配置字段会直接改变
+  权重结构、使旧模型不可加载。
 - **固定噪声场 `state.noise_z`**：形状不符当场报错（契约见
   [realtime-pipeline.md](realtime-pipeline.md)），锁在 `tests/test_noise_z_shape.py`。
 - **`SineGen.forward` 用 `not torch.is_grad_enabled()` 而非无条件 `inference_mode()`**：
