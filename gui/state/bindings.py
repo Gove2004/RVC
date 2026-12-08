@@ -198,8 +198,9 @@ def _set(win: "InferWindowHost", widget, kind, value):
 def _sorted_pair(a, b) -> tuple[float, float]:
     """把区间端点转成 float 并升序返回（倒置的区间按交换处理，不丢弃）。
 
-    apply_pitch_map 对 src_min >= src_max 的区间静默失效，而存档可被手改，
-    故加载时先排序。与 RangeSlider.set_selected_range 的「先排序后钳制」同规则。
+    apply_pitch_map 对 src_min >= src_max 的区间直接 raise，存档可被手改，
+    故加载时先排序——否则启动后第一块就抛值错误、累计三次停流。
+    与 RangeSlider.set_selected_range 的「先排序后钳制」同规则。
     """
     lo, hi = float(a), float(b)
     return (hi, lo) if lo > hi else (lo, hi)
@@ -225,8 +226,9 @@ def apply_params(win: "InferWindowHost", params: InferenceParams) -> None:
     #
     # 先收敛再下发：RangeSlider.set_selected_range 会把值钳到控件量程，而
     # apply_pitch_map 对「src_min >= src_max」或「dst_min >= dst_max」的区间是
-    # **静默原样返回**（postprocess.py 的有效性检查），映射整个失效却无任何提示。
-    # 存档是明文 JSON、可被手改，旧版本也可能写入倒置区间，所以这里兜一层。
+    # **raise ValueError**（postprocess.py 的有效性检查），实时链路上这一块会计入
+    # 错误计数、累计三次即停流。存档是明文 JSON、可被手改，旧版本也可能写入倒置
+    # 区间，所以这里兜一层。
     # 收敛规则与控件一致（排序 + 钳到量程），保证「控件显示值 == 实际生效值」。
     src_min, src_max = _sorted_pair(
         params.voice.pitch_map_src_min, params.voice.pitch_map_src_max

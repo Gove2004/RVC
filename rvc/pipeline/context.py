@@ -26,6 +26,7 @@ class InferenceContext:
         "f0_raw",
         "_f0_raw_untruncated",
         "return_length2",
+        "pitch_map",
     )
 
     def __init__(self):
@@ -34,11 +35,27 @@ class InferenceContext:
         self.f0_raw: torch.Tensor | None = None
         self._f0_raw_untruncated: torch.Tensor | None = None
         self.return_length2: int = 0
+        self.pitch_map: tuple[float, float, float, float] | None = None
 
     def reset(self, config: InferenceParams) -> None:
-        """每块开始时重置所有字段，复用实例避免分配开销。"""
+        """每块开始时重置所有字段，复用实例避免分配开销。
+
+        `pitch_map` 与 `rms_mix`/`volume` 同属「块首快照组」：GUI 拖音域映射
+        滑条时逐字段写四元组，回调线程在两次 setattr 之间读到「新下限 + 旧上限」
+        就会拿到非法区间，`apply_pitch_map` 为它 raise——一次跨线程写换来三块
+        错误计数、进而停流。这里整体取一次并校验，非法时沿用上一块的一致快照。
+        """
         self.config = config
         self.p_len = 0
         self.f0_raw = None
         self._f0_raw_untruncated = None
         self.return_length2 = 0
+
+        voice = config.voice
+        pm = (voice.pitch_map_src_min, voice.pitch_map_src_max,
+              voice.pitch_map_dst_min, voice.pitch_map_dst_max)
+        # 首块没有「上一块」可沿用，无论合法与否都采纳：加载路径已把倒置区间
+        # 收敛过（gui.state.bindings._sorted_pair），走到这里就说明配置真的坏了，
+        # 应该让人看见而不是静默替换。
+        if self.pitch_map is None or (pm[0] < pm[1] and pm[2] < pm[3]):
+            self.pitch_map = pm

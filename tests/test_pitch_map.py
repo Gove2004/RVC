@@ -159,12 +159,11 @@ class TestPostprocessTwoOutputs(unittest.TestCase):
     """后处理两条规则：pitchf 保留清音 0，离散 bin 用插值后的音高。"""
 
     def test_pitchf_keeps_zero_but_bins_get_interpolated(self):
-        from rvc.core.config import InferenceParams
         from rvc.pipeline.pitch.extractor import postprocess_f0
 
-        cfg = InferenceParams()
         f0 = torch.tensor([0.0, 0.0, 220.0, 0.0], dtype=torch.float32)
-        pitch, pitchf = postprocess_f0(f0, "cpu", config=cfg)
+        # 四元组而非 config：实时路径整体快照后传入，避免逐字段活读撕裂
+        pitch, pitchf = postprocess_f0(f0, "cpu", (100.0, 500.0, 200.0, 800.0))
         self.assertEqual(float(pitchf[0]), 0.0)
         self.assertEqual(float(pitchf[3]), 0.0)
         self.assertGreater(float(pitchf[2]), 0.0)
@@ -172,6 +171,48 @@ class TestPostprocessTwoOutputs(unittest.TestCase):
         self.assertGreater(int(pitch[0]), 1)
         self.assertGreater(int(pitch[3]), 1)
         self.assertEqual(int(pitch[0]), int(pitch[2]), "清音帧的 bin 应等于邻帧插值结果")
+
+
+class TestPitchMapSnapshot(unittest.TestCase):
+    """音域映射四元组必须**整体**取：GUI 逐字段写，回调逐字段读会撕裂。
+
+    `apply_pitch_map` 对倒置区间是 raise（不是静默失效），所以撕裂成
+    「新下限 + 旧上限」会把一次跨线程写升级成三块错误计数 → 停流。
+    """
+
+    def _reset(self, ctx, **fields):
+        from rvc.core.config import InferenceParams
+        cfg = InferenceParams()
+        for name, value in fields.items():
+            setattr(cfg.voice, name, value)
+        ctx.reset(cfg)
+        return cfg
+
+    def test_snapshot_taken_whole(self):
+        from rvc.pipeline.context import InferenceContext
+        ctx = InferenceContext()
+        self._reset(ctx, pitch_map_src_min=120.0, pitch_map_src_max=480.0)
+        self.assertEqual(ctx.pitch_map, (120.0, 480.0, 200.0, 800.0))
+
+    def test_inverted_keeps_previous_snapshot(self):
+        """撕裂成 src_min > src_max 时沿用上一块的一致态。"""
+        from rvc.pipeline.context import InferenceContext
+        ctx = InferenceContext()
+        self._reset(ctx, pitch_map_src_min=120.0)
+        good = ctx.pitch_map
+        # 模拟「新下限已写、新上限还没写」
+        self._reset(ctx, pitch_map_src_min=900.0, pitch_map_src_max=500.0)
+        self.assertEqual(ctx.pitch_map, good,
+                         "非法四元组不许覆盖上一块快照——它会直接让 apply_pitch_map raise")
+
+    def test_recovers_once_write_completes(self):
+        """撕裂结束后立刻跟上，不是永久沿用旧值。"""
+        from rvc.pipeline.context import InferenceContext
+        ctx = InferenceContext()
+        self._reset(ctx)
+        self._reset(ctx, pitch_map_src_min=900.0, pitch_map_src_max=500.0)   # 撕裂态
+        self._reset(ctx, pitch_map_src_min=150.0, pitch_map_src_max=900.0)   # 写完
+        self.assertEqual(ctx.pitch_map, (150.0, 900.0, 200.0, 800.0))
 
 
 class TestCoarseF0MatchesUpstream(unittest.TestCase):

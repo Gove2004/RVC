@@ -102,12 +102,15 @@ skip_head=250、return_length=11：
 - `voice.formant` **会话内固定**：启动时 runner 从配置取入 `state.formant_factor`
   （`runner.py:91`），改值由 GUI 停流、下次启动生效，回调不读它。
 - **跨字段一致性不保证**：写两个字段（如 pitch_map 的 src_min/src_max）不是原子的，
-  读者可能拿到"新 min + 旧 max"。**注意：pitch_map 四元组当前并未纳入块首快照**——
-  `ctx.reset(self.runtime_params)`（`runner.py:278`）使 `ctx.config` 是 runtime_params 的
-  **活引用而非快照**，`extractor.py:100-106` 在回调线程顺序活读
-  `config.voice.pitch_map_{src_min,src_max,dst_min,dst_max}` 4 字段，存在撕裂窗口
-  （低概率：一块 k 不一致 → 轻微音高 glitch，下块自愈）。已知撕裂窗口，缓解=把四元组
-  纳入块首快照（2→6 标量）。**新增"回调线程要读的成组运行时参数"必须先做块首快照或加锁。**
+  读者可能拿到"新 min + 旧 max"。**pitch_map 四元组因此纳入块首快照**：
+  `InferenceContext.reset` 一次取完 4 个字段并校验 `src_min < src_max` /
+  `dst_min < dst_max`，非法（撞上撕裂，或存档被手改成倒置区间）时沿用**上一块**的
+  一致快照；`postprocess_f0` 只收这个四元组，不再碰 config（它是 runtime_params 的
+  活引用）。对照：非法四元组会让 `apply_pitch_map` raise，连续三块即停流——
+  这是"沿用上一次一致态"而非"静默关掉变调"的理由。
+  代价是撕裂可能持续到 GUI 写完，那一块用的是上一份参数；但它至少是一个真实存在过的
+  整体，而不是"新下限 + 旧上限"这种从未配置过的组合。
+  **新增"回调线程要读的成组运行时参数"必须先做块首快照或加锁。**
 - 新增"回调线程要读的运行时参数"时，**加进 `process_block` 开头的快照组**，
   不要在消费点就地读。
 - `postprocess.py` 的两个模块级缓存（`_pitch_map_midi_cache` / `_pitch_map_tensor_cache`）

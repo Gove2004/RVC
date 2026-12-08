@@ -24,7 +24,12 @@ _SR_BY_KEY = {
 
 # flow 侧比 decoder 多看的左侧上下文帧数：flow（WaveNet 感受野更长）必须从
 # head - FLOW_CONTEXT_COMPENSATION_FRAMES 起算，dec_head 处切出的隐变量才与
-# 整段推理一致。数值 = 3 层 coupling 各 (±4)·4 层 dilation=1 的 WaveNet。
+# 整段推理一致。
+#
+# 数值 = flow 的**完整感受野**：4 个 ResidualCouplingLayer 串联，每个是 3 层
+# kernel=5 / dilation=1 的 WaveNet（每层 ±2 帧）⇒ 每个 coupling ±6 帧，串联
+# 累计 ±24 帧。取完整感受野而不是实测衰减到某阈值所需的帧数：感受野由结构
+# 唯一决定，改结构必须重算；实测值则要随模型/权重重新标定，是一条易失效的依赖。
 FLOW_CONTEXT_COMPENSATION_FRAMES = 24
 
 # decoder 两侧必须补的上下文帧数。

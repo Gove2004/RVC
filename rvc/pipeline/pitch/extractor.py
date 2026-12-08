@@ -82,7 +82,7 @@ def _suppress_torchfcpe_output():
     )
 
 
-def postprocess_f0(f0, device, config=None) -> tuple[torch.Tensor, torch.Tensor]:
+def postprocess_f0(f0, device, pitch_map) -> tuple[torch.Tensor, torch.Tensor]:
     """把提取器原始 F0 统一后处理为 (pitch_coarse, pitchf)。
 
     流程：音域映射（半音尺度）→ 因果中值滤波 → 两个输出各走一条规则：
@@ -98,26 +98,20 @@ def postprocess_f0(f0, device, config=None) -> tuple[torch.Tensor, torch.Tensor]
     Args:
         f0: 原始连续 F0（可能是 np.ndarray 或 tensor，Hz）
         device: 目标设备
-        config: InferenceParams（含 pitch_map_* 音域映射参数）
+        pitch_map: 音域映射四元组 `(src_min, src_max, dst_min, dst_max)`。
+            **不接受 config 对象**：实时路径的 config 是 runtime_params 的活引用，
+            逐字段读取会在 GUI 拖滑条时跨线程撕裂，而四元组是一个逻辑整体——
+            调用方必须整体取好再传进来（实时路径见 InferenceContext.reset）。
 
     Returns:
         (pitch_coarse, pitchf): 离散 pitch、连续 pitch（映射+滤波后）
     """
-    if config is None:
-        from rvc.core.config import InferenceParams
-        config = InferenceParams()
     if not torch.is_tensor(f0):
         f0 = torch.from_numpy(f0)
     f0 = f0.float().to(device).squeeze()
 
     # 音域映射（半音尺度，始终生效）
-    f0 = apply_pitch_map(
-        f0,
-        config.voice.pitch_map_src_min,
-        config.voice.pitch_map_src_max,
-        config.voice.pitch_map_dst_min,
-        config.voice.pitch_map_dst_max,
-    )
+    f0 = apply_pitch_map(f0, *pitch_map)
 
     # 因果中值滤波（kernel=3）：消除孤立误判帧，减少气声和抖动
     f0 = median_filter_f0(f0, kernel=3)
