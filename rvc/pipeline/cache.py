@@ -12,7 +12,7 @@ CUDAGraph 与其静态输入/输出张量占的显存不会随引用消失立刻
 捕获图时可能复用同一批地址（见 runtime/graph.py 的内存地址竞争说明）——
 把回收动作放在「值被遗忘」的那一行，比指望 GC 时机可靠。
 
-失效语义：key 由会话层构造为 `(device, is_half, pth_path, (mtime_ns, size))`——
+失效语义：key 由会话层构造为 `(device, pth_path, (mtime_ns, size))`——
 同名 pth 被外部覆盖后 mtime/size 变化，缓存自然不命中并重新加载。
 不要退化成只按路径：那会让"换了模型但声音没变"变成无声故障。
 """
@@ -34,12 +34,12 @@ def _release_graph_caches(value) -> None:
 class InferenceCache:
     def __init__(self):
         # 大对象少存：synthesizer 留最近 2 个（切模型时当前+上一个）；
-        # hubert 的 key = 设备+精度+variant（每个 variant 1 个），留 2 避免来回切换重载；
-        # rmvpe/fcpe 的 key 是设备+精度组合（各 1 个），留 1 即可。
+        # hubert 的 key = 设备+variant（每个 variant 1 个），留 2 避免来回切换重载；
+        # rmvpe/fcpe 的 key 就是设备（各 1 个），留 1 即可。
         self._hubert = LRUCache(2)
         self._rmvpe = LRUCache(1)
         self._fcpe = LRUCache(1)
-        self._synthesizer = LRUCache(2)  # key: (device, is_half, pth_path)
+        self._synthesizer = LRUCache(2)  # key: (device, pth_path, (mtime_ns, size))
         # 当前活跃的 F0 方法（"rmvpe"/"fcpe"/None），用于避免每块重复调用 release
         self._active_f0_method = None
 
@@ -70,7 +70,7 @@ class InferenceCache:
     def get_synthesizer(self, key):
         """获取缓存的 Synthesizer（LRU 命中即刷新）。
 
-        key 由会话层构造为 (device, is_half, pth_path)——权重是按加载时
+        key 由会话层构造为 (device, pth_path, (mtime_ns, size))——权重是按加载时
         的 dtype/device 落地的，只按路径缓存会在切换后复用错误副本。
 
         Returns:

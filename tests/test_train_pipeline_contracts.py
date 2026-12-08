@@ -390,7 +390,7 @@ class TestHubertCacheEviction(unittest.TestCase):
         cache = LRUCache(1)
         with mock.patch.object(extract_feature, "_hubert_cache", cache), \
                 mock.patch.object(extract_feature, "load_hubert",
-                                  side_effect=lambda cfg, variant: SimpleNamespace(variant=variant)), \
+                                  side_effect=lambda device, variant, is_half: SimpleNamespace(variant=variant)), \
                 mock.patch.object(extract_feature, "purge_cuda_graphs") as purge:
             first = extract_feature.HuBERTExtractor(hubert="base")
             self.assertIs(cache.get(("cuda:0", True, "base")), first.model)
@@ -406,7 +406,7 @@ class TestHubertCacheEviction(unittest.TestCase):
         cache = LRUCache(2)
         with mock.patch.object(extract_feature, "_hubert_cache", cache), \
                 mock.patch.object(extract_feature, "load_hubert",
-                                  side_effect=lambda cfg, variant: SimpleNamespace(variant=variant)) as load:
+                                  side_effect=lambda device, variant, is_half: SimpleNamespace(variant=variant)) as load:
             first = extract_feature.HuBERTExtractor(hubert="base")
             second = extract_feature.HuBERTExtractor(hubert="base")
         self.assertIs(first.model, second.model, "同配置必须复用，别重复加载 ~1GB 权重")
@@ -428,7 +428,7 @@ class TestHubertCacheClearReleases(unittest.TestCase):
         cache = LRUCache(2)
         with mock.patch.object(extract_feature, "_hubert_cache", cache), \
                 mock.patch.object(extract_feature, "load_hubert",
-                                  side_effect=lambda cfg, variant: SimpleNamespace(variant=variant)), \
+                                  side_effect=lambda device, variant, is_half: SimpleNamespace(variant=variant)), \
                 mock.patch.object(extract_feature, "purge_cuda_graphs") as purge, \
                 mock.patch("torch.cuda.empty_cache"):
             base = extract_feature.HuBERTExtractor(hubert="base").model

@@ -87,12 +87,15 @@
   `missing_keys`/`unexpected_keys`）。需要改写的是**两份字典互比**的场合：
   `merge_models` 先 `to_parametrized()`、输出 `to_legacy()`；`export_model` 统一用
   legacy 命名落盘。
-- **`is_half` 语义两侧不同**：推理侧 `runtime/device.py` 硬编码 True（真的 `.half()`）；
-  训练侧 `fp16_run` 指「这次训练是否启用混合精度」，合成器权重本来 fp32。
-  合成器构造函数只接受架构参数，不吸收精度开关。
+- **推理侧没有精度开关**：`is_half` 已从整条推理链路删除（`EngineState`/会话/加载器/
+  特征/合成/runner 都不再收它），模型加载即 `.half()`。训练侧 `fp16_run` 是另一回事：
+  指「这次训练是否启用混合精度」，合成器权重本来 fp32。合成器构造函数只接受架构参数，
+  不吸收精度开关。
 - **训练侧 fp32 回退不是死代码**：`rvc/train/cli/envcheck.py` 在算力 < 7.0
   （P40/1080Ti）时把 `use_fp16` 置 False，对 fp32 合成器权重提供真实 fp32 精度，
-  **别删**。HuBERT 权重 fp16 存盘的判据见 [assets.md](assets.md)。
+  **别删**。同一开关也下发给 RMVPE/HuBERT 特征提取器——那里是为**速度**（Pascal 的
+  fp16 算力只有 1:64，fp32 更快），不是精度：fp16 权重升 fp32 不增精度，见
+  [assets.md](assets.md)。
 
 ## 平台与进程
 

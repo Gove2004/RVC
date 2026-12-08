@@ -31,11 +31,12 @@ def hubert_path(variant: str = HUBERT_DEFAULT) -> str:
     return str(HUBERT_ROOT / variant)
 
 
-def load_hubert(config, variant: str = HUBERT_DEFAULT):
+def load_hubert(device: str, variant: str = HUBERT_DEFAULT, is_half: bool = True):
     """加载 HuBERT 特征器（纯加载，不做缓存）。
 
     缓存策略属于调用方（推理 InferenceCache / 训练侧 _hubert_cache），
-    模型层只负责把权重装到设备上。config 需带 device / is_half。
+    模型层只负责把权重装到设备上。推理只有半精度，`is_half` 是训练侧
+    （算力 < 7.0 的卡自动转 fp32）才传的参数。
     """
     if variant not in HUBERT_VARIANTS:
         raise FeatureExtractionError(f"未知 HuBERT 变体: {variant!r}（可选 {HUBERT_VARIANTS}）")
@@ -50,6 +51,6 @@ def load_hubert(config, variant: str = HUBERT_DEFAULT):
             f"请确认 assets/hubert/{variant}/ 含 config.json 与 pytorch_model.bin）"
         )
 
-    dtype = torch.float16 if config.is_half else torch.float32
+    dtype = torch.float16 if is_half else torch.float32
     logger.info("  · HuBERT（%s, variant=%s）", dtype, variant)
-    return load_replica(model_path, config.device, config.is_half)
+    return load_replica(model_path, device, is_half)

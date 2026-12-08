@@ -115,7 +115,6 @@ class TestNoiseFieldShapes(unittest.TestCase):
         from rvc.pipeline.features import hubert_frame_count
 
         st = EngineState(device="cpu")
-        st.is_half = False
         st.skip_head = skip_head
         st.return_length = return_length
         st.synthesizer = _FakeSynth(upp=4)

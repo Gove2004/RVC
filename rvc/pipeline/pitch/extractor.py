@@ -170,7 +170,7 @@ class F0Extractor(ABC):
 class RMVPEExtractor(F0Extractor):
     """RMVPE F0 提取器"""
 
-    def __init__(self, model_path: str, device: torch.device, is_half: bool, config=None) -> None:
+    def __init__(self, model_path: str, device: torch.device, config=None) -> None:
         from rvc.models.rmvpe import RMVPE
         mp = Path(model_path)
         if not mp.exists():
@@ -180,7 +180,7 @@ class RMVPEExtractor(F0Extractor):
                 f"（获取方式见 README.md「训练」一节的预训练权重说明）。"
             )
         logger.info("加载 RMVPE")
-        self.model = RMVPE(mp, is_half=is_half, device=device)
+        self.model = RMVPE(mp, device=device)
         self.device = device
         self.config = config  # InferenceParams，含 rmvpe_threshold
 
@@ -360,7 +360,7 @@ class FCPEExtractor(F0Extractor):
         self.local_offsets = None
 
 
-def create_f0_extractor(method: str, device: torch.device, is_half: bool, inference_cache, config=None) -> F0Extractor:
+def create_f0_extractor(method: str, device: torch.device, inference_cache, config=None) -> F0Extractor:
     """F0 提取器工厂函数 — 支持缓存。
 
     注意：不要在此处清除 CUDA Graph！本函数每次推理都会被调用，
@@ -371,10 +371,10 @@ def create_f0_extractor(method: str, device: torch.device, is_half: bool, infere
     if method == "rmvpe":
         # 方法切换时释放 FCPE（仅在真正变化时执行，内部有 _active_f0_method 标记）
         inference_cache.switch_f0_method("rmvpe")
-        cache_key = (device, is_half)
+        cache_key = device
         cached = inference_cache.get_rmvpe(cache_key)
         if cached is None:
-            cached = RMVPEExtractor(str(RMVPE_PATH), device, is_half, config=config)
+            cached = RMVPEExtractor(str(RMVPE_PATH), device, config=config)
             inference_cache.set_rmvpe(cache_key, cached)
         return cached
     elif method == "fcpe":

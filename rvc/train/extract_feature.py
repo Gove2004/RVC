@@ -4,7 +4,6 @@ HuBERTExtractor 带进程级缓存（同配置模型只加载一次），供训�
 """
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import torch
@@ -44,7 +43,7 @@ class HuBERTExtractor:
         cache_key = (device, is_half, hubert)
         model = _hubert_cache.get(cache_key)
         if model is None:
-            model = load_hubert(SimpleNamespace(device=device, is_half=is_half), variant=hubert)
+            model = load_hubert(device, variant=hubert, is_half=is_half)
             # 淘汰即回收：被淘汰的 HuBERT 可能持有 CUDA Graph 缓存（从 GUI 与推理侧
             # 同进程跑训练时图是启用的），其静态输入/输出张量占的显存不会随引用消失
             # 立刻归还，而新模型捕获图时可能复用同一批地址。回收动作就放在这一行。

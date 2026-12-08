@@ -43,7 +43,7 @@ class InferencePipeline:
         """初始化推理管线。
 
         Args:
-            device_config: 设备配置（device/is_half）
+            device_config: 设备配置（仅 device）
             pth_path: 模型权重文件路径
             inference_cache: 推理缓存（默认使用全局缓存）
             hubert: HuBERT 模型变体（见 HUBERT_VARIANTS），缺省取 HUBERT_DEFAULT
@@ -51,7 +51,6 @@ class InferencePipeline:
         # 创建跨块持续状态
         self.state = EngineState()
         self.state.device = device_config.device
-        self.state.is_half = device_config.is_half
         self.state.inference_cache = inference_cache or default_inference_cache
 
         self.pth_path = pth_path
@@ -70,9 +69,7 @@ class InferencePipeline:
 
     def load(self) -> None:
         """加载模型（HuBERT + 合成器），通过 ModelSessions 缓存复用。"""
-        sessions = ModelSessions(
-            self.state.device, self.state.is_half, self.state.inference_cache,
-        )
+        sessions = ModelSessions(self.state.device, self.state.inference_cache)
         session = sessions.load(self.pth_path, hubert_variant=self.hubert_variant)
         self.state.hubert_model = session.hubert
         self.state.synthesizer = session.synthesizer
@@ -172,7 +169,6 @@ class InferencePipeline:
             self.state.hubert_model,
             self.state.input_wav_16k,
             self.state.device,
-            self.state.is_half,
         )
 
     def _start_f0_parallel(self, ctx: InferenceContext) -> None:
@@ -187,7 +183,7 @@ class InferencePipeline:
         method = ctx.config.f0.method
         if state.f0_extractor is None or state.f0_extractor_method != method:
             state.f0_extractor = create_f0_extractor(
-                method, state.device, state.is_half, state.inference_cache, config=ctx.config,
+                method, state.device, state.inference_cache, config=ctx.config,
             )
             state.f0_extractor_method = method
 
@@ -268,7 +264,7 @@ class InferencePipeline:
 
     def _stage_upsample_features(self, feats: torch.Tensor) -> torch.Tensor:
         """特征上采样（50fps → 100fps，最近邻插值 + 末帧 padding）。"""
-        return upsample_features(feats, self.state.is_half)
+        return upsample_features(feats)
 
     def _stage_synthesize(
         self,
@@ -297,7 +293,6 @@ class InferencePipeline:
         inferred_audio = infer_synth_audio(
             state.synthesizer, feats, p_len_t,
             pitch, pitchf, sid,
-            state.is_half,
             skip_head=state.skip_head,
             return_length=state.return_length,
             return_length2=ctx.return_length2,

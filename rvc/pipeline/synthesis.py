@@ -19,10 +19,9 @@ def cached_long_tensor(cache: dict, value: int, device: str) -> torch.Tensor:
     return tensor
 
 
-def cast_pitch_tensors(pitch: torch.Tensor, pitchf: torch.Tensor, is_half: bool) -> tuple[torch.Tensor, torch.Tensor]:
-    if is_half:
-        return pitch.long(), pitchf.half()
-    return pitch.long(), pitchf.float()
+def cast_pitch_tensors(pitch: torch.Tensor, pitchf: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """音高张量落到合成器的 dtype/索引类型（bins 用 long，连续 F0 用 fp16）。"""
+    return pitch.long(), pitchf.half()
 
 
 def infer_synth_audio(
@@ -32,7 +31,6 @@ def infer_synth_audio(
     pitch,
     pitchf,
     sid,
-    is_half: bool,
     skip_head: int,
     return_length: int,
     return_length2: int,
@@ -49,7 +47,7 @@ def infer_synth_audio(
     """
     tail = (skip_head, return_length, return_length2)
     graph_key = f"synth-f0-rl2-{return_length2}-head-{skip_head}-len-{return_length}"
-    pitch, pitchf = cast_pitch_tensors(pitch, pitchf, is_half)
+    pitch, pitchf = cast_pitch_tensors(pitch, pitchf)
     tensor_inputs = (feats, p_len_t, pitch, pitchf, sid, z_noise, exc_noise, sine_phase0)
 
     def call(feats_, p_len_t_, pitch_, pitchf_, sid_, z_noise_, exc_noise_, phase0_):

@@ -169,7 +169,7 @@ class TrainConfig:
     pretrain_d: str = ""
     # 只控制**训练的 AMP autocast 与 GradScaler**（见 trainer 的 autocast/scaler 两处）。
     # 它**不**把模型权重转成 fp16：训练是「fp32 权重 + autocast」的 torch.amp 推荐用法。
-    # 与推理侧的 is_half（真的会 .half()）不是同一语义，别混用。
+    # 唯一会置 False 的场景是算力 < 7.0 的卡（Pascal，fp16 算力 1:64），推理侧没有这个开关。
     fp16_run: bool = True
     device: str = "cuda:0"
     keep_ckpts: int = 1

@@ -182,7 +182,7 @@ class HubertReplica(nn.Module):
         return SimpleNamespace(last_hidden_state=x)
 
 
-def load_replica(model_path: str, device: str, is_half: bool) -> HubertReplica:
+def load_replica(model_path: str, device: str, is_half: bool = True) -> HubertReplica:
     """从 assets/hubert/<variant>/ 三件套加载纯 torch HuBERT。"""
     with open(os.path.join(model_path, "config.json"), encoding="utf-8") as f:
         cfg = SimpleNamespace(**json.load(f))

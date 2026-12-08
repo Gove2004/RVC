@@ -138,14 +138,15 @@ class TestInferenceLoaderLoadsLegacyState(unittest.TestCase):
             path = str(Path(tmp) / "model.pth")
             torch.save({"weight": saved, "config": config, "info": "t",
                         "sr": "40k", "f0": 1, "version": "v2"}, path)
-            bundle = SynthesizerLoader(SimpleNamespace(device="cpu", is_half=False)).load(path)
+            bundle = SynthesizerLoader("cpu").load(path)
 
         now = bundle.synthesizer.state_dict()
         normalized = to_parametrized(saved)
         not_loaded = [k for k in now if k not in normalized]
         self.assertEqual(not_loaded, [], "weight_norm 层未落地，解码器会停在随机初始化")
         for key in now:
-            self.assertTrue(torch.equal(normalized[key], now[key]), key)
+            # 加载器一律落 fp16（推理没有精度开关），期望值比较前也降到 fp16
+            self.assertTrue(torch.equal(normalized[key].half(), now[key]), key)
 
 
 class TestExportWritesLegacyState(unittest.TestCase):
@@ -167,7 +168,7 @@ class TestExportWritesLegacyState(unittest.TestCase):
             exported = torch.load(path, map_location="cpu", weights_only=False)
 
             self.assertEqual(weight_norm_style(exported["weight"]), "legacy")
-            bundle = SynthesizerLoader(SimpleNamespace(device="cpu", is_half=False)).load(path)
+            bundle = SynthesizerLoader("cpu").load(path)
 
         now = bundle.synthesizer.state_dict()
         normalized = to_parametrized(exported["weight"])
@@ -225,7 +226,7 @@ class TestOnlyF0ModelsAccepted(unittest.TestCase):
                 torch.save({"weight": {}, "config": self.CONFIG,
                             "sr": "40k", "f0": f0, "version": "v2"}, path)
                 with self.assertRaises(ValueError):
-                    SynthesizerLoader(SimpleNamespace(device="cpu", is_half=False)).load(path)
+                    SynthesizerLoader("cpu").load(path)
 
     def test_constructor_rejects_unknown_kwargs(self):
         """构造函数不再 **kwargs 吞参数：精度开关传错必须当场报错。"""

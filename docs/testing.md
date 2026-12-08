@@ -50,7 +50,7 @@
 | worker 恒 spawn | `test_train_dataset.py::test_workers_always_use_spawn` | [training.md](training.md) |
 | HuBERT 复刻逐位等价 | `test_hubert_replica.py` | [assets.md](assets.md) |
 | 变体白名单/接线 | `test_hubert_variant.py` | [training.md](training.md) |
-| fp16-only 推理 | `test_half_precision_only.py` | [assets.md](assets.md) |
+| 推理侧无精度开关 | `test_half_precision_only.py`（源码里不许再出现 is_half） | [assets.md](assets.md) |
 | 后台预暖签名命中 | `test_engine_prewarm.py` | [realtime-pipeline.md](realtime-pipeline.md) |
 | SOLA/效果链边界 | `test_sola_effects.py` | [measurements.md](measurements.md) |
 | 图缓存签名/回收 | `test_runtime_graph_cache.py` | [realtime-pipeline.md](realtime-pipeline.md) |

@@ -18,9 +18,8 @@ class SynthesizerBundle:
 class SynthesizerLoader:
     """Synthesizer 加载器 — 纯加载（缓存由 ModelSessions 统一负责）。"""
 
-    def __init__(self, config):
-        self.device = config.device
-        self.is_half = config.is_half
+    def __init__(self, device: str):
+        self.device = device
 
     def load(self, pth_path):
         """加载 Synthesizer（无缓存，每次都是一次真实加载）。"""
@@ -49,7 +48,7 @@ class SynthesizerLoader:
         synthesizer.load_state_dict(weights, strict=True)
         del ckpt  # 释放 CPU 侧 checkpoint 副本（fp32 权重字典）
         synthesizer.eval().to(self.device)
-        if self.is_half:
-            synthesizer.half()
+        # 全项目只有半精度：导出模型本来就是 fp16 权重，这里落一次 dtype 兜住
+        synthesizer.half()
 
         return SynthesizerBundle(synthesizer, model_sr)

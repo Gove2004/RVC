@@ -46,20 +46,14 @@ def _file_stamp(path: str) -> tuple[int, int] | None:
 class ModelSessions:
     """模型会话层 — 统一管理模型加载与缓存。"""
 
-    def __init__(self, device: str, is_half: bool, inference_cache=None):
+    def __init__(self, device: str, inference_cache=None):
         """
         Args:
             device: 目标设备（如 "cuda:0"）
-            is_half: 是否 FP16
             inference_cache: InferenceCache 实例（None 则用默认全局缓存）
         """
         self.device = device
-        self.is_half = is_half
         self.inference_cache = inference_cache or default_inference_cache
-
-    def _device_config(self) -> "_DeviceConfig":
-        """供 load_hubert / SynthesizerLoader 使用的轻量设备配置适配器。"""
-        return _DeviceConfig(self.device, self.is_half)
 
     def load(self, pth_path: str, hubert_variant: str = HUBERT_DEFAULT) -> ModelSession:
         """加载模型（HuBERT + Synthesizer），返回 ModelSession。
@@ -73,21 +67,21 @@ class ModelSessions:
         reloaded = False
         try:
             # HuBERT 的 key 含变体：不同变体是不同权重的特征器
-            hubert_key = (self.device, self.is_half, hubert_variant)
+            hubert_key = (self.device, hubert_variant)
             hubert = self.inference_cache.get_hubert(hubert_key)
             if hubert is None:
-                hubert = load_hubert(self._device_config(), variant=hubert_variant)
+                hubert = load_hubert(self.device, variant=hubert_variant)
                 self.inference_cache.set_hubert(hubert_key, hubert)
                 reloaded = True
             else:
                 logger.info("  · HuBERT（缓存, %s）", hubert_variant)
 
-            # key 必须含设备与精度：权重按加载时的 dtype/device 落地；
-            # 还要含文件的 (mtime, size)：同名文件被覆盖后要重新加载。
-            syn_key = (self.device, self.is_half, pth_path, _file_stamp(pth_path))
+            # key 必须含设备：权重按加载时的 device 落地；还要含文件的
+            # (mtime, size)：同名文件被覆盖后要重新加载。
+            syn_key = (self.device, pth_path, _file_stamp(pth_path))
             syn = self.inference_cache.get_synthesizer(syn_key)
             if syn is None:
-                syn = SynthesizerLoader(self._device_config()).load(pth_path)
+                syn = SynthesizerLoader(self.device).load(pth_path)
                 self.inference_cache.set_synthesizer(syn_key, syn)
                 reloaded = True
             else:
@@ -107,10 +101,3 @@ class ModelSessions:
             synthesizer=syn.synthesizer,
             model_sr=syn.model_sr,
         )
-
-
-class _DeviceConfig:
-    """轻量级设备配置适配器，供 load_hubert / SynthesizerLoader 使用。"""
-    def __init__(self, device: str, is_half: bool):
-        self.device = device
-        self.is_half = is_half

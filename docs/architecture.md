@@ -40,7 +40,7 @@ rank 0   rvc/core                      # 配置 / 常量 / 异常（最底层，
 | 目录 | 职责 |
 |---|---|
 | `rvc/core/` | `config.py`（InferenceParams/OfflineParams/TrainConfig 等 dataclass）、`constants.py`（采样率、F0 阈值、训练预处理默认值等跨层常量，单源）、`errors.py` |
-| `rvc/runtime/` | `device.py`（设备管理，`is_half` 硬编码 True）、`graph.py`（CUDA Graph 捕获/重放、图签名、LRU）、`lru.py`（通用 LRU，淘汰回交调用方回收）、`paths.py`（路径单源） |
+| `rvc/runtime/` | `device.py`（设备管理：CUDA 必需、无 CPU 回退）、`graph.py`（CUDA Graph 捕获/重放、图签名、LRU）、`lru.py`（通用 LRU，淘汰回交调用方回收）、`paths.py`（路径单源） |
 | `rvc/dsp/` | `sola.py`（SOLA 时长对齐拼接）、`rms.py`（RMS 音量混合）、`mel.py`（mel 频谱，numpy）、`hz_midi.py`（Hz↔MIDI，torch/numpy 双后端）——纯函数、无 IO 与模型依赖 |
 | `rvc/io/` | `audio_file.py`（ffmpeg 解码加载，`ffmpeg_exe` 显式传参；`locate_ffmpeg` 查找链单源）、`wav_file.py`（WAV 读写/元信息）、`devices.py`（音频设备查询）、`atomic.py`（原子写 + 坏 JSON 备份回退，全仓单源） |
 | `rvc/models/` | `synthesizer.py`（v2 合成器：HuBERT 768 + NSF）、`synthesizer_encoder/decoder/flow.py`、`hubert.py`（特征器加载入口）、`hubert_replica.py`（纯 torch HuBERT 复刻，不依赖 transformers）、`rmvpe/` |
@@ -64,7 +64,7 @@ rank 0   rvc/core                      # 配置 / 常量 / 异常（最底层，
 - **模型缓存的回收点在「淘汰」，不在「加载」**：命中缓存拿到的就是上次那个对象，
   它的图仍然有效；在加载侧 purge 等于每次切回旧模型都重捕获。`LRUCache.set` 把被
   淘汰值回报调用方，由 `InferenceCache` 显式回收（模型清图、提取器 `release()`）。
-  缓存 key 含 `(device, is_half, pth_path, (mtime_ns, size))`：同名 pth 被覆盖后
+  缓存 key 含 `(device, pth_path, (mtime_ns, size))`：同名 pth 被覆盖后
   必须重新加载，否则「换了模型但声音没变」是无声故障。
 - **`load_model` 刻意不清 F0 提取器的 CUDA Graph**：F0 提取器与 pth 无关，图跨重启
   复用安全；换 F0 方法走 `switch_f0_method→release` 自清，换模型走淘汰侧回收，

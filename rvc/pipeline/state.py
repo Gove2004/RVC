@@ -29,7 +29,6 @@ class EngineState:
     model_sr: int | None = None   # 模型原生采样率，load()/init_processing() 时设置
     work_sr: int | None = None    # 工作采样率，setup() 时设置
     device: str = "cuda"
-    is_half: bool = True
     sid: int = 0
 
     # ── work_sr 滚动缓冲区（引擎层）──

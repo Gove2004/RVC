@@ -91,7 +91,7 @@ class TestRealHubertConfigFrames(unittest.TestCase):
             frames = hubert_frame_count(model, n16)
             runner_p_len = 2 * (frames + 1)
             feats = torch.zeros(1, frames, 8)
-            actual = upsample_features(feats, False).shape[1]
+            actual = upsample_features(feats).shape[1]
             self.assertEqual(
                 actual, runner_p_len,
                 f"n16={n16}: upsample 实际 {actual} vs runner 公式 {runner_p_len}")

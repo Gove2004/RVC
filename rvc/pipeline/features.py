@@ -20,7 +20,7 @@ def hubert_forward(model, x: torch.Tensor) -> torch.Tensor:
     return model(x).last_hidden_state
 
 
-def extract_hubert_features(model, input_wav, device: str, is_half: bool) -> torch.Tensor:
+def extract_hubert_features(model, input_wav, device: str) -> torch.Tensor:
     """提取 HuBERT 特征，走 CUDA Graph 加速。
 
     固定形状块不需要 padding mask：attention_mask=None（全 1）即为正确语义。
@@ -31,15 +31,13 @@ def extract_hubert_features(model, input_wav, device: str, is_half: bool) -> tor
         model: HuBERT 模型
         input_wav: 16kHz 音频（1D tensor 或 numpy）
         device: 目标设备
-        is_half: 是否使用 FP16
 
     Returns:
         HuBERT 特征 (1, T, 768)，50fps
     """
     if not torch.is_tensor(input_wav):
         input_wav = torch.from_numpy(input_wav)
-    feats = input_wav.to(device)
-    feats = feats.half() if is_half else feats.float()
+    feats = input_wav.to(device).half()
     feats = feats.view(1, -1)
 
     # hubert_forward 是共享函数（训练侧直接调用），推理侧用闭包绑定 model 以适配 CUDA Graph
@@ -70,18 +68,13 @@ def hubert_frame_count(hubert_model, n_samples: int) -> int:
     return length
 
 
-def upsample_features(
-    feats: torch.Tensor,
-    is_half: bool,
-) -> torch.Tensor:
+def upsample_features(feats: torch.Tensor) -> torch.Tensor:
     """特征上采样：50fps → 100fps（最近邻插值，与上游一致）。
 
-    末帧 padding（重复最后一帧）在此处做。
-    返回完整的 upsample 后特征，长度由调用方决定怎么用。
+    末帧 padding（重复最后一帧）在此处做。输出恒为 fp16（合成器权重是 fp16）。
 
     Args:
         feats: HuBERT 特征 (B, T, C)，50fps
-        is_half: 是否输出 half precision
 
     Returns:
         上采样后的特征 (B, T_100fps, C)，100fps
@@ -91,5 +84,4 @@ def upsample_features(
     # 最近邻 ×2 = 每帧连续重复两次，与 F.interpolate(nearest) 比特级一致，省两次 permute
     feats = feats.repeat_interleave(2, dim=1)
 
-    feats = feats.half() if is_half else feats.float()
-    return feats
+    return feats.half()

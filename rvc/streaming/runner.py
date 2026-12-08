@@ -46,7 +46,7 @@ class InferenceRunner:
         self.pipeline = pipeline
         self.runtime_params = runtime_params
 
-        # 共享 EngineState（pipeline 创建并持有，device/is_half 已在 pipeline 构造时设置）
+        # 共享 EngineState（pipeline 创建并持有，device 已在 pipeline 构造时设置）
         self.state = pipeline.state
 
         # 单块上下文（复用实例，每块 reset()）
@@ -163,7 +163,7 @@ class InferenceRunner:
                 f"缓冲几何与 HuBERT 帧数不匹配：p_len={p_len} < skip_head+return_length={need}"
                 f"（extra={state.extra_samples}, return_length={state.return_length}）"
             )
-        dtype = torch.float16 if state.is_half else torch.float32
+        dtype = torch.float16
         state.noise_z = torch.randn(
             1, state.synthesizer.inter_channels, length,
             device=state.device, dtype=dtype)

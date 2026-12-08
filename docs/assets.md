@@ -23,12 +23,13 @@
   `final_proj` 不参与 v2 路径（上游 v1 用第 9 层 + final_proj）；层选择是上游设计。
 - 合成器模型：`assets/models/songyue/`（如 `xd80+ay20.pth`）。**现役用哪个以
   `assets/configs/save_state.json` 为准，文档不存值。**
-- **HuBERT 权重三变体都是 fp16 存盘**。推理侧 `rvc/runtime/device.py` 把 `is_half`
-  硬编码 `True`、模型总是 `.to(float16)`，所以 **fp32 存盘只是假的精度**：加载瞬间降下来，
+- **HuBERT 权重三变体都是 fp16 存盘**。推理侧没有精度开关（`is_half` 已删除），
+  模型加载后一律 `.half()`，所以 **fp32 存盘只是假的精度**：加载瞬间降下来，
   白占一倍磁盘和 `torch.load` 期间宿主内存。`chinese` 的 fp16 权重经张量级与
   端到端特征级两道逐位相等复核（与原 fp32 存盘等价）。
-  - 判据：**任何"用 fp32 权重换精度"的想法在项目里都无效**——`is_half=False` 路径读回
-    dtype 虽是 float32，低 13 位全零占比 1.0000（fp16 值零填充），不存在真实 fp32 精度。
+  - 判据：**任何"用 fp32 权重换精度"的想法在项目里都无效**——fp16 权重按 fp32 跑，
+    读回的 dtype 虽是 float32，低 13 位全零占比 1.0000（fp16 值零填充），
+    不存在真实 fp32 精度。
   - HuBERT 纯 torch 复刻 `rvc/models/hubert_replica.py`（模块命名对齐 transformers 故
     权重直装）：三变体 × fp16/fp32 与 transformers 逐位等价（max|Δ|=0），图捕获 replay
     一致。由此消除 `from transformers import HubertModel` 导入开销（2026-11-26 实测，

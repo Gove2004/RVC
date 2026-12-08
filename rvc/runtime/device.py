@@ -60,7 +60,6 @@ class RuntimeDeviceConfig:
         return cls._instance
 
     def _init(self, device_index: int) -> None:
-        self.is_half = True
         self.gpu_name = None
         self._init_device(device_index)
 

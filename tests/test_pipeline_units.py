@@ -133,7 +133,7 @@ class TestModelSessionsCache(unittest.TestCase):
         from rvc.pipeline.cache import InferenceCache
         from rvc.pipeline.sessions import ModelSessions
 
-        self.sessions = ModelSessions("cpu", True, InferenceCache())
+        self.sessions = ModelSessions("cpu", InferenceCache())
         self._patchers = _patched_load()
         started = [p.start() for p in self._patchers]
         self.addCleanup(lambda: [p.stop() for p in self._patchers])
@@ -188,7 +188,7 @@ class TestModelFileIdentity(unittest.TestCase):
         from rvc.pipeline.cache import InferenceCache
         from rvc.pipeline.sessions import ModelSessions
 
-        self.sessions = ModelSessions("cpu", True, InferenceCache())
+        self.sessions = ModelSessions("cpu", InferenceCache())
         self._patchers = _patched_load()
         started = [p.start() for p in self._patchers]
         self.addCleanup(lambda: [p.stop() for p in self._patchers])
@@ -343,7 +343,7 @@ class TestFormantRestartSemantics(unittest.TestCase):
         params = InferenceParams()
         params.voice.formant = formant
         pipeline = mock.Mock()
-        pipeline.state = EngineState(device="cpu", is_half=False)
+        pipeline.state = EngineState(device="cpu")
         # 确定性场预生成需要真实形状来源：给最小可用的假模型
         pipeline.state.synthesizer = SimpleNamespace(
             inter_channels=8, dec=SimpleNamespace(upp=4))
@@ -403,7 +403,7 @@ class TestFormantDoesNotShiftPitch(unittest.TestCase):
         from rvc.pipeline.state import EngineState
 
         pipe = InferencePipeline.__new__(InferencePipeline)
-        pipe.state = EngineState(device="cpu", is_half=False)
+        pipe.state = EngineState(device="cpu")
         pipe.state.return_length = 31
         pipe.state.formant_ratio = ratio
         pipe.ctx = InferenceContext()
