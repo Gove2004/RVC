@@ -37,6 +37,7 @@
 | 中值滤波不清掉清音帧 | `test_pitch_map.py::TestMedianFilterF0` | [realtime-pipeline.md](realtime-pipeline.md) |
 | F0 两个输出两条规则 | `test_pitch_map.py::TestPostprocessTwoOutputs`、`TestInterpolateUnvoiced` | [realtime-pipeline.md](realtime-pipeline.md) |
 | formant 取整/预捕获覆盖 | `test_pipeline_units.py::TestFormantPrewarmCoverage`、`test_streaming_buffers.py` | [realtime-pipeline.md](realtime-pipeline.md) |
+| 消费窗不超出特征帧数 | `test_streaming_buffers.py::TestWindowFitsInFeatureFrames` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 加载中可切原声 | `test_gui_smoke.py::TestModeToggleLoadingState`、`TestPassthroughDuringLoading` | [gui.md](gui.md) |
 | GradScaler 初始倍率 | `test_train_pipeline_contracts.py::TestGradScalerInitScale` | [training.md](training.md) |
 | 续训 lr 不多衰减 | `test_train_pipeline_contracts.py::TestLrScheduleAcrossResume` | [training.md](training.md) |

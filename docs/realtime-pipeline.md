@@ -29,17 +29,26 @@
 16k 缓冲窗 = extra + crossfade + sola_search + block；work 缓冲**不含 extra 段**
 （无消费者，a1d3e03 去掉后每块少搬 95.8%）。
 
-**三条恒等关系**（2026-11-23 实测验证；任何一条不成立就说明某个量的推导漏了项）。
-示例几何（非存档值记录）sr=40000 / block=0.05 / crossfade=0.10 / extra=2.5 下：
+**两条恒等式 + 一条不等式**（2026-11-23 实测，2026-12-07 全网格复核）。
+示例几何 sr=40000 / block=0.05 / crossfade=0.10 / extra=2.5：
 zc=400、block=2000、crossfade=4000、sola_buffer=4000、search=400、extra=100000、
 skip_head=250、return_length=16：
 
-1. `return_length × zc == crossfade + block + search`（16×400 = 6400）——合成器输出
-   样本数**恰好**等于 SOLA 需要的 `block+buffer+search`，多一帧少一帧都会让
-   `apply_sola` 的长度断言失败（该断言是**紧的**，必要而非防御性冗余）。
-2. `skip_head × zc == extra_samples`（250×400 = 100000）。
-3. `skip_head + return_length == p_len`（250+16 = 266）——合成器取 16k 缓冲**最末尾**
-   return_length 帧，与 F0/特征的尾部对齐一致。
+1. `return_length × zc == block + sola_buffer + search`（16×400 = 6400）——恒等式。
+   合成器输出样本数**恰好**等于 SOLA 需要的 `block+buffer+search`，多一帧少一帧都会
+   让 `apply_sola` 的长度断言失败（该断言是**紧的**）。
+2. `skip_head × zc == extra_samples`（250×400 = 100000）——恒等式。
+3. `p_len = 2 × (HuBERT 帧数 + 1)`，且 **`p_len >= skip_head + return_length`**——
+   是**不等式**，不是恒等式。实测 320 组参数（sr 32k~96k × block 0.02~0.2 ×
+   crossfade 0.02~0.2 × extra 0.3~2.5）：`p_len - 需求` ∈ {0, 1, 10, 11}，从不为负。
+   两个来源：
+   - HuBERT 帧数 × 20ms 与缓冲长度不整除时差 0~1 帧（`p_len` 是
+     `2×(T+1)`，`T` 按卷积栈算）；
+   - crossfade > 100ms 时 16k 缓冲按**原始 crossfade** 预留、合成窗按
+     `sola_buffer` 上限（100ms）算，于是缓冲比消费区多出
+     `(crossfade - 100ms)/zc` 帧——多出的部分只作右侧上下文，代价是链路延迟变大。
+   消费区必须落在 `p_len` 内（`_init_deterministic_fields` 有断言），多出的帧是
+   合法上下文，不要试图"对齐掉"。
 
 另两条不变量：
 

@@ -96,6 +96,38 @@ class TestFormantFrameRange(unittest.TestCase):
         self.assertGreaterEqual(formant_frame_range(1, FORMANT_MIN, FORMANT_MAX).start, 1)
 
 
+class TestWindowFitsInFeatureFrames(unittest.TestCase):
+    """消费窗必须落在 HuBERT 上采样帧数内：p_len >= skip_head + return_length。
+
+    `p_len = 2×(HuBERT 帧数+1)`，与缓冲时长不整除时会比需求多 0~1 帧
+    （crossfade>100ms 时更多，因为 16k 缓冲按原始 crossfade 预留、合成窗按
+    sola_buffer 上限算）。多出来是合法上下文，**少**则消费窗被截断。
+    """
+
+    class _Cfg:
+        conv_kernel = [10, 3, 3, 3, 3, 2, 2]
+        conv_stride = [5, 2, 2, 2, 2, 2, 2]
+
+    class _Hub:
+        config = None
+
+    def test_never_negative_over_grid(self):
+        from rvc.pipeline.features import hubert_frame_count
+
+        hub = self._Hub()
+        hub.config = self._Cfg()
+        for sr in (32000, 40000, 44100, 48000):
+            for block in (0.02, 0.05, 0.10, 0.20):
+                for cross in (0.02, 0.05, 0.10, 0.30):
+                    for extra in (0.3, 1.0, 2.5):
+                        with self.subTest(sr=sr, block=block, cross=cross, extra=extra):
+                            g = buffer_geometry(sr, block, cross, extra)
+                            p_len = 2 * (hubert_frame_count(hub, g.buffer_16k_samples) + 1)
+                            self.assertGreaterEqual(
+                                p_len, g.skip_head + g.return_length,
+                                "消费窗超出特征帧数：会被截断成静默/错位")
+
+
 class _FakeResampler:
     """记录输入长度、返回定长零，替代 work_sr→16k 的 TatResample。"""
 

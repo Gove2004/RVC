@@ -154,6 +154,15 @@ class InferenceRunner:
         # z 场必须与它同形。
         flow_head = max(int(state.skip_head) - FLOW_CONTEXT_COMPENSATION_FRAMES, 0)
         length = p_len - flow_head
+        # 消费区 [skip_head, skip_head+return_length) 必须落在 p_len 内：p_len 是
+        # 2×(HuBERT 帧数+1)，与缓冲时长不整除时会比需求多 0~1 帧（crossfade>
+        # 100ms 时更多），但绝不能少——少了消费窗会被截断成静默/错位。
+        need = int(state.skip_head) + int(state.return_length)
+        if p_len < need:
+            raise RuntimeError(
+                f"缓冲几何与 HuBERT 帧数不匹配：p_len={p_len} < skip_head+return_length={need}"
+                f"（extra={state.extra_samples}, return_length={state.return_length}）"
+            )
         dtype = torch.float16 if state.is_half else torch.float32
         state.noise_z = torch.randn(
             1, state.synthesizer.inter_channels, length,
