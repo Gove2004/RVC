@@ -669,5 +669,57 @@ class TestOfflineOutputPicker(unittest.TestCase):
         self.assertEqual(host.offline_output_btn.path(), "D:/elsewhere/no_ext.wav")
 
 
+class TestThreeColumnRhythm(unittest.TestCase):
+    """四个表单页签必须是同一套三列版式（标签 | 控件 | 尾部）。
+
+    行的内部比例属于易碎细节，不在这里断言；但「三列 + 尾部定宽」是跨页签的
+    公共契约：任何页签退回手写列 stretch，切换页面时控件右边界就会跳一下。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.host, cls.pages = _build_all_pages()
+
+    def test_form_tabs_use_the_shared_grid(self):
+        from PySide6.QtWidgets import QGridLayout
+
+        from gui.view.widgets import VALUE_WIDTH
+
+        for tab in ("设备", "音色", "参数", "融合"):
+            with self.subTest(tab=tab):
+                g = self.pages[tab].layout()
+                self.assertIsInstance(g, QGridLayout)
+                self.assertEqual(g.columnCount(), 3, f"「{tab}」页签不是三列版式")
+                self.assertEqual(g.columnMinimumWidth(2), VALUE_WIDTH,
+                                 f"「{tab}」页签尾部列宽度与数值标签不一致")
+
+    def test_value_labels_fill_the_tail_column(self):
+        """尾部列的数值标签定宽 80：宽度随文本变化的标签会把整列挤宽。"""
+        from PySide6.QtWidgets import QPushButton
+
+        from gui.view.widgets import VALUE_WIDTH
+
+        for tab in ("设备", "音色", "参数", "融合"):
+            g = self.pages[tab].layout()
+            for i in range(g.count()):
+                w = g.itemAt(i).widget()
+                if w is None or isinstance(w, QPushButton):
+                    continue
+                _row, col, _rspan, cspan = g.getItemPosition(i)
+                if col != 2 or cspan != 1:
+                    continue   # 跨列的整体元素（提示文本）不参与尾部列对齐
+                with self.subTest(tab=tab, widget=type(w).__name__):
+                    self.assertEqual(w.minimumWidth(), VALUE_WIDTH)
+
+    def test_params_first_row_starts_with_the_algorithm_dropdown(self):
+        """首行没有文字标签：下拉框自己就是标题，且占的是标签列。"""
+        from PySide6.QtWidgets import QComboBox
+
+        g = self.pages["参数"].layout()
+        head = g.itemAtPosition(0, 0).widget()
+        self.assertIsInstance(head, QComboBox)
+        self.assertIs(head, self.host.f0_combo)
+
+
 if __name__ == "__main__":
     unittest.main()

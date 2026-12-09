@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 from gui.controller.offline_controller import AUDIO_FILTER, default_output_path
 from gui.styles import ButtonStyles
-from gui.view.widgets import PathPickerButton
+from gui.view.widgets import PathPickerButton, row_label
 
 # 未选输入文件时输出按钮的占位文案
 OUTPUT_PLACEHOLDER = "输出文件（选输入后自动生成）"
@@ -73,7 +73,9 @@ def build_offline_tab(win):
     )
     win.offline_output_btn.pathChanged.connect(lambda p: _on_output_picked(win, p))
 
-    g.addWidget(QLabel("文件"), r, 0)
+    # 文件行是唯一不带尾部列的行：两个路径选择器要分掉全部宽度，
+    # 没有「数值」可放（按钮组与提示文本各自跨满三列）。
+    g.addWidget(row_label("文件"), r, 0)
     g.addWidget(win.offline_input_btn, r, 1)
     g.addWidget(win.offline_output_btn, r, 2)
     r += 1

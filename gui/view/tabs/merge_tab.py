@@ -1,35 +1,32 @@
 """融合 Tab — 模型合并：两个模型按比例融合为一个新模型。
 
+版式（三列：标签 | 控件 | 尾部，见 `gui/view/widgets/grid.py`）：
+    模型       [模型 A] [模型 B]
+    融合比例   [滑条]            百分比
+    输出       [输出名]          [开始]
+
 业务逻辑经 `ModelToolController`，耗时操作在 `ToolRunner` 后台线程执行。
 """
 import re
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QWidget, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QSlider,
-)
+from PySide6.QtWidgets import QLabel, QLineEdit, QMessageBox, QPushButton, QSlider, QWidget
 
 from gui.controller.tool_controller import run_tool_async
 from gui.styles import ButtonStyles, Layout
 from gui.styles.colors import Colors
-from gui.view.widgets import PathPickerButton
+from gui.view.widgets import (
+    VALUE_WIDTH, PathPickerButton, add_row, form_grid, pair, row_label,
+)
 
 
 def build_merge_tab(win) -> QWidget:
     w = QWidget()
-    g = QGridLayout(w)
-    g.setSpacing(6)
-    g.setContentsMargins(8, 8, 8, 8)
-    # 与「音色 / 参数」页签同一套列比例（col0=4 / col1=13 / col2=3），
-    # 三个页签的滑块行因此逐像素对齐。
-    g.setColumnStretch(0, 4)
-    g.setColumnStretch(1, 13)
-    g.setColumnStretch(2, 3)
+    g = form_grid(w)
     r = 0
 
-    # ── 模型 A / 模型 B（并排两个路径按钮，自带文件对话框）──
+    # ── 模型 A / 模型 B（并排在控件列内，等宽）──
     win.merge_a = PathPickerButton(
         win, title="选择模型 A", placeholder="模型 A...",
         base_dir=lambda: win.controller.models_dir,
@@ -40,23 +37,11 @@ def build_merge_tab(win) -> QWidget:
         base_dir=lambda: win.controller.models_dir,
     )
     win.merge_b.pathChanged.connect(lambda _: _update_merge_label(win, win.merge_slider.value()))
-    # A/B 等宽：grid 跨列 span 的 stretch 分配不精确（col2 只有 3 份），
-    # 嵌套 HBox 才能保证两个按钮 1:1
-    ab_row = QWidget()
-    ab_h = QHBoxLayout(ab_row)
-    ab_h.setContentsMargins(0, 0, 0, 0)
-    ab_h.setSpacing(6)
-    ab_h.addWidget(win.merge_a, 1)
-    ab_h.addWidget(win.merge_b, 1)
-    g.addWidget(QLabel("模型"), r, 0)
-    g.addWidget(ab_row, r, 1, 1, 2)
-    r += 1
+    r = add_row(g, r, row_label("模型"), pair(win.merge_a, win.merge_b))
 
     # ── 融合比例（A 的占比；B = 100 - A）──
-    # 版式与「音色 / 参数」页签的滑块行完全一致：标签 | 滑块(col1) | 值(col2)。
-    # 值列必须是定宽标签（同 create_slider_row 的 label_w=80）：定宽后三页签
-    # 列宽一致，滑块拿到相同宽度与左边界；长度随内容变化的裸 QLabel 会以整段
-    # 文本作为 minimumSizeHint，把 col2 挤掉、多余宽度全归滑块。
+    # 比例值必须是定宽标签（同 create_slider_row 的 80px）：宽度随文本变化的裸
+    # QLabel 会以整段文本作为最小宽，把尾部列挤宽、滑块与别的页签对不齐。
     win.merge_slider = QSlider(Qt.Orientation.Horizontal)
     win.merge_slider.setRange(0, 100)
     win.merge_slider.setValue(50)
@@ -64,13 +49,9 @@ def build_merge_tab(win) -> QWidget:
     win.merge_slider.valueChanged.connect(lambda v: _update_merge_label(win, v))
 
     win.merge_label = QLabel()
-    win.merge_label.setFixedWidth(80)
+    win.merge_label.setFixedWidth(VALUE_WIDTH)
     win.merge_label.setAlignment(Qt.AlignCenter)
-
-    g.addWidget(QLabel("融合比例"), r, 0)
-    g.addWidget(win.merge_slider, r, 1)
-    g.addWidget(win.merge_label, r, 2)
-    r += 1
+    r = add_row(g, r, row_label("融合比例"), win.merge_slider, win.merge_label)
 
     # ── 输出模型名（落 assets/models/<名>.pth）+ 开始按钮 ──
     win.merge_name = QLineEdit("merged")
@@ -83,11 +64,7 @@ def build_merge_tab(win) -> QWidget:
     win.btn_merge.setToolTip("按当前比例融合 A 与 B，保存到 assets/models/<名称>.pth")
     win.btn_merge.setStyleSheet(ButtonStyles.primary())
     win.btn_merge.clicked.connect(lambda: _run_merge(win))
-
-    g.addWidget(QLabel("输出"), r, 0)
-    g.addWidget(win.merge_name, r, 1)
-    g.addWidget(win.btn_merge, r, 2)
-    r += 1
+    r = add_row(g, r, row_label("输出"), win.merge_name, win.btn_merge)
 
     # ── 提示文本 ──
     win.merge_status = QLabel("")
