@@ -80,7 +80,7 @@ class VoiceEngine:
         self.model_sr = 0  # 模型原生采样率（load_model / setup 时赋值）
         self.device_sr = 0  # 输入设备的默认采样率（setup 时赋值，供 sr_mode="device" 用）
         # setup 会改写 sd.default.device（实时的输入/输出设备），stop 时恢复。
-        # 不恢复的话，进程内其它 sounddevice 播放（离线页「监听」的 sd.play）
+        # 不恢复的话，进程内其它 sounddevice 播放（工具页「监听」的 sd.play）
         # 会落到实时输出设备、以模型采样率开流——设备不接受即
         # PaErrorCode-9997「Invalid sample rate」。None = 未改写过。
         self._saved_default_device = None

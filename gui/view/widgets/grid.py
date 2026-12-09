@@ -5,7 +5,7 @@
     标签 | 控件 | 值
 
 - **标签列**：定宽四个汉字（`row_label`，不足补齐）。后台异步填充的列表（显卡、
-  音频驱动）不会把它撑宽，六页签的控件列因此从同一条竖线上开始。
+  音频驱动）不会把它撑宽，各页签的控件列因此从同一条竖线上开始。
 - **控件列**：吃掉全部富余宽度，各页签的滑条因此拿到同样宽的行程。
 - **尾部列**：恒定 80px（与 `create_slider_row` 的值标签同宽）。有数值的行放
   数值标签，有按钮的行放按钮（刷新 / 开始），两类行的右边缘逐像素对齐，切页签
@@ -18,6 +18,7 @@ stretch 分配不精确，1:1 会变成 1:0.3。
 
 例外是「模型路径 + 特征器」：特征器不是对等控件，它放尾部列，右边缘与数值标签对齐。
 """
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QWidget,
 )
@@ -26,7 +27,7 @@ from PySide6.QtWidgets import (
 VALUE_WIDTH = 80
 
 # 行标签固定宽度：四个汉字（「推理显卡」量出来的宽）。不足四字的标签用全角空格
-# 补齐，于是六页签的控件列都从同一条竖线上开始，标签字数不同也不会错位。
+# 补齐，于是各页签的控件列都从同一条竖线上开始，标签字数不同也不会错位。
 LABEL_CHARS = 4
 _FILL = "\u3000"   # 全角空格：一个字符正好一个汉字宽
 
@@ -48,16 +49,22 @@ def form_grid(owner: QWidget) -> QGridLayout:
 
 
 def row_label(text: str) -> QLabel:
-    """行标签 — 定宽四个汉字，不足补齐，靠左对齐。
+    """行标签 — 定宽四个汉字，不足补齐，**靠右对齐**。
 
     定宽而不是按自身文字宽：标签列一旦被最长的标签（或参数页的算法下拉框）撑开，
     其余行的控件列左边界就会跟着偏移。补齐空格顺带让纯文本（截图、无障碍读出）
     也是等宽的。
+
+    靠右对齐：标签列恰好等于四字宽时（设备/音色/工具）看不出差别；参数页没有
+    文字标签，首行放的是 90px 的算法下拉框，标签列因此被撑到 90——靠左对齐会让
+    下面四行的标签和各自的滑条之间空出 42px，看着像两列不相关的东西。靠右之后
+    标签紧贴控件列，行还是「标签→控件」一句话。
     """
     padded = text + _FILL * max(0, LABEL_CHARS - len(text))
     lbl = QLabel(padded)
     lbl.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
     lbl.setFixedWidth(lbl.fontMetrics().horizontalAdvance(_FILL * LABEL_CHARS))
+    lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
     return lbl
 
 
@@ -86,8 +93,11 @@ def add_row(g: QGridLayout, r: int, head, control, tail=None, span: int = 1) -> 
 
     `span=2` 让控件吃掉控件列 + 尾部列（一行里两个对等控件、且该行没有数值时用）：
     否则右侧会空出一条与数值标签同宽的空白，看起来像控件没铺满。
+
+    head 按右对齐摆放：标签列恰好等于四字宽时（设备/音色/工具）没有任何位移；
+    参数页的标签列被 90px 的算法下拉框撑宽，靠右才让四行标签紧贴各自的滑条。
     """
-    g.addWidget(head, r, 0)
+    g.addWidget(head, r, 0, Qt.AlignRight | Qt.AlignVCenter)
     if span > 1:
         g.addWidget(control, r, 1, 1, span)
     else:

@@ -21,7 +21,7 @@ class _Win:
 
 
 class _FullHost(QWidget):
-    """六页签共用宿主替身 — 只提供 build_* 期真正读到的属性。
+    """五个页签共用宿主替身 — 只提供 build_* 期真正读到的属性。
 
     与 MainWindow 的差别仅限于「没有引擎/托盘/设备目录」：控件与信号连接全是真的，
     所以能验证版式归属（哪个控件在哪个页签）与绑定表完整性。
@@ -54,13 +54,12 @@ class _FullHost(QWidget):
 
 
 def _build_all_pages():
-    """构建六个页签，返回 (宿主, {页签名: 页容器})。"""
+    """构建五个页签，返回 (宿主, {页签名: 页容器})。"""
     from gui.view.tabs.details_tab import build_details_tab
     from gui.view.tabs.device_tab import build_device_tab
-    from gui.view.tabs.merge_tab import build_merge_tab
-    from gui.view.tabs.offline_tab import build_offline_tab
     from gui.view.tabs.params_tab import build_params_tab
     from gui.view.tabs.timbre_tab import build_timbre_tab
+    from gui.view.tabs.tools_tab import build_tools_tab
 
     host = _FullHost()
     host.model_tools = SimpleNamespace(inspect_model=lambda p: "")
@@ -68,8 +67,7 @@ def _build_all_pages():
         "设备": build_device_tab(host),
         "音色": build_timbre_tab(host),
         "参数": build_params_tab(host),
-        "离线": build_offline_tab(host),
-        "融合": build_merge_tab(host),
+        "工具": build_tools_tab(host),
         "详情": build_details_tab(host),
     }
     host._pages = pages   # 持有引用：页容器被 GC 后子控件随之销毁
@@ -163,7 +161,7 @@ class TestAudioFilterCoversEngineExts(unittest.TestCase):
     def test_no_drift(self):
         from rvc.core.constants import AUDIO_EXTS
 
-        from gui.view.tabs.offline_tab import AUDIO_FILTER
+        from gui.controller.offline_controller import AUDIO_FILTER
         for ext in AUDIO_EXTS:
             self.assertIn(f"*{ext}", AUDIO_FILTER,
                           f"引擎支持 {ext}，但文件对话框选不了它")
@@ -565,8 +563,8 @@ class TestWidgetsLiveOnTheRequestedTab(unittest.TestCase):
     def test_knee_slider_on_timbre_tab(self):
         self._assert_on("音色", "pitch_map_top_slider")
 
-    def test_offline_output_picker_on_offline_tab(self):
-        self._assert_on("离线", "offline_output_btn")
+    def test_offline_output_picker_on_tools_tab(self):
+        self._assert_on("工具", "offline_output_btn")
 
     def test_inspect_view_on_details_tab(self):
         self._assert_on("详情", "inspect_view")
@@ -578,11 +576,11 @@ class TestWidgetsLiveOnTheRequestedTab(unittest.TestCase):
         """进度已改为提示文本：不许再出现 QProgressBar（两个入口会自相矛盾）。"""
         from PySide6.QtWidgets import QProgressBar
 
-        self.assertEqual(self.pages["离线"].findChildren(QProgressBar), [])
+        self.assertEqual(self.pages["工具"].findChildren(QProgressBar), [])
 
 
 class TestOfflineProgressAsText(unittest.TestCase):
-    """离线页没有进度条：状态文案与百分比拼成同一行，且各自独立可更新。
+    """工具页没有进度条：状态文案与百分比拼成同一行，且各自独立可更新。
 
     controller 用 offline_set_status / offline_set_progress 两个入口分别更新，
     所以 view 侧必须分别缓存再合成——否则后到的那个会把先到的擦掉，
@@ -591,7 +589,7 @@ class TestOfflineProgressAsText(unittest.TestCase):
 
     def _host(self):
         from gui.view.host_impl import HostContractMixin
-        from gui.view.tabs.offline_tab import build_offline_tab
+        from gui.view.tabs.tools_tab import build_tools_tab
 
         class _OfflineHost(HostContractMixin, QWidget):
             offline_conversion = _FullHost._Offline()
@@ -603,7 +601,7 @@ class TestOfflineProgressAsText(unittest.TestCase):
                 pass
 
         host = _OfflineHost()
-        host._page = build_offline_tab(host)   # 真实控件：复位路径也要能跑
+        host._page = build_tools_tab(host)   # 真实控件：复位路径也要能跑
         return host
 
     def test_status_and_percent_combine(self):
@@ -641,10 +639,10 @@ class TestOfflineOutputPicker(unittest.TestCase):
     """输出路径选择器：选输入时自动派生，但用户改过之后不再被冲掉。"""
 
     def _host(self):
-        from gui.view.tabs.offline_tab import build_offline_tab
+        from gui.view.tabs.tools_tab import build_tools_tab
 
         host = _FullHost()
-        host._page = build_offline_tab(host)
+        host._page = build_tools_tab(host)
         return host
 
     def test_input_pick_fills_derived_output(self):
@@ -752,7 +750,7 @@ class TestThreeColumnRhythm(unittest.TestCase):
 
         from gui.view.widgets import VALUE_WIDTH
 
-        for tab in ("设备", "音色", "参数", "融合"):
+        for tab in ("设备", "音色", "参数", "工具"):
             with self.subTest(tab=tab):
                 g = self.pages[tab].layout()
                 self.assertIsInstance(g, QGridLayout)
@@ -766,7 +764,7 @@ class TestThreeColumnRhythm(unittest.TestCase):
 
         from gui.view.widgets import VALUE_WIDTH
 
-        for tab in ("设备", "音色", "参数", "融合"):
+        for tab in ("设备", "音色", "参数", "工具"):
             g = self.pages[tab].layout()
             for i in range(g.count()):
                 w = g.itemAt(i).widget()
@@ -786,6 +784,76 @@ class TestThreeColumnRhythm(unittest.TestCase):
         head = g.itemAtPosition(0, 0).widget()
         self.assertIsInstance(head, QComboBox)
         self.assertIs(head, self.host.f0_combo)
+
+
+class TestToolsTab(unittest.TestCase):
+    """离线与融合合并成「工具」一页：五行控件 + 一行共用提示区。
+
+    合并的理由是高度：分两页时每页都只有两三行，还各带一条提示文本，页签容器
+    按最高的那页撑开——合起来反而比一页矮。所以钉住「控件正好五行」，别哪天
+    又拆回去或者悄悄加一行。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.host, cls.pages = _build_all_pages()
+
+    def _grid(self):
+        return self.pages["工具"].layout()
+
+    def test_exactly_five_labelled_rows(self):
+        from PySide6.QtWidgets import QLabel
+
+        g = self._grid()
+        labels = []
+        for r in range(g.rowCount()):
+            item = g.itemAtPosition(r, 0)
+            if item is not None and isinstance(item.widget(), QLabel):
+                labels.append(item.widget().text())
+        self.assertEqual(labels, ["离线文件", "离线操作", "融合模型", "融合比例", "融合输出"])
+
+    def test_both_tools_share_one_status_row(self):
+        """两条提示落在同一行：各占一行会白花 30px 页高。"""
+        item = self._grid().itemAtPosition(5, 0)
+        self.assertIsNotNone(item, "提示区应该在第六行（第 5 行索引）")
+        box = item.widget()
+        self.assertTrue(box.isAncestorOf(self.host.offline_status))
+        self.assertTrue(box.isAncestorOf(self.host.merge_status))
+
+    def test_merge_status_hidden_until_used(self):
+        """融合提示默认收起：常驻空标签会白占一条高度。"""
+        from gui.view.tabs.tools_tab import _set_merge_status
+
+        self.assertTrue(self.host.merge_status.isHidden())
+        _set_merge_status(self.host, "融合中...")
+        self.assertFalse(self.host.merge_status.isHidden())
+        _set_merge_status(self.host, "")
+        self.assertTrue(self.host.merge_status.isHidden())
+
+
+class TestTabSet(unittest.TestCase):
+    """主窗口的页签集合与顺序。
+
+    造不了真窗口（PortAudio 会挂），所以按源码里的 `addTab` 字面量核对：
+    页签增删改是「一眼能看出」的改动，但少一个页签不会有任何运行时报错，
+    只会表现为「某个功能找不到入口」。
+    """
+
+    def test_tabs_in_order(self):
+        import ast
+        from pathlib import Path
+
+        src = (Path(__file__).resolve().parents[1] / "gui/view/window.py").read_text(
+            encoding="utf-8")
+        names = [
+            node.args[1].value
+            for node in ast.walk(ast.parse(src))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "addTab" and len(node.args) == 2
+            and isinstance(node.args[1], ast.Constant)
+            and isinstance(node.args[1].value, str)
+        ]
+        self.assertEqual(names, ["设备", "音色", "参数", "工具", "详情"])
 
 
 class TestCompactWindow(unittest.TestCase):
@@ -859,7 +927,7 @@ class TestCompactWindow(unittest.TestCase):
 class TestRowAlignmentDetails(unittest.TestCase):
     """行内对齐的几条硬约束——它们只能靠「量」来保证，肉眼很难发现偏一两像素。
 
-    - 所有行标签定宽四个汉字（不足补全角空格），六页签的控件列从同一条竖线开始
+    - 所有行标签定宽四个汉字（不足补全角空格），五个页签的控件列从同一条竖线开始
     - 「一对并排控件 + 没有数值」的行必须跨到尾部列，否则右侧留一条空白
     - 音色页的路径按钮占控件列、特征器占尾部列（与四行滑条/数值对齐）
     - 参数页首行的算法下拉框宽度贴合文字，不撑满标签列
@@ -880,7 +948,7 @@ class TestRowAlignmentDetails(unittest.TestCase):
             for i in range(g.count()):
                 _r, col, _rs, _cs = g.getItemPosition(i)
                 w = g.itemAt(i).widget()
-                # 空文本的 QLabel 是跨列放的提示区（离线页状态行），不是行标签
+                # 空文本的 QLabel 是跨列放的提示区（工具页状态行），不是行标签
                 if col == 0 and isinstance(w, QLabel) and w.text():
                     widths.add(w.width())
                     self.assertEqual(len(w.text()), 4,
@@ -888,11 +956,11 @@ class TestRowAlignmentDetails(unittest.TestCase):
         self.assertEqual(len(widths), 1, f"标签列宽度不统一：{widths}")
 
     def test_side_by_side_rows_span_the_tail_column(self):
-        """设备的两组设备行、融合的 A/B 行：控件要吃满控件列 + 尾部列。"""
+        """设备的两组设备行、工具的 A/B 行：控件要吃满控件列 + 尾部列。"""
         from PySide6.QtWidgets import QWidget
 
         cases = (("设备", self.host.input_combo), ("设备", self.host.output_combo),
-                 ("融合", self.host.merge_a))
+                 ("工具", self.host.merge_a))
         for tab, child in cases:
             g = self.pages[tab].layout()
             row = None

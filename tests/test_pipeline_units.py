@@ -1,6 +1,6 @@
 """管线单元契约 — 三处「静默算错」的回归锁定。
 
-- engine.load_model 快路径必须同时比对 pth 与 hubert 变体（否则离线页选了 base
+- engine.load_model 快路径必须同时比对 pth 与 hubert 变体（否则工具页选了 base
   却沿用 chinese 特征器，音色发闷且无告警）
 - 模型缓存 key 必须含文件身份（同名 pth 覆盖后要重新加载）
 - formant 重采样核缓存的键必须含两侧频率（upp_res 可在不同 sr 下撞出同值）
@@ -42,7 +42,7 @@ class TestLoadModelFastPath(unittest.TestCase):
             ctor.assert_not_called()
 
     def test_same_pth_different_variant_reloads(self):
-        """实时页用 chinese 加载后，离线页切 base 必须真的重新加载。"""
+        """实时页用 chinese 加载后，工具页切 base 必须真的重新加载。"""
         pipeline = mock.Mock(model_sr=40000, hubert_variant="chinese")
         engine = _bare_engine(pipeline, "m.pth")
         with mock.patch("rvc.pipeline.pipeline.InferencePipeline") as ctor, \

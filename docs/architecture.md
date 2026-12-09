@@ -50,7 +50,7 @@ rank 0   rvc/core                      # 配置 / 常量 / 异常（最底层，
 | `rvc/streaming/` | `engine.py`（`VoiceEngine` 门面，实时/离线共用）、`runner.py`（推理循环五阶段）、`stream.py`（音频流）、`output.py`（主输出 + 副输出块队列 `Out2Queue`）、`effects.py`（RMS 响度混合 / SOLA）、`passthrough.py`（原声直通，不经模型）、`offline.py`（离线读/pad 切块/写，纯步骤可单测）、`buffers.py`（缓冲几何单源） |
 | `rvc/train/` | `trainer.py`、`preprocess.py`、`extract_f0.py`/`extract_feature.py`、`checkpoint.py`、`losses.py`、`dataset.py`（三级缓存 + 分桶采样 + collate）、`mel_processing.py`、`atomic_save.py` |
 | `rvc/train/cli/` | `run.py`（编排）、`envcheck.py`（体检）、`wizard.py`、`defaults.py`（存档）、`steps.py`、`logger.py`、`prompts.py` |
-| `gui/` | `view/`（window.py 装配、lifecycle.py 生命周期、host_impl.py 契约实现、tabs/ 六页签：设备/音色/参数/离线/融合/详情）、`controller/`（引擎/设备目录/离线转换/模型工具/回收站）、`state/`（参数绑定）、`configs/`、`styles/` |
+| `gui/` | `view/`（window.py 装配、lifecycle.py 生命周期、host_impl.py 契约实现、tabs/ 五页签：设备/音色/参数/工具/详情）、`controller/`（引擎/设备目录/离线转换/模型工具/回收站）、`state/`（参数绑定）、`configs/`、`styles/` |
 | `tests/` | stdlib unittest，见 [testing.md](testing.md) |
 | `tools/` | 离线调试小工具，不参与构建、不被任何代码 import；跟踪状态见 [assets.md](assets.md) |
 

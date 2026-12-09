@@ -90,7 +90,7 @@ class InferWindowHost(Protocol):
     refresh_btn: "QPushButton"
     gpu_refresh_btn: "QPushButton"
 
-    # ── 融合控件（merge_tab）──
+    # ── 融合控件（tools_tab）──
     merge_a: "PathPickerButton"
     merge_b: "PathPickerButton"
     merge_slider: "QSlider"
@@ -102,7 +102,7 @@ class InferWindowHost(Protocol):
     # ── 详情控件（details_tab）──
     inspect_view: "ClickableTextView"
 
-    # ── 离线控件（offline_tab）──
+    # ── 离线控件（tools_tab）──
     offline_input_btn: "PathPickerButton"
     offline_output_btn: "PathPickerButton"
     offline_button: "QPushButton"

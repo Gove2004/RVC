@@ -38,9 +38,7 @@ from gui.view.tabs.timbre_tab import build_timbre_tab
 
 from gui.view.tabs.params_tab import build_params_tab
 
-from gui.view.tabs.offline_tab import build_offline_tab
-
-from gui.view.tabs.merge_tab import build_merge_tab
+from gui.view.tabs.tools_tab import build_tools_tab
 
 from gui.view.tabs.details_tab import build_details_tab
 
@@ -116,7 +114,7 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         self._timer = QTimer()
         self._timer.setInterval(_TELEMETRY_INTERVAL_MS)
         self._timer.timeout.connect(self._update_timer)
-        # 管理器先于 UI 创建：offline_tab 构建时会连接 offline_conversion 的信号
+        # 管理器先于 UI 创建：tools_tab 构建时会连接 offline_conversion 的信号
         self.offline_conversion = OfflineConversion(self)
         self._build_ui()
         self._connect_all_param_signals()
@@ -177,8 +175,7 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         tabs.addTab(build_device_tab(self), "设备")
         tabs.addTab(build_timbre_tab(self), "音色")
         tabs.addTab(build_params_tab(self), "参数")
-        tabs.addTab(build_offline_tab(self), "离线")
-        tabs.addTab(build_merge_tab(self), "融合")
+        tabs.addTab(build_tools_tab(self), "工具")
         tabs.addTab(build_details_tab(self), "详情")
         root.addWidget(tabs)
 
