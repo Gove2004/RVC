@@ -669,6 +669,70 @@ class TestOfflineOutputPicker(unittest.TestCase):
         self.assertEqual(host.offline_output_btn.path(), "D:/elsewhere/no_ext.wav")
 
 
+class TestDeviceComboWidth(unittest.TestCase):
+    """设备下拉框的最小宽度不许跟着条目文字走。
+
+    QComboBox 默认按最长条目算 minimumSizeHint，而设备名天生很长（「麦克风阵列
+    (Intel® Smart Sound Technology)」这类）。设备页又把两个下拉框并排放在同一行，
+    两个文字宽相加就是页签的最小宽度——实测把窗口顶到 950px 以上，真实设备名更长
+    时更宽，表现为「窗口莫名很宽、右边一大片空白」。
+
+    所以钉住：塞进超长条目后页签最小宽度不变（宽度策略见 widgets/combos.py）。
+    """
+
+    def _host(self):
+        from types import SimpleNamespace
+
+        from gui.view.tabs.device_tab import build_device_tab
+
+        class _DWin(QWidget):
+            runtime_params = InferenceParams()
+            controller = SimpleNamespace(volume_range=(0.0, 2.5))
+
+            def _ha_changed(self, *_a):
+                pass
+
+        win = _DWin()
+        win._page = build_device_tab(win)
+        return win
+
+    def test_long_device_names_do_not_widen_the_tab(self):
+        win = self._host()
+        before = win._page.minimumSizeHint().width()
+        long_name = "麦克风阵列 (Intel® Smart Sound Technology for Digital Microphones)"
+        for combo in (win.gpu_combo, win.hostapi_combo, win.input_combo,
+                      win.sr_combo, win.output_combo, win.output2_combo):
+            combo.addItem(long_name)
+        after = win._page.minimumSizeHint().width()
+        self.assertLessEqual(after, before + 8,
+                             f"设备名把页签最小宽度顶宽了：{before} → {after}")
+
+
+class TestBindingsPathsExist(unittest.TestCase):
+    """BINDINGS 里的参数路径必须能落到 `InferenceParams` 的真实字段上。
+
+    `_set_nested` 用的是 `setattr`：路径写错（改名漏改、拼错）不会报错，而是
+    在 dataclass 上**新挂一个属性**——滑条照动、`runtime_params` 永不变，
+    只有听感上「调了没反应」。这里按字段名逐段核对。
+    """
+
+    def test_every_path_resolves(self):
+        from dataclasses import fields
+
+        from gui.state.bindings import BINDINGS
+
+        params = InferenceParams()
+        for path, _widget, _kind in BINDINGS:
+            parts = path.split(".")
+            obj = params
+            for part in parts[:-1]:
+                self.assertTrue(hasattr(obj, part),
+                                f"绑定路径 {path} 里的 {part} 不存在")
+                obj = getattr(obj, part)
+            self.assertIn(parts[-1], {f.name for f in fields(obj)},
+                          f"绑定路径 {path} 不是 {type(obj).__name__} 的真实字段")
+
+
 class TestThreeColumnRhythm(unittest.TestCase):
     """四个表单页签必须是同一套三列版式（标签 | 控件 | 尾部）。
 

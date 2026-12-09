@@ -16,7 +16,9 @@
 from PySide6.QtWidgets import QComboBox, QPushButton, QSizePolicy, QWidget
 
 from gui.styles import ButtonStyles
-from gui.view.widgets import add_row, create_slider_row, form_grid, pair, row_label
+from gui.view.widgets import (
+    add_row, create_slider_row, elide_contents, form_grid, pair, row_label,
+)
 
 
 def _refresh_button() -> QPushButton:
@@ -39,7 +41,7 @@ def build_device_tab(win):
     # ── 推理显卡（多卡机器选卡）──
     # 列表在引擎预热线程里探测后回填（torch 晚加载，见 window._populate_gpu_combo）；
     # 此处的占位项保证控件无条件存在，避免契约里出现「有时有有时无」的属性。
-    win.gpu_combo = QComboBox()
+    win.gpu_combo = elide_contents(QComboBox())
     win.gpu_combo.addItem("GPU 0")
     win.gpu_combo.setToolTip(
         "推理使用的 NVIDIA GPU（多卡机器）。\n"
@@ -50,7 +52,7 @@ def build_device_tab(win):
     r = add_row(g, r, row_label("推理显卡"), win.gpu_combo, win.gpu_refresh_btn)
 
     # ── 音频驱动（刷新按钮由 window 在 device_catalog 就绪后连信号）──
-    win.hostapi_combo = QComboBox()
+    win.hostapi_combo = elide_contents(QComboBox())
     win.hostapi_combo.currentTextChanged.connect(win._ha_changed)
     win.refresh_btn = _refresh_button()
     r = add_row(g, r, row_label("音频驱动"), win.hostapi_combo, win.refresh_btn)
@@ -59,9 +61,9 @@ def build_device_tab(win):
     # 采样率与麦克风同排：它只影响输入流的取样口径，和下面的输出设备无关。
     # userData 存语义值（model/device），项文案启动后由 lifecycle 回写成带真实
     # 采样率的文本（「模型 40000」/「设备 48000」）；收集/回填都按 userData。
-    win.input_combo = QComboBox()
+    win.input_combo = elide_contents(QComboBox())
     win.input_combo.setToolTip("麦克风（输入设备）")
-    win.sr_combo = QComboBox()
+    win.sr_combo = elide_contents(QComboBox())
     win.sr_combo.addItem("模型", "model")
     win.sr_combo.addItem("设备", "device")
     win.sr_combo.setMinimumHeight(28)
@@ -69,9 +71,9 @@ def build_device_tab(win):
     r = add_row(g, r, row_label("输入设备"), pair(win.input_combo, win.sr_combo))
 
     # ── 输出设备（主输出 + 副输出，等宽）──
-    win.output_combo = QComboBox()
+    win.output_combo = elide_contents(QComboBox())
     win.output_combo.setToolTip("主输出设备（变声结果送这里）")
-    win.output2_combo = QComboBox()
+    win.output2_combo = elide_contents(QComboBox())
     win.output2_combo.setToolTip("副输出设备（可选；首项「不使用」= 只走主输出）")
     r = add_row(g, r, row_label("输出设备"), pair(win.output_combo, win.output2_combo))
 

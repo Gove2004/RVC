@@ -90,7 +90,10 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("RVC")
-        self.resize(200, 150)
+        # 初始尺寸：页签的最小宽度约 470（设备页两个下拉框并排），这里给一个既
+        # 不挤压滑条、也不留大片空白的初值。不要给 200 这种会被布局最小宽直接
+        # 顶掉的数——那样窗口尺寸完全由最小尺寸决定，页签里再加宽控件就整体变宽。
+        self.resize(560, 400)
         self.controller = InferController(on_runtime_error=self._on_runtime_error)
         self.runtime_params = self.controller.runtime_params
         self.runtime_error.connect(self._handle_runtime_error)
