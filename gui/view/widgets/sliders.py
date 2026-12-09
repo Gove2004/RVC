@@ -44,6 +44,20 @@ class DoubleSlider(QSlider):
     def _fmt(self, v: float) -> str:
         return f"{v:{self._label_fmt}}{self._label_unit}"
 
+    def set_range(self, min_val: float, max_val: float) -> None:
+        """改量程（物理值），内部整数编码按 step 重算。
+
+        不要直接用 QSlider.setMaximum/setMinimum：那两个接口吃的是内部编码值，
+        传物理值会把量程缩小 step 倍（720 变成 720 个 step 宽）。当前值若落到
+        新量程外会被 Qt 钳回来，并触发 valueChanged。
+        """
+        self._int_min = round(min_val / self._step)
+        self._int_max = round(max_val / self._step)
+        # 先改上限再改下限：Qt 在 max < min 时会反过来抬/压另一侧，
+        # 这个顺序让最终区间正好是 [_int_min, _int_max]
+        super().setMaximum(self._int_max)
+        super().setMinimum(self._int_min)
+
     def update_label(self) -> None:
         """刷新值标签：拖动经 valueChanged 自动触发；程序化 setValue 不触发
         valueChanged 时（如控件未显示）由调用方手动调用。"""
@@ -93,7 +107,9 @@ class RangeSlider(QWidget):
         self._unit = unit
         self._dragging: str | None = None  # 'low' or 'high'
         self.setFixedHeight(Layout.SLIDER_HEIGHT)
-        self.setMinimumWidth(180)
+        # 不再锁 180：那会成为整个页签的最小宽度地板，窗口压不到窄屏能用的尺寸。
+        # 100 仍够拖出可辨的档位，窗口拉宽后行程照常变长。
+        self.setMinimumWidth(100)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._update_tooltip()
 

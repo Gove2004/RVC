@@ -17,18 +17,16 @@ import torch
 
 from rvc.dsp.hz_midi import hz_to_midi, midi_to_hz
 from rvc.pipeline.pitch.postprocess import (
-    PITCH_MAP_TAIL_ROOM_HZ,
+    PITCH_MAP_TOP_HZ,
     apply_pitch_map,
     interpolate_unvoiced,
-    knee_hz_to_semitones,
     median_filter_f0,
 )
 
 
-def _tail_top(dst_max, knee_hz=PITCH_MAP_TAIL_ROOM_HZ):
-    """主体段顶端（src_max 的映射值）——dst_max 往下让出 knee_hz。"""
-    return float(midi_to_hz(
-        hz_to_midi(torch.tensor(dst_max)) - knee_hz_to_semitones(knee_hz, dst_max)))
+def _tail_top(dst_max, top_hz=PITCH_MAP_TOP_HZ):
+    """主体段顶端（src_max 的映射值）——拐点是绝对频率，只受 dst_max 封顶。"""
+    return float(min(top_hz, dst_max))
 
 
 class TestPitchMap(unittest.TestCase):
@@ -70,10 +68,9 @@ class TestPitchMap(unittest.TestCase):
         out = apply_pitch_map(f0, 40.0, 640.0, 120.0, 720.0)
         dist_in = 12.0
         dist_out = math.log2(float(out[1]) / float(out[0])) * 12
-        k = ((float(hz_to_midi(torch.tensor(720.0)))
-              - knee_hz_to_semitones(PITCH_MAP_TAIL_ROOM_HZ, 720.0))
-             - float(hz_to_midi(torch.tensor(120.0)))) / (
-            float(hz_to_midi(torch.tensor(640.0))) - float(hz_to_midi(torch.tensor(40.0))))
+        k = ((float(hz_to_midi(torch.tensor(PITCH_MAP_TOP_HZ)))
+              - float(hz_to_midi(torch.tensor(120.0)))) / (
+            float(hz_to_midi(torch.tensor(640.0))) - float(hz_to_midi(torch.tensor(40.0)))))
         self.assertAlmostEqual(dist_out, dist_in * k, places=3)
 
     def test_below_src_min_becomes_unvoiced(self):
@@ -99,8 +96,8 @@ class TestPitchMap(unittest.TestCase):
         import numpy as np
 
         values = [0.0, 30.0, 40.0, 300.0, 640.0, 700.0, 900.0, 2000.0]
-        # 两条分支都要对：拐点 > 0 走指数饱和，拐点 0 走硬钳制
-        for knee in (PITCH_MAP_TAIL_ROOM_HZ, 0.0, 120.0):
+        # 两条分支都要对：拐点在下方走指数饱和，拐点顶到 dst_max 走硬钳制
+        for knee in (PITCH_MAP_TOP_HZ, 720.0, 500.0):
             with self.subTest(knee=knee):
                 args = (40.0, 640.0, 120.0, 720.0, knee)
                 got_t = apply_pitch_map(torch.tensor(values), *args).numpy()
@@ -139,14 +136,14 @@ class TestPitchMap(unittest.TestCase):
 
 
 class TestPitchMapKnee(unittest.TestCase):
-    """拐点（上尾余量，单位 Hz）可调：默认值复现常量行为，0 退化成硬钳制。
+    """拐点 = 主体线性段的最高音高（绝对值，Hz）。
 
-    这个旋钮同时改两件事——主体段顶端停在 dst_max 以下多少、上尾要多长跨度
-    才逼近 dst_max——所以两个量必须一起验证，只测其中一个会让「拐点调了但
-    斜率没跟着变」这种半拉子实现通过。
+    它同时改两件事——主体段顶端落在哪个频率、上尾要多长跨度才逼近 dst_max——
+    所以两个量必须一起验证，只测其中一个会让「拐点调了但斜率没跟着变」这种
+    半拉子实现通过。
 
-    单位是 Hz 而不是半音：用户调的是「顶端还留多少赫兹」，所以 60 在 720 上
-    必须正好让到 660，且在别的 dst_max 下让出的 Hz 数不变（换算基准是 dst_max）。
+    取绝对值而不是「离 dst_max 差多少」：用户调的是「我最高能唱到哪」，所以
+    660 在 720 上限下就该正好映射成 660；改 dst_max 不带着它走。
     """
 
     CFG = (40.0, 640.0, 120.0, 720.0)
@@ -155,55 +152,57 @@ class TestPitchMapKnee(unittest.TestCase):
         """不传 knee 与传常量值必须逐位一致（GUI 缺省不改变既有行为）。"""
         f0 = torch.tensor([40.0, 300.0, 640.0, 900.0, 2000.0])
         default = apply_pitch_map(f0, *self.CFG)
-        explicit = apply_pitch_map(f0, *self.CFG, PITCH_MAP_TAIL_ROOM_HZ)
+        explicit = apply_pitch_map(f0, *self.CFG, PITCH_MAP_TOP_HZ)
         self.assertTrue(torch.equal(default, explicit))
 
-    def test_body_top_is_dst_max_minus_knee_hz(self):
-        """拐点按 Hz 生效：60Hz 在 720 上让到 660，40Hz 在 600 上让到 560。"""
-        for dst_max, knee_hz in ((720.0, 60.0), (600.0, 40.0), (900.0, 100.0)):
-            with self.subTest(dst_max=dst_max, knee_hz=knee_hz):
-                out = apply_pitch_map(
-                    torch.tensor([640.0]), 40.0, 640.0, 120.0, dst_max, knee_hz)
-                self.assertAlmostEqual(float(out[0]), dst_max - knee_hz, delta=0.5)
+    def test_body_top_is_knee_hz(self):
+        """拐点就是顶端本身：660 → 660、500 → 500。"""
+        for top_hz in (660.0, 500.0, 700.0):
+            with self.subTest(top_hz=top_hz):
+                out = apply_pitch_map(torch.tensor([640.0]), *self.CFG, top_hz)
+                self.assertAlmostEqual(float(out[0]), top_hz, delta=0.5)
 
-    def test_zero_knee_clamps_above_src_max(self):
-        """拐点 0 = 硬钳制：越过 src_max 后音高不再上升，但仍是浊音。"""
+    def test_top_is_independent_of_dst_max(self):
+        """改 dst_max 不会带着顶端一起走——绝对值语义的关键差别。"""
+        out = apply_pitch_map(torch.tensor([640.0]), 40.0, 640.0, 120.0, 900.0, 660.0)
+        self.assertAlmostEqual(float(out[0]), 660.0, delta=0.5)
+
+    def test_top_at_dst_max_is_hard_clamp(self):
+        """拐点顶到 dst_max：上尾没有渐近空间，退化成硬钳制（仍是浊音）。"""
         f0 = torch.tensor([640.0, 700.0, 900.0, 2000.0])
-        out = apply_pitch_map(f0, *self.CFG, 0.0)
-        self.assertTrue(bool((out > 0).all()), "拐点 0 不许把高端越界转成清音")
-        self.assertTrue(bool((out <= 720.0 + 1e-2).all()))
-        self.assertAlmostEqual(float(out[0]), 720.0, places=2)
-        for v in out[1:]:
+        out = apply_pitch_map(f0, *self.CFG, 720.0)
+        self.assertTrue(bool((out > 0).all()), "拐点到顶不许把高端越界转成清音")
+        for v in out:
             self.assertAlmostEqual(float(v), 720.0, places=2)
 
-    def test_larger_knee_lowers_body_top(self):
-        """拐点越大，主体顶端越低（让出的缓冲更宽），且仍严格单调、不越界。"""
+    def test_above_dst_max_is_hard_clamp(self):
+        """拐点设得比 dst_max 还大：钳到 dst_max，不出 inf/NaN。"""
+        out = apply_pitch_map(torch.tensor([640.0, 2000.0]), *self.CFG, 5000.0)
+        self.assertTrue(bool(torch.isfinite(out).all()))
+        for v in out:
+            self.assertAlmostEqual(float(v), 720.0, places=2)
+
+    def test_lower_knee_lowers_body_top(self):
+        """拐点越低，主体顶端越低，且仍严格单调、不越界。"""
         f0 = torch.tensor([640.0])
         tops = [float(apply_pitch_map(f0, *self.CFG, k)[0])
-                for k in (0.0, 30.0, 60.0, 120.0)]
+                for k in (720.0, 660.0, 500.0, 300.0)]
         self.assertEqual(tops, sorted(tops, reverse=True), f"顶端没随拐点下降：{tops}")
-        self.assertGreater(tops[0], tops[-1])
         for top in tops:
             self.assertLessEqual(top, 720.0 + 1e-2)
 
-    def test_knee_beyond_dst_max_stays_finite(self):
-        """拐点设得比 dst_max 还大：先钳到 dst_max 的 90%，再被「余量不超过目标
-        音域 25%」兜住——结果是有限值，不是 inf/NaN，也不会退到 dst_min 附近。"""
-        out = apply_pitch_map(torch.tensor([640.0, 2000.0]), *self.CFG, 5000.0)
+    def test_knee_below_dst_min_stays_finite(self):
+        """拐点低到几乎没有主体段：余量被「目标音域 25%」兜住，不出 inf/NaN。"""
+        out = apply_pitch_map(torch.tensor([640.0, 2000.0]), *self.CFG, 50.0)
         self.assertTrue(bool(torch.isfinite(out).all()))
         self.assertTrue(bool((out > 0).all()))
         self.assertTrue(bool((out <= 720.0 + 1e-2).all()))
         self.assertGreater(float(out[0]), 400.0, "余量没被 25% 上限兜住")
 
-    def test_negative_knee_behaves_like_zero(self):
-        f0 = torch.tensor([640.0, 2000.0])
-        self.assertTrue(torch.equal(apply_pitch_map(f0, *self.CFG, -30.0),
-                                    apply_pitch_map(f0, *self.CFG, 0.0)))
-
     def test_knee_is_capped_on_narrow_dst(self):
         """目标音域过窄时不按传入值让位，否则主体段会被压成负斜率。"""
         f0 = torch.tensor([40.0, 640.0, 2000.0])
-        out = apply_pitch_map(f0, 40.0, 640.0, 120.0, 130.0, 50.0)
+        out = apply_pitch_map(f0, 40.0, 640.0, 120.0, 130.0, 100.0)
         self.assertTrue(bool((out > 0).all()))
         self.assertTrue(bool((out[1] > out[0])),
                         "余量没被收缩，主体段斜率变成 0 或负数")
@@ -329,7 +328,7 @@ class TestPitchMapSnapshot(unittest.TestCase):
         from rvc.pipeline.context import InferenceContext
         ctx = InferenceContext()
         self._reset(ctx, pitch_map_src_min=120.0, pitch_map_src_max=480.0)
-        self.assertEqual(ctx.pitch_map, (120.0, 480.0, 200.0, 800.0, 60.0))
+        self.assertEqual(ctx.pitch_map, (120.0, 480.0, 200.0, 800.0, 660.0))
 
     def test_inverted_keeps_previous_snapshot(self):
         """撕裂成 src_min > src_max 时沿用上一块的一致态。"""
@@ -349,7 +348,7 @@ class TestPitchMapSnapshot(unittest.TestCase):
         self._reset(ctx)
         self._reset(ctx, pitch_map_src_min=900.0, pitch_map_src_max=500.0)   # 撕裂态
         self._reset(ctx, pitch_map_src_min=150.0, pitch_map_src_max=900.0)   # 写完
-        self.assertEqual(ctx.pitch_map, (150.0, 900.0, 200.0, 800.0, 60.0))
+        self.assertEqual(ctx.pitch_map, (150.0, 900.0, 200.0, 800.0, 660.0))
 
 
 class TestCoarseF0MatchesUpstream(unittest.TestCase):

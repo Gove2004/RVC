@@ -54,7 +54,7 @@ class InferenceContext:
         voice = config.voice
         pm = (voice.pitch_map_src_min, voice.pitch_map_src_max,
               voice.pitch_map_dst_min, voice.pitch_map_dst_max,
-              voice.pitch_map_knee_hz)
+              voice.pitch_map_top_hz)
         # 首块没有「上一块」可沿用，无论合法与否都采纳：加载路径已把倒置区间
         # 收敛过（gui.state.bindings._sorted_pair），走到这里就说明配置真的坏了，
         # 应该让人看见而不是静默替换。

@@ -94,19 +94,22 @@ def build_timbre_tab(win: "InferWindowHost"):
     r = add_row(g, r, row_label("模型音域"),
                 win.pitch_map_dst_range, pitch_map_dst_label)
 
-    # ── 拐点（上尾余量，Hz）──
-    # 主体线性段顶端停在模型音域上限以下多少赫兹：0 = 越过原声上限后音高不再
-    # 上升（等于硬钳制），越大过渡越平缓、但整体音高被压得越低。
-    win.pitch_map_knee_slider, pitch_map_knee_label = create_slider_row(
-        0.0, 200.0, 5.0, params.voice.pitch_map_knee_hz, fmt=".0f", unit=" Hz",
+    # ── 拐点（主体段最高音高，绝对值 Hz）──
+    # 量程跟着模型音域走：拐点高于模型上限就没意义（等于硬钳制），低于下限则
+    # 主体段没有宽度。滑条贴着这两个边界，用户不用记 720 这个数。
+    win.pitch_map_top_slider, pitch_map_top_label = create_slider_row(
+        params.voice.pitch_map_dst_min, params.voice.pitch_map_dst_max, 5.0,
+        params.voice.pitch_map_top_hz, fmt=".0f", unit=" Hz",
     )
-    win.pitch_map_knee_slider.setToolTip(
-        "拐点：主体段顶端离模型音域上限还有多少 Hz，这段空间留给高音做饱和过渡。\n"
-        "0 = 到顶就停（音高不再上升，听感接近钳制）；越大越平缓，"
-        "但主体段可用宽度被挤压、整体音高会更低。\n"
-        "例：模型上限 720Hz、拐点 60Hz → 主体段最高 660Hz。")
+    win.pitch_map_top_slider.setToolTip(
+        "拐点：主体线性段的最高音高（绝对值）。再高的帧走指数饱和，"
+        "音高继续上升但被压在模型上限以下，所以输出永远不会超限。\n"
+        "量程跟着上面的模型音域走。贴着上限 = 到顶就停（听感接近钳制）；"
+        "往下调则过渡更平缓，但整体音高会被压低。")
+    win.pitch_map_dst_range.rangeChanged.connect(
+        lambda low, high: win.pitch_map_top_slider.set_range(low, high))
     r = add_row(g, r, row_label("拐点"),
-                win.pitch_map_knee_slider, pitch_map_knee_label)
+                win.pitch_map_top_slider, pitch_map_top_label)
 
     # ── 性别因子（formant）──
     # 量程经 controller 下发（单源 rvc.core.config，View 不直接 import rvc 常量）。

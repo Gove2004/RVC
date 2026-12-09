@@ -69,7 +69,7 @@
         <div class="value" id="slope">-</div>
       </div>
       <div class="stat">
-        <div class="label">主体顶端 = dst_max 让出 60 Hz（拐点）</div>
+        <div class="label">主体顶端 = 拐点 660 Hz</div>
         <div class="value" id="bodyTop">-</div>
       </div>
       <div class="stat">
@@ -149,16 +149,16 @@ function onSlider(k) {
 
 let dragging = null; // 'left' | 'right' | null
 
-// 拐点（上尾余量）：主体段顶端离 dst_max 还有多少 Hz，与
-// rvc/pipeline/pitch/postprocess.py 的 PITCH_MAP_TAIL_ROOM_HZ 同值。
-// dst_max 是渐近线而不是顶点——主体段的顶端停在它下面，剩下的空间留给越界帧做饱和，
-// 于是映射曲线一路连续、单调，且永远不越过 dst_max（模型因此永远收不到超限音高）。
-// 映射在半音尺度上做，所以这里按 dst_max 现算半音余量：12·log2(D / (D - 拐点))；
-// 拐点先钳到 dst_max 的 90%，再大对数就发散。
-const KNEE_HZ = 60;
-function kneeSemi(dstMax) {
-  const room = Math.min(KNEE_HZ, 0.9 * dstMax);
-  return room > 0 ? 12 * Math.log2(dstMax / (dstMax - room)) : 0;
+// 拐点：主体线性段的最高音高，绝对值，与 rvc/core/constants.py 的 PITCH_MAP_TOP_HZ
+// 同值。dst_max 则是渐近线——更高帧走上尾指数饱和，永远逼近但不越过它，于是映射
+// 曲线一路连续、单调，模型永远收不到超限音高（用户调的是「我最高能唱到哪」，不是
+// 一个要跟 dst_max 做减法的宽度，所以改 D 时顶端不跟着走）。
+// 映射在半音尺度上做，半音余量 = midi(D) - midi(拐点) = 12·log2(D / 拐点)；
+// 拐点高于 D 时余量为 0，退化成硬钳制。
+const TOP_HZ = 660;
+function topSemi(dstMax) {
+  const top = Math.min(TOP_HZ, dstMax);
+  return top > 0 ? 12 * Math.log2(dstMax / top) : 0;
 }
 const TAIL_SPAN = 12;   // 图上把上尾画到 src_max 往上一个八度
 
@@ -171,7 +171,7 @@ function update() {
 
   const mA = hz2midi(A), mB = hz2midi(B), mC = hz2midi(C), mD = hz2midi(D);
   const inRange = mB - mA, outRange = mD - mC;
-  const tailRoom = Math.min(kneeSemi(D), 0.25 * outRange);   // 音域很窄时按比例收缩
+  const tailRoom = Math.min(topSemi(D), 0.25 * outRange);   // 音域很窄时按比例收缩
   const slope = inRange ? (outRange - tailRoom) / inRange : 0;
 
   // 低端越界 → null（清音：那批帧多是气声误报，不是音高）
@@ -308,8 +308,8 @@ const zr = chart.getZr();
 zr.on('mousedown', e => {
   const point = [e.offsetX, e.offsetY];
   const leftPx = chart.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, [hz2midi(hz.A), hz2midi(hz.C)]);
-  // 右端点画在主体段顶端（dst_max 往下让出一个上尾余量），拖拽命中区要跟着走
-  const tailRoom = Math.min(kneeSemi(hz.D), 0.25 * (hz2midi(hz.D) - hz2midi(hz.C)));
+  // 右端点画在主体段顶端（= 拐点），拖拽命中区要跟着走
+  const tailRoom = Math.min(topSemi(hz.D), 0.25 * (hz2midi(hz.D) - hz2midi(hz.C)));
   const rightPx = chart.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, [hz2midi(hz.B), hz2midi(hz.D) - tailRoom]);
   const dist = (p1, p2) => Math.hypot(p1[0]-p2[0], p1[1]-p2[1]);
   if (dist(point, leftPx) < 20) dragging = 'left';
@@ -324,9 +324,9 @@ zr.on('mousemove', e => {
   const outHz = quantize(midi2hz(midiCoord[1]));
   if (dragging === 'left') { setHz('A', inHz); setHz('C', outHz); }
   else {
-    // 右端点画在「主体顶端」（dst_max 让出一个上尾余量），拖到哪就要把余量加回去
+    // 右端点画在「主体顶端」（= 拐点），拖到哪就要把余量加回去
     // 写进 D，否则松手后端点会跳开一个余量，和鼠标位置对不上。
-    const room = Math.min(kneeSemi(hz.D), 0.25 * Math.max(1e-3, hz2midi(hz.D) - hz2midi(hz.C)));
+    const room = Math.min(topSemi(hz.D), 0.25 * Math.max(1e-3, hz2midi(hz.D) - hz2midi(hz.C)));
     setHz('B', inHz);
     setHz('D', midi2hz(hz2midi(outHz) + room));
   }

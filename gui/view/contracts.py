@@ -68,7 +68,7 @@ class InferWindowHost(Protocol):
     hubert_combo: "QComboBox"
     pitch_map_src_range: "RangeSlider"
     pitch_map_dst_range: "RangeSlider"
-    pitch_map_knee_slider: "DoubleSlider"
+    pitch_map_top_slider: "DoubleSlider"
     formant_slider: "DoubleSlider"
 
     # ── 参数控件（params_tab）──
