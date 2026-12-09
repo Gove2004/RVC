@@ -36,8 +36,7 @@
 | 只接受带 F0 的模型 | `test_state_dict_keys.py::TestOnlyF0ModelsAccepted` | [architecture.md](architecture.md) |
 | 音域映射无效参数必须报错 | `test_pitch_map.py::TestPitchMap::test_invalid_params_raise` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 低端越界转清音、高端越界饱和不超限 | `test_pitch_map.py::TestPitchMap` 的 `test_below_src_min_becomes_unvoiced` / `test_output_never_exceeds_dst_max` / `test_above_src_max_saturates_monotonically` | [realtime-pipeline.md](realtime-pipeline.md) |
-| 中值滤波不清掉清音帧 | `test_pitch_map.py::TestMedianFilterF0` | [realtime-pipeline.md](realtime-pipeline.md) |
-| F0 两个输出两条规则 | `test_pitch_map.py::TestPostprocessTwoOutputs`、`TestInterpolateUnvoiced` | [realtime-pipeline.md](realtime-pipeline.md) |
+| F0 两个输出共用插值轨道 | `test_pitch_map.py::TestPostprocessTwoOutputs`、`TestInterpolateUnvoiced` | [realtime-pipeline.md](realtime-pipeline.md) |
 | formant 取整/预捕获覆盖 | `test_pipeline_units.py::TestFormantPrewarmCoverage`、`test_streaming_buffers.py` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 消费窗不超出特征帧数 | `test_streaming_buffers.py::TestWindowFitsInFeatureFrames` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 加载中可切原声 | `test_gui_smoke.py::TestModeToggleLoadingState`、`TestPassthroughDuringLoading` | [gui.md](gui.md) |

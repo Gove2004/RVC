@@ -1,4 +1,4 @@
-"""rvc.pipeline.pitch.postprocess — 音域映射与中值滤波的核心语义。
+"""rvc.pipeline.pitch.postprocess — 音域映射与清音插值的核心语义。
 
 关键契约（用户裁定，勿动）：
 - 半音尺度映射，主体段按常数斜率 k 缩放（k<1 时压缩——刻意的变声效果）
@@ -8,7 +8,7 @@
   变成噪声激励（整段嘶哑），钳制让整段恒定在一个频率（机械单音），折八度是
   12 半音跳变（跑调）。饱和保留「音还在往上走但走不动了」，且恒不越过
   dst_max，所以永远不会给模型喂超限音高
-- 清音帧（0）全程保持 0：`SineGen` 靠它切噪声激励，清音插值会让擦音变正弦
+- 清音帧插值后同时服务离散 bin 与连续 pitchf，与上游 `np.interp` 同口径
 """
 import math
 import unittest
@@ -20,7 +20,6 @@ from rvc.pipeline.pitch.postprocess import (
     PITCH_MAP_TOP_HZ,
     apply_pitch_map,
     interpolate_unvoiced,
-    median_filter_f0,
 )
 
 
@@ -209,46 +208,8 @@ class TestPitchMapKnee(unittest.TestCase):
         self.assertTrue(bool((out <= 130.0 + 1e-2).all()))
 
 
-class TestMedianFilterF0(unittest.TestCase):
-    """因果中值滤波：只动孤立误判帧，清音帧恒为 0。
-
-    `SineGen` 靠 f0==0 切到噪声激励（清音/擦音），所以滤波**不能**把 0 填成
-    有声——否则每个擦音都会带一条正弦。训练侧提取也调用同一函数。
-    """
-
-    def test_uv_frames_stay_zero(self):
-        raw = torch.tensor([0.0, 0.0, 200.0, 0.0, 300.0, 0.0])
-        got = median_filter_f0(raw)
-        self.assertTrue(bool((got[raw <= 0] == 0).all()),
-                        "清音帧被滤波填成有声了——擦音会变正弦")
-
-    def test_isolated_spike_is_removed(self):
-        raw = torch.tensor([200.0, 200.0, 900.0, 200.0, 200.0])
-        got = median_filter_f0(raw)
-        self.assertEqual(float(got[2]), 200.0, "孤立误判帧必须被中值滤掉")
-
-    def test_sustained_pitch_is_untouched(self):
-        raw = torch.full((8,), 220.0)
-        self.assertTrue(torch.equal(median_filter_f0(raw), raw))
-
-    def test_causal_no_future_lookahead(self):
-        """输出第 i 帧只能依赖 <= i 的输入：改未来帧不该影响过去。"""
-        base = torch.tensor([200.0, 220.0, 240.0, 260.0])
-        perturbed = torch.tensor([200.0, 220.0, 240.0, 900.0])
-        self.assertTrue(torch.equal(median_filter_f0(base)[:3],
-                                    median_filter_f0(perturbed)[:3]))
-
-    def test_short_sequence_is_noop(self):
-        raw = torch.tensor([200.0, 0.0])
-        self.assertTrue(torch.equal(median_filter_f0(raw), raw))
-
-    def test_rejects_non_1d(self):
-        with self.assertRaises(TypeError):
-            median_filter_f0(torch.zeros(2, 2))
-
-
 class TestInterpolateUnvoiced(unittest.TestCase):
-    """清音帧插值 —— 只服务离散 bin（连续 pitchf 仍保留 0）。
+    """清音帧插值 —— 连续 F0 与离散 bin 共用这一条轨道。
 
     与上游 `f0[uv] = np.interp(...)` 逐值等价：内部线性插值、两端常数外推。
     """
@@ -292,18 +253,20 @@ class TestInterpolateUnvoiced(unittest.TestCase):
 
 
 class TestPostprocessTwoOutputs(unittest.TestCase):
-    """后处理两条规则：pitchf 保留清音 0，离散 bin 用插值后的音高。"""
+    """后处理两个输出共用插值后的轨道：清音帧的 bin 与 pitchf 都来自邻帧。"""
 
-    def test_pitchf_keeps_zero_but_bins_get_interpolated(self):
+    def test_pitchf_and_bins_both_interpolated(self):
         from rvc.pipeline.pitch.extractor import postprocess_f0
 
         f0 = torch.tensor([0.0, 0.0, 220.0, 0.0], dtype=torch.float32)
         # 五元组而非 config：实时路径整体快照后传入，避免逐字段活读撕裂
         pitch, pitchf = postprocess_f0(f0, "cpu", (100.0, 500.0, 200.0, 800.0, 1.5))
-        self.assertEqual(float(pitchf[0]), 0.0)
-        self.assertEqual(float(pitchf[3]), 0.0)
-        self.assertGreater(float(pitchf[2]), 0.0)
-        # bin 不能用 1（训练时插值过，bin1 = f0<=0 从未出现）
+        # 清音帧必须是正数：SineGen 以 f0>0 判浊，0 会切到噪声激励
+        self.assertGreater(float(pitchf[0]), 0.0)
+        self.assertGreater(float(pitchf[3]), 0.0)
+        self.assertEqual(float(pitchf[0]), float(pitchf[3]),
+                         "两端常数外推：全窗只有一个浊音帧时，清音帧取它的值")
+        # bin 同样不能用 1（训练时插值过，bin1 = f0<=0 从未出现）
         self.assertGreater(int(pitch[0]), 1)
         self.assertGreater(int(pitch[3]), 1)
         self.assertEqual(int(pitch[0]), int(pitch[2]), "清音帧的 bin 应等于邻帧插值结果")

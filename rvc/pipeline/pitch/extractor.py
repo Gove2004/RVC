@@ -1,8 +1,12 @@
 """F0 提取器抽象层 — 统一 RMVPE 和 FCPE 的接口。
 
-后处理流程：原始 F0 → 音域映射（半音尺度）→ 因果中值滤波 → 离散化。
-清音帧保持 0（不插值）：`SineGen` 靠它切到噪声激励，插值会把擦音/停顿变成
-有声的正弦激励（实测清音帧占比从 ~20% 掉到 0，输出低频谐波能量 +40%）。
+后处理流程：原始 F0 → 音域映射（半音尺度）→ 清音帧插值 → 离散化。
+
+插值对两个输出**都生效**，与上游 `f0[uv] = np.interp(...)` 同口径：连续 F0
+（`2b-f0nsf`，喂 `SineGen`）与离散 bin（`2a_f0`，喂 `enc_p`）来自同一条已插值
+的轨道。于是清音帧拿到的是「邻帧音高的正弦激励」，而不是 `SineGen` 的噪声
+激励分支（`uv = f0 > 0`）——上游权重就是在这种条件下训出来的。
+
 训练侧提取走同一套后处理，两侧口径只有一份。
 """
 import contextlib
@@ -20,7 +24,6 @@ from rvc.pipeline.pitch.fcpe_mel import FCPEMelExtractor
 from rvc.pipeline.pitch.postprocess import (
     apply_pitch_map,
     interpolate_unvoiced,
-    median_filter_f0,
     normalize_f0_to_coarse,
 )
 from rvc.runtime.graph import clear_cuda_graph_cache, cuda_graph_enabled, run_cuda_graph
@@ -85,13 +88,15 @@ def _suppress_torchfcpe_output():
 def postprocess_f0(f0, device, pitch_map) -> tuple[torch.Tensor, torch.Tensor]:
     """把提取器原始 F0 统一后处理为 (pitch_coarse, pitchf)。
 
-    流程：音域映射（半音尺度）→ 因果中值滤波 → 两个输出各走一条规则：
+    流程：音域映射（半音尺度）→ 清音帧插值 → 离散化。两个输出共用同一条
+    插值后的轨道，与上游逐值同口径：
 
-    - **离散 pitch**（喂 `enc_p`）：清音帧用插值后的音高再离散化。模型训练时
-      连续 F0 是插值过的，它见过的 bin 里没有 1（bin1 = f0<=0），插值后的 bin
-      才是分布内条件。
-    - **连续 pitchf**（喂 `SineGen`）：清音帧保持 0。0 是噪声激励开关，
-      插值会把它变成正弦（擦音变鸣）。
+    - **离散 pitch**（喂 `enc_p`）：模型训练时连续 F0 是插值过的，它见过的 bin
+      里没有 1（bin1 = f0<=0），插值后的 bin 才是分布内条件。
+    - **连续 pitchf**（喂 `SineGen`）：同样取插值后的值。清音帧保留正数是有意
+      的——`SineGen` 以 `f0 > 0` 判浊，插值后这些帧走正弦激励，而 0 会让它切到
+      幅度 1/3 于正弦的白噪声。上游权重是在「清音帧也有正弦激励」的条件下训的，
+      喂噪声属于分布外。
 
     训练侧提取保存的正是这两个量，规则一致。
 
@@ -105,19 +110,19 @@ def postprocess_f0(f0, device, pitch_map) -> tuple[torch.Tensor, torch.Tensor]:
             调用方必须整体取好再传进来（实时路径见 InferenceContext.reset）。
 
     Returns:
-        (pitch_coarse, pitchf): 离散 pitch、连续 pitch（映射+滤波后）
+        (pitch_coarse, pitchf): 离散 pitch、连续 pitch（映射+插值后）
     """
     if not torch.is_tensor(f0):
         f0 = torch.from_numpy(f0)
     f0 = f0.float().to(device).squeeze()
 
-    # 音域映射（半音尺度，始终生效）
+    # 音域映射（半音尺度，始终生效）；低端越界帧在这里归 0
     f0 = apply_pitch_map(f0, *pitch_map)
 
-    # 因果中值滤波（kernel=3）：消除孤立误判帧，减少气声和抖动
-    f0 = median_filter_f0(f0, kernel=3)
+    # 清音帧插值：两条输出共用，避免 enc_p 与 SineGen 看到互相矛盾的条件
+    f0 = interpolate_unvoiced(f0)
 
-    return normalize_f0_to_coarse(interpolate_unvoiced(f0)), f0
+    return normalize_f0_to_coarse(f0), f0
 
 
 def _tail_window(total: int, sr: int) -> tuple[int, int]:
