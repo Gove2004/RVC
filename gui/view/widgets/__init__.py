@@ -9,7 +9,9 @@
 - loading：模型加载后台线程
 """
 from gui.view.widgets.combos import elide_contents
-from gui.view.widgets.grid import VALUE_WIDTH, add_row, form_grid, pair, row_label
+from gui.view.widgets.grid import (
+    VALUE_WIDTH, add_row, form_grid, label_width, pair, row_label,
+)
 from gui.view.widgets.pickers import ClickableTextView, ElidedLabel, PathPickerButton
 from gui.view.widgets.sliders import DoubleSlider, RangeSlider, create_slider_row
 from gui.view.widgets.mode_toggle import ModeToggle
@@ -18,5 +20,6 @@ from gui.view.widgets.loading import LoadThread
 __all__ = [
     "LoadThread", "create_slider_row", "DoubleSlider", "RangeSlider",
     "PathPickerButton", "ElidedLabel", "ClickableTextView", "ModeToggle",
-    "VALUE_WIDTH", "form_grid", "row_label", "pair", "add_row", "elide_contents",
+    "VALUE_WIDTH", "form_grid", "row_label", "label_width", "pair", "add_row",
+    "elide_contents",
 ]

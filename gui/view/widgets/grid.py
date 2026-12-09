@@ -48,6 +48,15 @@ def form_grid(owner: QWidget) -> QGridLayout:
     return g
 
 
+def label_width() -> int:
+    """行标签的定宽（px）——四个汉字。
+
+    也是「左列」的宽度：往标签列里放非文字控件时（参数页的算法下拉框），
+    宽度取这个值才能和各行标签共用同一条列宽，否则整页左列会被它撑开。
+    """
+    return QLabel().fontMetrics().horizontalAdvance(_FILL * LABEL_CHARS)
+
+
 def row_label(text: str) -> QLabel:
     """行标签 — 定宽四个汉字，不足补齐，**靠右对齐**。
 
@@ -60,7 +69,7 @@ def row_label(text: str) -> QLabel:
     padded = text + _FILL * max(0, LABEL_CHARS - len(text))
     lbl = QLabel(padded)
     lbl.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-    lbl.setFixedWidth(lbl.fontMetrics().horizontalAdvance(_FILL * LABEL_CHARS))
+    lbl.setFixedWidth(label_width())
     lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
     return lbl
 

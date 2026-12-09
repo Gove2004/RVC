@@ -776,29 +776,24 @@ class TestThreeColumnRhythm(unittest.TestCase):
                 with self.subTest(tab=tab, widget=type(w).__name__):
                     self.assertEqual(w.minimumWidth(), VALUE_WIDTH)
 
-    def test_params_first_row_has_a_label_like_other_tabs(self):
-        """首行与其他页签同构：标签列是四字文字标签，算法下拉进控件列。
+    def test_params_first_row_combo_is_label_wide(self):
+        """首行的算法下拉框按四字标签宽钉死，不按算法名撑开。
 
-        下拉框原本自己占标签列，把列宽撑到 90px，比另外四页的四字标签宽一截，
-        切页签时控件左边界会跳。现在它与阈值滑条并排放在控件列的 `pair(...)` 里，
-        标签列回到四字宽，下拉框仍只占自身文字宽。
+        它占的是标签列，那一列的宽度就是整页所有行的控件左边界。按文字取宽会到
+        90px（RMVPE + 箭头），比另外四页的四字标签宽 42px，切页签时看得见跳。
         """
-        from PySide6.QtWidgets import QComboBox, QLabel
+        from PySide6.QtWidgets import QComboBox
+
+        from gui.view.widgets import label_width
 
         g = self.pages["参数"].layout()
         head = g.itemAtPosition(0, 0).widget()
-        self.assertIsInstance(head, QLabel)
-        self.assertEqual(head.text().strip(), "音高算法")
-        self.assertEqual(head.minimumWidth(), head.maximumWidth(),
-                         "标签列又变成按内容撑开了")
-
-        box = g.itemAtPosition(0, 1).widget()
-        self.assertEqual(len(box.findChildren(QComboBox)), 1)
-        self.assertIs(box.findChild(QComboBox), self.host.f0_combo)
-        self.assertIn(self.host.f0_threshold_slider, box.findChildren(QWidget),
-                      "阈值滑条应与算法下拉并排在同一格")
-        self.assertLess(head.minimumWidth(), self.host.f0_combo.sizeHint().width(),
-                        "标签比下拉框宽：说明下拉框还占着标签列")
+        self.assertIsInstance(head, QComboBox)
+        self.assertIs(head, self.host.f0_combo)
+        self.assertEqual(head.width(), label_width(),
+                         "下拉框没按标签宽钉住，左列会被算法名撑开")
+        self.assertLess(label_width(), head.sizeHint().width(),
+                        "下拉框比标签列窄才需要省略；sizeHint 应大于锁定宽度")
 
 
 class TestToolsTab(unittest.TestCase):
@@ -945,7 +940,7 @@ class TestRowAlignmentDetails(unittest.TestCase):
     - 所有行标签定宽四个汉字（不足补全角空格），五个页签的控件列从同一条竖线开始
     - 「一对并排控件 + 没有数值」的行必须跨到尾部列，否则右侧留一条空白
     - 音色页的路径按钮占控件列、特征器占尾部列（与四行滑条/数值对齐）
-    - 参数页首行有文字标签，算法下拉在控件列里按文字取宽、不撑满
+    - 参数页首行的算法下拉框占标签列，宽度钉成四字标签宽
     """
 
     @classmethod
