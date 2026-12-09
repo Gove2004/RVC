@@ -21,13 +21,18 @@
   .stat .label { font-size: 12px; color: #6b7280; margin-bottom: 4px; }
   .stat .value { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .stat .value small { font-size: 13px; font-weight: 400; color: #6b7280; }
+  .stat .label input { width: 58px; font: inherit; font-size: 12px; padding: 1px 4px; margin: 0 2px;
+    border: 1px solid #d4d3cc; border-radius: 4px; text-align: right; font-variant-numeric: tabular-nums; }
   #chart { width: 100%; height: 400px; }
   .seg-row { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
   .seg-row .seg-label { font-size: 13px; color: #6b7280; }
   .seg-btn { padding: 5px 16px; border: 1px solid #d4d3cc; border-radius: 8px; background: #fff; font-size: 12px; cursor: pointer; }
   .seg-btn:hover { border-color: #8bc8ea; }
   .seg-btn.active { background: #8bc8ea; border-color: #8bc8ea; color: #fff; }
-  .drag-hint { font-size: 11px; color: #9ca3af; margin-top: 8px; }
+  .drag-hint { font-size: 11px; color: #9ca3af; margin-top: 8px; line-height: 1.7; }
+  .drag-hint code { font-size: 11px; background: #f0efe9; padding: 1px 4px; border-radius: 3px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 4px 0 10px; font-size: 12px; color: #6b7280; }
+  .legend i { display: inline-block; width: 16px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
 </style>
 </head>
 <body>
@@ -60,19 +65,19 @@
     </div>
     <div class="stats">
       <div class="stat">
-        <div class="label">斜率（MIDI尺度）</div>
+        <div class="label">斜率（MIDI 尺度）</div>
         <div class="value" id="slope">-</div>
       </div>
       <div class="stat">
-        <div class="label">120Hz 输入 →</div>
-        <div class="value" id="out120">-</div>
+        <div class="label">主体顶端 = dst_max 让出 1.5 半音</div>
+        <div class="value" id="bodyTop">-</div>
       </div>
       <div class="stat">
-        <div class="label">120Hz 偏移</div>
-        <div class="value" id="delta120">-</div>
+        <div class="label">探测 <input type="number" id="probe" value="661" min="8" max="2000" step="1" oninput="update()"> Hz →</div>
+        <div class="value" id="probeOut">-</div>
       </div>
       <div class="stat">
-        <div class="label">原声/模型范围</div>
+        <div class="label">原声 / 模型范围</div>
         <div class="value" id="ranges">-</div>
       </div>
     </div>
@@ -80,7 +85,17 @@
 
   <div class="panel">
     <div id="chart"></div>
-    <div class="drag-hint">提示：可直接拖动图中蓝色端点调整参数；滑条与拖拽的吸附刻度跟随上方单位（Hz 按 10 取整 / 半音取整），数值标签始终同时给出两种单位。原声上限之后的曲线进入饱和段，贴着红色虚线（模型上限）走——这一段不会越界，代价是音高爬升变缓。</div>
+    <div class="legend">
+      <span><i style="background:#8bc8ea;height:3px"></i>映射曲线</span>
+      <span><i style="background:repeating-linear-gradient(90deg,#ccc 0 4px,transparent 4px 8px);height:1px"></i>1:1 原样</span>
+      <span><i style="background:repeating-linear-gradient(90deg,#ea6668 0 2px,transparent 2px 5px);height:1px"></i>dst_max 渐近线</span>
+      <span><i style="background:rgba(120,120,120,0.18);width:10px;height:10px"></i>原声下限以左 → 清音 0</span>
+      <span><i style="background:rgba(234,102,104,0.14);width:10px;height:10px"></i>原声上限以右 → 饱和段</span>
+    </div>
+    <div class="drag-hint">
+      三段规则（与 <code>apply_pitch_map</code> 一致）：<b>原声下限以左</b> → 输出清音 0（那批帧多是气声误报，不是音高）；<b>原声区间内</b> → 半音尺度直线，音程统一乘 k；<b>原声上限以右</b> → 指数饱和，贴着红色虚线（dst_max）走但永不到达，所以模型永远收不到超限音高，代价是这段音高爬升变缓。<br>
+      可直接拖动图中蓝色端点调整参数；滑条与拖拽的吸附刻度跟随上方单位（Hz 按 10 取整 / 半音取整），数值标签始终同时给出两种单位。
+    </div>
   </div>
 </div>
 
@@ -98,7 +113,8 @@ const MIDI_LO = Math.floor(hz2midi(HZ_LO));  // 向外取整，保证两个刻�
 const MIDI_HI = Math.ceil(hz2midi(HZ_HI));   // 落在边界半音上的 Hz 值再由 setHz 收回区间
 
 let unit = 'hz';                    // 只决定滑条/拖拽的量化刻度，不影响存储值
-const hz = { A: 10, B: 500, C: 30, D: 800 };
+// 默认值 = assets/configs/save_state.json 里正在用的那组，打开就能看到真实曲线
+const hz = { A: 10, B: 520, C: 40, D: 720 };
 
 // 把任意 Hz 值吸附到当前刻度
 function quantize(v) {
@@ -159,18 +175,20 @@ function update() {
     return mD - tailRoom * Math.exp(-slope * (m - mB) / tailRoom);
   };
 
-  const m120 = hz2midi(120);
-  const outMidi120 = mapOut(m120);
-  const outHz120 = outMidi120 === null ? null : midi2hz(outMidi120);
-  const deltaSemi = outHz120 === null ? null : 12 * Math.log2(outHz120 / 120);
+  // 探测点：换算成 MIDI 后走同一个 mapOut，所以三段规则在读数上也一致
+  const probeHz = clamp(+document.getElementById('probe').value || 1, 1, 4000);
+  const mProbe = hz2midi(probeHz);
+  const outMidiProbe = mapOut(mProbe);
+  const outHzProbe = outMidiProbe === null ? null : midi2hz(outMidiProbe);
+  const deltaSemi = outHzProbe === null ? null : 12 * Math.log2(outHzProbe / probeHz);
 
   document.getElementById('slope').textContent = slope.toFixed(3);
-  document.getElementById('out120').innerHTML =
-    outHz120 === null ? '<small>低于原声下限 → 清音</small>'
-      : outHz120.toFixed(1) + ' <small>Hz</small>';
-  document.getElementById('delta120').innerHTML =
-    deltaSemi === null ? '<small>—</small>'
-      : (deltaSemi >= 0 ? '+' : '') + deltaSemi.toFixed(1) + ' <small>半音</small>';
+  document.getElementById('bodyTop').innerHTML =
+    midi2hz(mD - tailRoom).toFixed(0) + ' <small>Hz</small>';
+  document.getElementById('probeOut').innerHTML =
+    outHzProbe === null ? '<small>低于原声下限 → 清音 0</small>'
+      : outHzProbe.toFixed(1) + ' <small>Hz</small>'
+        + ` <small>${deltaSemi >= 0 ? '+' : ''}${deltaSemi.toFixed(1)} 半音</small>`;
   document.getElementById('ranges').innerHTML = inRange.toFixed(1) + ' / ' + outRange.toFixed(1) + ' <small>半音</small>';
 
   const lineData = [];
@@ -188,8 +206,9 @@ function update() {
     lineData.push([+mIn.toFixed(2), +mOut.toFixed(2), midi2hz(mIn).toFixed(0), midi2hz(mOut).toFixed(0)]);
   }
 
+  // 1:1 参考线只画在曲线自身的纵向范围内：画到 0 会把纵轴拉长，主体段被压扁
   const refData = [];
-  const refMin = Math.min(mA, mC) - 2, refMax = Math.max(mB, mD) + 2;
+  const refMin = Math.min(mA, mC), refMax = Math.max(mB, mD);
   for (let i = 0; i <= 20; i++) {
     const v = refMin + (refMax - refMin) * i / 20;
     refData.push([+v.toFixed(2), +v.toFixed(2)]);
@@ -201,24 +220,27 @@ function update() {
       trigger: 'axis',
       formatter: function(params) {
         const p = params[0];
-        if (p.seriesName === '映射直线') {
+        if (!p.data || p.data.length < 4) return '';
+        if (p.seriesName === '映射曲线') {
           return `输入 ${p.data[2]}Hz (MIDI ${p.data[0]})<br/>输出 ${p.data[3]}Hz (MIDI ${p.data[1]})`;
         }
-        if (p.seriesName === '120Hz点') {
-          return `输入 120Hz (MIDI ${p.data[0]})<br/>输出 ${p.data[3]}Hz (MIDI ${p.data[1]})`;
+        if (p.seriesName === '探测点') {
+          return `输入 ${probeHz.toFixed(0)}Hz (MIDI ${p.data[0]})<br/>输出 ${p.data[3]}Hz (MIDI ${p.data[1]})`;
         }
         return '';
       }
     },
-    grid: { left: 60, right: 30, top: 30, bottom: 50 },
+    grid: { left: 72, right: 30, top: 40, bottom: 50 },
     xAxis: {
       type: 'value', name: '输入 MIDI', nameLocation: 'middle', nameGap: 30,
-      min: v => Math.floor(v.min - 2), max: v => Math.ceil(v.max + 2),
+      // 显式给定范围：同一份 option 里混着输入侧和输出侧的 MIDI 值，交给
+      // dataMin/dataMax 回调会把两侧混算（纵轴会被拖到输入下限附近，主体段压成一条线）
+      min: Math.floor(mA - 2), max: Math.ceil(mB + TAIL_SPAN + 2),
       axisLabel: { fontSize: 11 }, splitLine: { lineStyle: { color: '#eee' } }
     },
     yAxis: {
-      type: 'value', name: '输出 MIDI', nameLocation: 'middle', nameGap: 40,
-      min: v => Math.floor(v.min - 2), max: v => Math.ceil(v.max + 2),
+      type: 'value', name: '输出 MIDI', nameLocation: 'middle', nameGap: 46,
+      min: Math.floor(mC - 2), max: Math.ceil(mD + 4),
       axisLabel: { fontSize: 11 }, splitLine: { lineStyle: { color: '#eee' } }
     },
     series: [
@@ -233,14 +255,22 @@ function update() {
         lineStyle: { color: '#ea6668', type: 'dotted', width: 1 }, symbol: 'none', silent: true
       },
       {
-        name: '映射直线', type: 'line', data: lineData,
-        lineStyle: { color: '#8bc8ea', width: 3 }, symbol: 'none', silent: true, z: 2
+        name: '映射曲线', type: 'line', data: lineData,
+        lineStyle: { color: '#8bc8ea', width: 3 }, symbol: 'none', silent: true, z: 2,
+        markArea: {
+          silent: true,
+          data: [
+            [{ xAxis: mA - 2, itemStyle: { color: 'rgba(120,120,120,0.12)' } }, { xAxis: mA }],
+            [{ xAxis: mB, itemStyle: { color: 'rgba(234,102,104,0.07)' } }, { xAxis: mB + TAIL_SPAN }]
+          ]
+        }
       },
       {
         name: '端点', type: 'scatter',
         data: [
           { value: [+mA.toFixed(2), +mC.toFixed(2)], name: 'left', itemStyle: { color: '#5ba3d9' } },
-          { value: [+mB.toFixed(2), +(mD - tailRoom).toFixed(2)], name: 'right', itemStyle: { color: '#5ba3d9' } }
+          { value: [+mB.toFixed(2), +(mD - tailRoom).toFixed(2)], name: 'right', itemStyle: { color: '#5ba3d9' },
+            label: { position: 'left' } }
         ],
         symbolSize: 18,
         label: {
@@ -252,11 +282,12 @@ function update() {
         z: 3
       },
       {
-        name: '120Hz点', type: 'scatter',
-        data: outMidi120 === null ? [] : [[+m120.toFixed(2), +outMidi120.toFixed(2), '120', outHz120.toFixed(0)]],
+        name: '探测点', type: 'scatter',
+        data: outMidiProbe === null ? []
+          : [[+mProbe.toFixed(2), +outMidiProbe.toFixed(2), probeHz.toFixed(0), outHzProbe.toFixed(0)]],
         symbolSize: 12, itemStyle: { color: '#ea6668', borderColor: '#fff', borderWidth: 2 },
         label: {
-          show: true, formatter: p => `120→${p.data[3]}Hz`, position: 'top',
+          show: true, formatter: p => `${p.data[2]}→${p.data[3]}Hz`, position: 'top',
           fontSize: 11, color: '#ea6668', fontWeight: 600
         },
         silent: true, z: 4
@@ -285,7 +316,13 @@ zr.on('mousemove', e => {
   const inHz = quantize(midi2hz(midiCoord[0]));
   const outHz = quantize(midi2hz(midiCoord[1]));
   if (dragging === 'left') { setHz('A', inHz); setHz('C', outHz); }
-  else { setHz('B', inHz); setHz('D', outHz); }
+  else {
+    // 右端点画在「主体顶端」（dst_max 让出一个上尾余量），拖到哪就要把余量加回去
+    // 写进 D，否则松手后端点会跳开 1.5 半音，和鼠标位置对不上。
+    const room = Math.min(TAIL_ROOM, 0.25 * Math.max(1e-3, hz2midi(hz.D) - hz2midi(hz.C)));
+    setHz('B', inHz);
+    setHz('D', midi2hz(hz2midi(outHz) + room));
+  }
   syncSliders();
   update();
 });
