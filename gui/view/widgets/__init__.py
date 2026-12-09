@@ -2,13 +2,13 @@
 
 调用方统一 `from gui.view.widgets import X`；子模块按职责划分：
 - grid：页签三列行版式（标签 | 控件 | 值）与行内并排容器
-- combos：下拉框（长设备名不参与最小宽度、省略号收尾、弹出列表加宽）
+- combos：下拉框（长设备名不参与最小宽度、弹出列表按最长条目加宽）
 - pickers：路径选择按钮、中间省略标签、整页可点击文本视图
 - sliders：浮点滑杆、滑杆行辅助、双滑块范围选择器
 - mode_toggle：三档运行态切换
 - loading：模型加载后台线程
 """
-from gui.view.widgets.combos import ElidedCombo, elide_contents
+from gui.view.widgets.combos import ComboBox, elide_contents
 from gui.view.widgets.grid import (
     VALUE_WIDTH, add_row, form_grid, label_width, pair, row_label,
 )
@@ -21,5 +21,5 @@ __all__ = [
     "LoadThread", "create_slider_row", "DoubleSlider", "RangeSlider",
     "PathPickerButton", "ElidedLabel", "ClickableTextView", "ModeToggle",
     "VALUE_WIDTH", "form_grid", "row_label", "label_width", "pair", "add_row",
-    "elide_contents", "ElidedCombo",
+    "elide_contents", "ComboBox",
 ]

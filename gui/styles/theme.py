@@ -105,9 +105,17 @@ def _build_global_stylesheet() -> str:
         QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QTextEdit:focus {{
             border-color: {Colors.PRIMARY};
         }}
+        /* 下拉框不带箭头：这套配色下箭头画出来和背景同色，看不见却仍占 22px，
+           文本框里就凭空少掉一截宽度（长设备名被切得早）。去掉之后文本占到
+           右内边距，左右留白对称；点框内任意位置照样展开。 */
         QComboBox::drop-down {{
             border: none;
-            width: 22px;
+            width: 0px;
+        }}
+        QComboBox::down-arrow {{
+            image: none;
+            width: 0px;
+            height: 0px;
         }}
         QComboBox QAbstractItemView {{
             border: 1px solid {Colors.BORDER};

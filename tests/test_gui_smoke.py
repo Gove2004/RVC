@@ -709,27 +709,63 @@ class TestDeviceComboWidth(unittest.TestCase):
                              f"设备名把页签最小宽度顶宽了：{before} → {after}")
 
 
-class TestElidedCombos(unittest.TestCase):
-    """所有下拉框都走 ElidedCombo。
+class TestComboBoxes(unittest.TestCase):
+    """所有下拉框都走 `ComboBox`，且都去掉箭头、弹出列表按最长条目加宽。
 
-    Qt 画非可编辑下拉框走 `CE_ComboBoxLabel`，只按编辑区裁剪、不给省略号，
-    文字放不下时切在字形中间——框里明明还有地方，读起来却像「右边不写了」。
-    所以「每个下拉框都是 ElidedCombo」这条要钉死，别哪天顺手改回 QComboBox()。
+    箭头那 22px 在这套配色下画出来和背景同色：看不见，却仍然把编辑区从右边挤掉
+    一截，长设备名因此被切得比该切的早。钉住三件事——每个下拉框都是 `ComboBox`、
+    样式表里 drop-down 宽度为 0、弹出列表不窄于最长条目。
     """
 
-    def test_every_combo_uses_elided_combo(self):
-        from gui.view.widgets import ElidedCombo
+    def test_every_combo_uses_combo_box(self):
+        from gui.view.widgets import ComboBox
 
         host, _pages = _build_all_pages()
         for name in ("gpu_combo", "hostapi_combo", "input_combo", "sr_combo",
                      "output_combo", "output2_combo", "f0_combo", "hubert_combo"):
-            self.assertIsInstance(getattr(host, name), ElidedCombo, name)
+            self.assertIsInstance(getattr(host, name), ComboBox, name)
+
+    def test_stylesheet_removes_the_dropdown_arrow(self):
+        """样式表里箭头宽度为 0：看不见的箭头别白占 22px。"""
+        from gui.styles.theme import _build_global_stylesheet
+
+        qss = _build_global_stylesheet()
+        self.assertIn("QComboBox::drop-down", qss)
+        block = qss.split("QComboBox::drop-down", 1)[1].split("}", 1)[0]
+        self.assertIn("width: 0px", block, "drop-down 又占宽了")
+
+    def test_text_area_reaches_the_right_padding(self):
+        """编辑区铺到右内边距：文本右侧不再留一条空白带。
+
+        测试进程用的是原生样式（没有 `apply_theme`），所以这里把同一条规则装在
+        控件上，量的是「drop-down 宽度 0 时编辑区能伸多远」。
+        """
+        from PySide6.QtWidgets import QStyle, QStyleOptionComboBox
+
+        from gui.view.widgets import ComboBox
+
+        combo = ComboBox()
+        combo.addItem("麦克风阵列 (Intel® Smart Sound Technology)")
+        combo.setStyleSheet(
+            "QComboBox { padding: 3px 6px; }"
+            "QComboBox::drop-down { border: none; width: 0px; }"
+            "QComboBox::down-arrow { image: none; width: 0px; height: 0px; }")
+        combo.resize(300, 28)
+        combo.show()
+        app.processEvents()
+
+        opt = QStyleOptionComboBox()
+        combo.initStyleOption(opt)
+        field = combo.style().subControlRect(
+            QStyle.CC_ComboBox, opt, QStyle.SC_ComboBoxEditField, combo)
+        self.assertGreaterEqual(field.x() + field.width(), combo.width() - 12,
+                                "编辑区没铺到右内边距：箭头位置还在占宽")
 
     def test_popup_widens_to_widest_item(self):
         """弹出列表撑到最长条目：点开是为了读全名，不能还是省略号。"""
-        from gui.view.widgets import ElidedCombo
+        from gui.view.widgets import ComboBox
 
-        combo = ElidedCombo()
+        combo = ComboBox()
         combo.addItems(["短", "麦克风阵列 (Intel® Smart Sound Technology)"])
         combo.resize(120, 28)
         combo._widen_popup_to_widest_item()

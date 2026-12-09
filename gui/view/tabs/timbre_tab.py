@@ -17,7 +17,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QWidget
 
 from gui.view.widgets import (
-    VALUE_WIDTH, ElidedCombo, RangeSlider, PathPickerButton, add_row,
+    VALUE_WIDTH, ComboBox, RangeSlider, PathPickerButton, add_row,
     create_slider_row, form_grid, row_label,
 )
 
@@ -61,7 +61,7 @@ def build_timbre_tab(win: "InferWindowHost"):
         base_dir=lambda: win.controller.models_dir,
     )
 
-    win.hubert_combo = ElidedCombo()
+    win.hubert_combo = ComboBox()
     win.hubert_combo.addItems(win.controller.hubert_variants)
     win.hubert_combo.setMinimumHeight(28)
     win.hubert_combo.setToolTip(

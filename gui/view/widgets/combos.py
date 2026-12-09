@@ -1,54 +1,37 @@
-"""下拉框 — 宽度不跟随条目文字，放不下时用省略号收尾。
+"""下拉框 — 文本占满整行，宽度不跟随条目文字。
 
-三件事都源于同一个矛盾：设备名天生很长（「麦克风阵列 (Intel® Smart Sound
+两件事都源于同一个矛盾：设备名天生很长（「麦克风阵列 (Intel® Smart
 Technology)」），而一行的宽度是有限的。
 
-1. **最小宽度与文字脱钩**。QComboBox 的 minimumSizeHint 默认取最长条目文字宽，
-   两个这样的下拉框并排，页签的最小宽度就是两者文字宽之和——窗口被顶到 950px。
-   改成按固定字数（`MIN_CONTENTS_CHARS`）给最小宽度，再把水平策略设为
-   `Ignored`，长文本就不参与布局最小尺寸。
-2. **关着的框里用省略号收尾**。Qt 画非可编辑下拉框走 `CE_ComboBoxLabel`，它只
-   按编辑区裁剪（`drawItemText` + clip），文字放不下时切在字形中间、也不给
-   省略号，看上去像「右边还空着一片却不写了」。`ElidedCombo` 自己画这一层：
-   先让样式画边框和箭头，再用 `elidedText` 画文本。
-3. **展开的列表按最长条目加宽**。Qt 让弹出列表跟随框宽，于是长设备名点开也只
-   看到省略号——而屏幕右侧大半是空的。每次弹出前把列表最小宽度设成最长条目宽。
+**最小宽度与文字脱钩**。QComboBox 的 minimumSizeHint 默认取最长条目文字宽，
+两个这样的下拉框并排，页签的最小宽度就是两者文字宽之和——窗口被顶到 950px。
+改成按固定字数（`MIN_CONTENTS_CHARS`）给最小宽度，再把水平策略设为 `Ignored`，
+长文本就不参与布局最小尺寸，放不下时由样式表里的内边距决定切在哪。
+
+**弹出列表按最长条目加宽**。Qt 让弹出列表跟随框宽，于是长设备名点开也只能看到
+省略号——而屏幕右侧大半是空的。每次弹出前把列表最小宽度设成最长条目宽。
+
+框内文本用 Qt 自己的绘制（`CE_ComboBoxLabel`）：它在编辑区边界处硬裁。这条边界
+由样式表决定，`QComboBox::drop-down { width: 0 }` 之后编辑区一直延伸到右内边距，
+左右留白对称，不会出现「右边空着一大片却不写」。
 """
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPalette
-from PySide6.QtWidgets import (
-    QComboBox, QSizePolicy, QStyle, QStyleOptionComboBox, QStylePainter,
-)
+from PySide6.QtWidgets import QComboBox, QSizePolicy
 
 # 最小宽度按几个字符算：够显示「扬声器 (Real…」这类，又不至于把窗口撑开
 MIN_CONTENTS_CHARS = 8
 
-# 压到极限时每个下拉框至少留这么宽（再窄连箭头都放不下）
+# 压到极限时每个下拉框至少留这么宽（再窄连一行字都放不下）
 MIN_COMBO_WIDTH = 56
 
 # 弹出列表里文字两侧的留白：贴着边框读起来太挤
 _POPUP_PADDING = 24
 
 
-class ElidedCombo(QComboBox):
-    """关着时按省略号收尾、弹出时按最长条目加宽的下拉框。"""
+class ComboBox(QComboBox):
+    """弹出列表按最长条目加宽的下拉框。
 
-    def paintEvent(self, event):
-        opt = QStyleOptionComboBox()
-        self.initStyleOption(opt)
-        # 带图标或可编辑的形态没有现成的「一行文字」可替，交回 Qt 自己画
-        if opt.editable or not opt.currentIcon.isNull():
-            super().paintEvent(event)
-            return
-
-        painter = QStylePainter(self)
-        painter.drawComplexControl(QStyle.CC_ComboBox, opt)
-        rect = self.style().subControlRect(
-            QStyle.CC_ComboBox, opt, QStyle.SC_ComboBoxEditField, self)
-        text = self.fontMetrics().elidedText(
-            opt.currentText, Qt.TextElideMode.ElideRight, rect.width())
-        painter.drawItemText(rect, Qt.AlignLeft | Qt.AlignVCenter,
-                             opt.palette, self.isEnabled(), text)
+    箭头由样式表去掉（见 `gui/styles/theme.py`），框内文本因此能占到右内边距。
+    """
 
     def showPopup(self):
         self._widen_popup_to_widest_item()
