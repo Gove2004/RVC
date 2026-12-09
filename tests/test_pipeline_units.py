@@ -283,14 +283,16 @@ class TestPitchMapBackends(unittest.TestCase):
         got = apply_pitch_map(torch.from_numpy(f0), 60, 720, 160, 720).numpy()
         np.testing.assert_allclose(got, expected, rtol=1e-5)
 
-    def test_unvoiced_stay_zero_and_output_clamped(self):
+    def test_unvoiced_and_out_of_range_both_zero(self):
         from rvc.pipeline.pitch.postprocess import apply_pitch_map
 
         f0 = self._f0()
         out = apply_pitch_map(f0, 60, 720, 160, 720)
         self.assertTrue(np.all(out[:5] == 0), "清音帧必须保持 0，不能被映射成有声")
-        self.assertGreaterEqual(float(out[5:].min()), 160.0 - 1e-3)
-        self.assertLessEqual(float(out[5:].max()), 720.0 + 1e-3)
+        in_range = (f0 >= 60) & (f0 <= 720)
+        self.assertTrue(np.all(out[~in_range] == 0), "越界帧必须转 0，不能钳成边界值")
+        self.assertGreaterEqual(float(out[in_range].min()), 160.0 - 1e-3)
+        self.assertLessEqual(float(out[in_range].max()), 720.0 + 1e-3)
 
     def test_invalid_range_raises(self):
         from rvc.pipeline.pitch.postprocess import apply_pitch_map

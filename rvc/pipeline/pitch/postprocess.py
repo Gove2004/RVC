@@ -131,10 +131,18 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max):
     在 MIDI 半音尺度上做线性映射，而不是 Hz 尺度：Hz 尺度线性映射的压缩比
     随音高变化，旋律会变形。半音尺度下所有音程统一缩放为 k 倍，相对形状不变。
 
-    音域侧钳制（不静音）：映射后超出 [dst_min, dst_max] 的帧钳制到最近边界，
-    避免破音的同时保持有声。原声音域 [src_min, src_max] 只用于校准比例。
-    **不要单独去掉下限**（只钳上限会让低音帧沿直线外推到模型音域外，实听
-    "作用不到"）。
+    越界帧转清音（不是钳制）：原声音域 [src_min, src_max] 之外的帧输出 0，
+    由下游当 UV 处理。映射是线性的，`ratio ∈ [0, 1]` 恰好等价于
+    `f0 ∈ [src_min, src_max]`，因此「撞到目标边界」与「原声越界」是同一批帧，
+    两种表述可以互换。
+
+    钳制会把一整段越界帧压成同一个频率（低端全 `dst_min`、高端全 `dst_max`），
+    听感是持续的单音嗡鸣——气声段被 RMVPE 报成 40~54Hz 时尤其明显，
+    而这些帧本来就是清音，转 0 反而恢复了它们的真实属性。
+
+    **0 在这条链路里不等于静音**：`pitchf=0` 让 `SineGen` 切到噪声激励，
+    离散 pitch 走插值后离散化，输出是由内容特征塑形的气声/耳语，
+    响度仍由 RMS 包络给出。要真正的静音得在输出侧做，不在这里。
 
     `out_m = dst_min + ratio * (dst_max - dst_min)` 无斜率约束，k = 两区间半音
     宽度之比。用户存档 60–720 → 160–720（k=0.6053）是他要的效果，别当 bug 改。
@@ -147,7 +155,7 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max):
         dst_min/dst_max: 目标音域（Hz）
 
     Returns:
-        映射后的 F0，类型与输入一致，清音保持 0，范围外钳制到边界
+        映射后的 F0，类型与输入一致，清音与越界帧均为 0
     """
     # 参数下限保护：避免 hz_to_midi(0) = -inf 导致 NaN
     _MIN_FREQ = 1.0
@@ -175,11 +183,15 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max):
     f0_m = hz_to_midi(ops.clip(f0, 1e-6, None), ops.xp)   # Hz → MIDI 半音
 
     ratio = (f0_m - c_src_min) / (c_src_max - c_src_min)   # 半音尺度线性映射
-    out_m = ops.clip(c_dst_min + ratio * (c_dst_max - c_dst_min), c_dst_min, c_dst_max)
+    out_m = c_dst_min + ratio * (c_dst_max - c_dst_min)
 
+    # 越界判定必须在 ratio 上做：算成 Hz 再比边界会因为浮点误差把边界帧判成越界。
+    # 判据用「原声音域」而非「目标边界」——两者等价（映射是从 src 线性映到 dst），
+    # 但前者不依赖映射后的数值，边界帧（ratio 恰为 0 或 1）不会误伤。
+    outside = (ratio < 0) | (ratio > 1)
     out = midi_to_hz(out_m, ops.xp)   # MIDI → Hz
-    # 原始 UV 帧 + NaN/inf 帧 → 输出 0
-    return ops.where(uv_mask, ops.zeros_like(out), ops.nan_to_num(out))
+    # 原始 UV 帧 + NaN/inf 帧 + 越界帧 → 输出 0
+    return ops.where(uv_mask | outside, ops.zeros_like(out), ops.nan_to_num(out))
 
 
 def _f0_to_mel(f0, xp):

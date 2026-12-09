@@ -2,8 +2,8 @@
 
 关键契约（用户裁定，勿动）：
 - 半音尺度线性映射（音程按常数斜率 k 缩放，k<1 时压缩——刻意行为）
-- 界外钳制到模型音域边界（不静音）——**双边**。只钳上限会让低音帧外推到
-  模型音域外，实听"作用不到"。不要去掉下限。
+- 越界帧转 0（清音），**不钳制到目标边界**。钳制会把一整段越界帧压成同一个
+  频率（低端全 dst_min、高端全 dst_max），听感是持续单音嗡鸣
 - 清音帧（0）全程保持 0：`SineGen` 靠它切噪声激励，清音插值会让擦音变正弦
 """
 import math
@@ -36,30 +36,40 @@ class TestPitchMap(unittest.TestCase):
             float(hz_to_midi(torch.tensor(640.0))) - float(hz_to_midi(torch.tensor(40.0))))
         self.assertAlmostEqual(dist_out, dist_in * k, places=3)
 
-    def test_clamp_above_dst_max(self):
-        # >640Hz 全部钳到 720（保持有声，不变静音）
+    def test_above_src_max_becomes_unvoiced(self):
+        """超过 src_max 的帧转 0，不再钳到 dst_max。"""
         f0 = torch.tensor([650.0, 800.0, 1000.0])
         out = apply_pitch_map(f0, 40.0, 640.0, 120.0, 720.0)
         for v in out:
-            self.assertAlmostEqual(float(v), 720.0, places=1)
+            self.assertEqual(float(v), 0.0)
 
-    def test_clamp_below_dst_min(self):
-        """低于 src_min 的帧钳到 dst_min（双边钳制，用户裁定保留）。"""
+    def test_below_src_min_becomes_unvoiced(self):
+        """低于 src_min 的帧转 0，不再钳到 dst_min。"""
         f0 = torch.tensor([10.0, 20.0])
         out = apply_pitch_map(f0, 40.0, 640.0, 120.0, 720.0)
         for v in out:
-            self.assertAlmostEqual(float(v), 120.0, places=1)
+            self.assertEqual(float(v), 0.0)
 
-    def test_low_frames_collapse_to_dst_min(self):
-        """气泡音段（30~60Hz）全部落到 dst_min —— 这是既定行为，不是 bug。
+    def test_boundaries_themselves_stay_voiced(self):
+        """恰在 src_min / src_max 上的帧必须映射到 dst 两端，不能被判成越界。
 
-        曾试过只钳上限让它们沿直线外推，用户实听"感觉作用不到"，已回退。
+        判据故意用 ratio 而不是「映射后的 Hz 比边界」：后者受浮点误差影响，
+        边界帧会时而被判越界，表现为长音起止处的随机断音。
+        """
+        f0 = torch.tensor([40.0, 640.0])
+        out = apply_pitch_map(f0, 40.0, 640.0, 120.0, 720.0)
+        self.assertAlmostEqual(float(out[0]), 120.0, places=3)
+        self.assertAlmostEqual(float(out[1]), 720.0, places=3)
+
+    def test_fry_registers_become_unvoiced(self):
+        """气泡音段（30~60Hz，低于 src_min）转清音，而不是全落到 dst_min。
+
+        这类帧多是气声被 RMVPE 报成的低频伪影，本来就是清音。
         """
         fry = torch.tensor([30.0, 40.0, 50.0, 60.0])
         out = apply_pitch_map(fry, 80.0, 640.0, 180.0, 800.0)
-        vals = [float(v) for v in out]
-        for v in vals:
-            self.assertAlmostEqual(v, 180.0, places=1)
+        for v in out:
+            self.assertEqual(float(v), 0.0)
 
     def test_uv_frames_stay_zero(self):
         f0 = torch.tensor([0.0, 200.0, 0.0])

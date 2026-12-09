@@ -146,16 +146,18 @@ function update() {
   const offset = mC - slope * mA;
 
   const m120 = hz2midi(120);
-  let outMidi120;
-  if (m120 < mA) outMidi120 = mC;
-  else if (m120 > mB) outMidi120 = mD;
-  else outMidi120 = slope * m120 + offset;
-  const outHz120 = midi2hz(outMidi120);
-  const deltaSemi = 12 * Math.log2(outHz120 / 120);
+  // 越界帧转清音，不钳制：in-range 之外没有可用输出
+  const outOfRange120 = m120 < mA || m120 > mB;
+  const outMidi120 = outOfRange120 ? null : slope * m120 + offset;
+  const outHz120 = outOfRange120 ? null : midi2hz(outMidi120);
+  const deltaSemi = outOfRange120 ? null : 12 * Math.log2(outHz120 / 120);
 
   document.getElementById('slope').textContent = slope.toFixed(3);
-  document.getElementById('out120').innerHTML = outHz120.toFixed(1) + ' <small>Hz</small>';
-  document.getElementById('delta120').innerHTML = (deltaSemi >= 0 ? '+' : '') + deltaSemi.toFixed(1) + ' <small>半音</small>';
+  document.getElementById('out120').innerHTML =
+    outOfRange120 ? '<small>越界 → 静音</small>' : outHz120.toFixed(1) + ' <small>Hz</small>';
+  document.getElementById('delta120').innerHTML =
+    outOfRange120 ? '<small>—</small>'
+      : (deltaSemi >= 0 ? '+' : '') + deltaSemi.toFixed(1) + ' <small>半音</small>';
   document.getElementById('ranges').innerHTML = inRange.toFixed(1) + ' / ' + outRange.toFixed(1) + ' <small>半音</small>';
 
   const lineData = [];
@@ -223,7 +225,7 @@ function update() {
       },
       {
         name: '120Hz点', type: 'scatter',
-        data: [[+m120.toFixed(2), +outMidi120.toFixed(2), '120', outHz120.toFixed(0)]],
+        data: outOfRange120 ? [] : [[+m120.toFixed(2), +outMidi120.toFixed(2), '120', outHz120.toFixed(0)]],
         symbolSize: 12, itemStyle: { color: '#ea6668', borderColor: '#fff', borderWidth: 2 },
         label: {
           show: true, formatter: p => `120→${p.data[3]}Hz`, position: 'top',
