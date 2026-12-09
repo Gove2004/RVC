@@ -100,9 +100,3 @@ NORMALIZE_PEAK_DEFAULT = 0.9
 NORMALIZE_DYNAMIC_MIX = 0.75
 # 峰值超过此值视为坏样本（削波失真），直接丢弃
 BAD_SAMPLE_PEAK = 2.5
-
-# ── 输出信道（rvc/dsp/channel.py）──
-# 带宽滑条量程（Hz）。下限取 3000：再窄就不是"有损链路"而是"电话"，人声骨架会散；
-# 上限取 15000 = 旁路（GUI 量程与热路径的旁路判断共用此值，两边不能各写一份）。
-BANDWIDTH_MIN_HZ = 3000.0
-BANDWIDTH_MAX_HZ = 15000.0

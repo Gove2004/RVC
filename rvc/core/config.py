@@ -5,14 +5,11 @@
 - f0: 基频提取相关（方法、阈值）
 - buffer: 缓冲区相关（block/crossfade/extra）
 - audio: 音频设备相关（采样率、设备）
-- channel: 输出信道（带宽、房间）
 - 顶层: rms_mix、volume、model_path、hubert
 """
 from dataclasses import dataclass, field
 
 from rvc.core.constants import (
-    BANDWIDTH_MAX_HZ,
-    BANDWIDTH_MIN_HZ,
     DEFAULT_TRAIN_SR,
     FCPE_CONFIDENCE_THRESHOLD_INFER,
     PITCH_MAP_TOP_HZ,
@@ -81,23 +78,6 @@ class BufferParams:
 
 
 @dataclass
-class ChannelParams:
-    """输出信道参数 — 让输出带上真实录音/传输的痕迹。
-
-    两项默认都是「关」：`bandwidth_hz` 取到上限即旁路、`room` 为 0 即干声，
-    所以升级后听感与加这一级之前逐样本相同，要痕迹得自己拖。
-
-    为什么只有这两个：试听下来噪声底、量化噪声、AGC 泵动、帧边界微闪这些
-    「码率感」在这套输出上听不出真实感，只是变脏；真正拉开差距的是高频被砍
-    （封闭感）和空间（声音有地方容身）。
-    """
-    # 带宽上限（Hz）。>= BANDWIDTH_MAX_HZ 即旁路。
-    bandwidth_hz: float = BANDWIDTH_MAX_HZ
-    # 房间距离：0 = 干声，1 = 远场（直达变弱、反射更多更晚、尾巴更长更暗）
-    room: float = 0.0
-
-
-@dataclass
 class AudioParams:
     """音频设备参数 — 采样率模式 + 设备选择。"""
     sr_mode: str = "model"  # model / device
@@ -112,7 +92,7 @@ class AudioParams:
 
 
 # InferenceParams 的嵌套分组清单（序列化 / 参数拷贝共用一份）
-PARAM_GROUPS = ("voice", "f0", "buffer", "audio", "channel")
+PARAM_GROUPS = ("voice", "f0", "buffer", "audio")
 
 
 @dataclass
@@ -126,7 +106,6 @@ class InferenceParams:
     f0: F0Params = field(default_factory=F0Params)
     buffer: BufferParams = field(default_factory=BufferParams)
     audio: AudioParams = field(default_factory=AudioParams)
-    channel: ChannelParams = field(default_factory=ChannelParams)
     rms_mix: float = 0.0
     volume: float = 1.0  # 输出音量增益（0.0-2.5，1.0=原始音量，纯标量乘法）
     model_path: str = ""
