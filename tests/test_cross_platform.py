@@ -115,6 +115,75 @@ class TestMultiprocessingUsesSpawn(unittest.TestCase):
         )
 
 
+class TestSubprocessTextDecodingExplicit(unittest.TestCase):
+    """subprocess 的文本模式必须显式指定 encoding。
+
+    `text=True` / `universal_newlines=True` 不带 encoding 时按 **locale** 解码。
+    Windows 中文环境是 GBK，而子进程输出常常是 UTF-8（ffmpeg 会把文件路径原样
+    打进 "Input #0 ... from '...'"），非 ASCII 字节一出现就在 subprocess 的读线程
+    里抛 UnicodeDecodeError。调用方看到的现象不是编码错误，而是 **stdout/stderr
+    变成空串**——读元信息失败、文件被静默丢弃，几乎无法从现象反推到编码上。
+
+    所以文本模式一律显式 utf-8（必要时配 errors="replace"）。
+    """
+
+    _CALLS = {"run", "Popen", "check_output", "check_call", "call"}
+
+    def _scan(self, root: Path) -> list[str]:
+        hits = []
+        for pkg in ("rvc", "gui"):
+            base = root / pkg
+            if not base.is_dir():
+                continue
+            for f in sorted(base.rglob("*.py")):
+                if "__pycache__" in f.parts:
+                    continue
+                tree = ast.parse(f.read_text(encoding="utf-8"), filename=str(f))
+                for node in ast.walk(tree):
+                    if not isinstance(node, ast.Call):
+                        continue
+                    fn = node.func
+                    if not (isinstance(fn, ast.Attribute)
+                            and fn.attr in self._CALLS
+                            and isinstance(fn.value, ast.Name)
+                            and fn.value.id == "subprocess"):
+                        continue
+                    # **kwargs 展开无法静态判定，交给人工
+                    if any(k.arg is None for k in node.keywords):
+                        continue
+                    kwargs = {k.arg: k.value for k in node.keywords}
+                    text_on = any(
+                        isinstance(kwargs.get(k), ast.Constant)
+                        and kwargs[k].value is True
+                        for k in ("text", "universal_newlines")
+                    )
+                    if text_on and "encoding" not in kwargs:
+                        hits.append(f"{f.relative_to(root)}:{node.lineno}")
+        return hits
+
+    def test_text_mode_has_encoding(self):
+        hits = self._scan(_PROJECT_ROOT)
+        self.assertFalse(
+            hits,
+            "subprocess 文本模式缺少 encoding（Windows 中文环境按 GBK 解码，"
+            "子进程输出含非 ASCII 字节时读线程崩溃、stdout/stderr 变空）：\n"
+            + "\n".join(hits),
+        )
+
+    def test_scanner_catches_missing_encoding(self):
+        """自检：扫描器真能抓到，而不是永远返回空。"""
+        import tempfile
+
+        src = ("import subprocess\n"
+               "subprocess.run(['ls'], capture_output=True, text=True)\n")
+        with tempfile.TemporaryDirectory() as d:
+            pkg = Path(d) / "rvc"
+            pkg.mkdir()
+            (pkg / "bad.py").write_text(src, encoding="utf-8")
+            hits = self._scan(Path(d))
+        self.assertEqual(len(hits), 1, f"扫描器未能识别缺失的 encoding，返回 {hits}")
+
+
 class TestNoPosixOnlyOrPlatformHostileCalls(unittest.TestCase):
     """全仓不许出现 POSIX 专有信号、shell=True、POSIX 文件锁。"""
 

@@ -219,10 +219,17 @@ def read_audio_metadata(path: str | Path, ffmpeg_path: str | None = None) -> dic
     if ffmpeg_path is None:
         ffmpeg_path = str(resolve_ffmpeg())
 
+    # encoding 必须显式指定 utf-8。ffmpeg 的输出是 UTF-8（文件名会原样出现在
+    # "Input #0 ... from '...'" 里），而 text=True 不带 encoding 时按 locale 解码
+    # ——Windows 中文环境是 GBK，含非 ASCII 文件名的每一行都会在 subprocess 的
+    # 读线程里抛 UnicodeDecodeError，stderr 变成空串，于是 Duration 解析失败、
+    # 这个文件被 probe_dataset 静默丢弃（素材时长统计整段缺失）。
+    # errors="replace" 兜住个别 tag 的编码异常：这里只用正则取 ASCII 的
+    # "Duration: / Stream #" 行，替换字符不影响结果，但能让探测继续。
     result = subprocess.run(
         [ffmpeg_path, "-hide_banner", "-i", str(path), "-f", "null", "-"],
-        capture_output=True, text=True, timeout=15,
-        creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=15, creationflags=CREATE_NO_WINDOW, stdin=subprocess.DEVNULL,
     )
     stderr = result.stderr
 
