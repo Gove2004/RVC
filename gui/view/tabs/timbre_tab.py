@@ -94,16 +94,17 @@ def build_timbre_tab(win: "InferWindowHost"):
     r = add_row(g, r, row_label("模型音域"),
                 win.pitch_map_dst_range, pitch_map_dst_label)
 
-    # ── 拐点（上尾余量，半音）──
-    # 主体线性段顶端停在模型音域上限以下多少：0 = 越过原声上限后音高不再上升
-    # （等于硬钳制），越大过渡越平缓、但整体音高被压得越低。
+    # ── 拐点（上尾余量，Hz）──
+    # 主体线性段顶端停在模型音域上限以下多少赫兹：0 = 越过原声上限后音高不再
+    # 上升（等于硬钳制），越大过渡越平缓、但整体音高被压得越低。
     win.pitch_map_knee_slider, pitch_map_knee_label = create_slider_row(
-        0.0, 6.0, 0.25, params.voice.pitch_map_knee, fmt=".2f", unit=" 半音",
+        0.0, 200.0, 5.0, params.voice.pitch_map_knee_hz, fmt=".0f", unit=" Hz",
     )
     win.pitch_map_knee_slider.setToolTip(
-        "拐点：模型音域上限往下留多少半音给高音做饱和过渡。\n"
+        "拐点：主体段顶端离模型音域上限还有多少 Hz，这段空间留给高音做饱和过渡。\n"
         "0 = 到顶就停（音高不再上升，听感接近钳制）；越大越平缓，"
-        "但主体段可用宽度被挤压、整体音高会更低。")
+        "但主体段可用宽度被挤压、整体音高会更低。\n"
+        "例：模型上限 720Hz、拐点 60Hz → 主体段最高 660Hz。")
     r = add_row(g, r, row_label("拐点"),
                 win.pitch_map_knee_slider, pitch_map_knee_label)
 

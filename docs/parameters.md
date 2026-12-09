@@ -28,6 +28,10 @@
   `f0_threshold_label` / `f0_threshold_tooltip`）：四处消费点（apply/collect/window
   信号与方法切换）共用，只写活动方法的阈值字段，行为锁在 `TestF0ThresholdHelpers`。
   阈值滑条与算法下拉框同排（没有独立的行标签），算法名因此落在滑条 tooltip 上。
+- 拐点（`pitch_map_knee_hz`）单位是 **Hz**：主体段顶端停在 `dst_max - 拐点`。
+  映射本身在半音尺度上做，换算 `12·log2(dst_max/(dst_max-拐点))` 由
+  `postprocess.knee_hz_to_semitones` 现算，所以同一份配置在不同 `dst_max` 下
+  顶端让出的 Hz 数不变。默认 60Hz（720 → 660，等价于原来的 1.5 半音）。
 - `enable_out2` 是**派生属性不持久化**：从 `output2_device` 派生（空/「不使用」→
   False，真实设备名 → True）。
 

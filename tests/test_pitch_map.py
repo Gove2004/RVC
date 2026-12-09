@@ -17,17 +17,18 @@ import torch
 
 from rvc.dsp.hz_midi import hz_to_midi, midi_to_hz
 from rvc.pipeline.pitch.postprocess import (
-    PITCH_MAP_TAIL_ROOM_SEMITONES,
+    PITCH_MAP_TAIL_ROOM_HZ,
     apply_pitch_map,
     interpolate_unvoiced,
+    knee_hz_to_semitones,
     median_filter_f0,
 )
 
 
-def _tail_top(src_max, dst_min, dst_max):
-    """主体段顶端（src_max 的映射值）——dst_max 往下留一个上尾余量。"""
+def _tail_top(dst_max, knee_hz=PITCH_MAP_TAIL_ROOM_HZ):
+    """主体段顶端（src_max 的映射值）——dst_max 往下让出 knee_hz。"""
     return float(midi_to_hz(
-        hz_to_midi(torch.tensor(dst_max)) - PITCH_MAP_TAIL_ROOM_SEMITONES))
+        hz_to_midi(torch.tensor(dst_max)) - knee_hz_to_semitones(knee_hz, dst_max)))
 
 
 class TestPitchMap(unittest.TestCase):
@@ -50,7 +51,7 @@ class TestPitchMap(unittest.TestCase):
         self.assertTrue(bool((out[1:] > out[:-1]).all()), "高端越界必须保持单调上升")
         # 饱和段总共只有「上尾余量」那么宽（约 60Hz），能爬掉四成以上就说明
         # 它还在动；恒定值（钳制）会在这里差 0
-        tail_room_hz = 720.0 - _tail_top(640.0, 120.0, 720.0)
+        tail_room_hz = 720.0 - _tail_top(720.0)
         self.assertGreater(float(out[-1]) - float(out[0]), 0.4 * tail_room_hz,
                            "饱和段几乎不动，等于钳制")
 
@@ -69,7 +70,8 @@ class TestPitchMap(unittest.TestCase):
         out = apply_pitch_map(f0, 40.0, 640.0, 120.0, 720.0)
         dist_in = 12.0
         dist_out = math.log2(float(out[1]) / float(out[0])) * 12
-        k = ((float(hz_to_midi(torch.tensor(720.0))) - PITCH_MAP_TAIL_ROOM_SEMITONES)
+        k = ((float(hz_to_midi(torch.tensor(720.0)))
+              - knee_hz_to_semitones(PITCH_MAP_TAIL_ROOM_HZ, 720.0))
              - float(hz_to_midi(torch.tensor(120.0)))) / (
             float(hz_to_midi(torch.tensor(640.0))) - float(hz_to_midi(torch.tensor(40.0))))
         self.assertAlmostEqual(dist_out, dist_in * k, places=3)
@@ -90,7 +92,7 @@ class TestPitchMap(unittest.TestCase):
         f0 = torch.tensor([40.0, 640.0])
         out = apply_pitch_map(f0, 40.0, 640.0, 120.0, 720.0)
         self.assertAlmostEqual(float(out[0]), 120.0, places=3)
-        self.assertAlmostEqual(float(out[1]), _tail_top(640.0, 120.0, 720.0), places=2)
+        self.assertAlmostEqual(float(out[1]), _tail_top(720.0), places=2)
 
     def test_numpy_and_torch_match(self):
         """两个后端逐值一致——推理走 torch、离线/训练走 numpy，口径只能有一份。"""
@@ -98,7 +100,7 @@ class TestPitchMap(unittest.TestCase):
 
         values = [0.0, 30.0, 40.0, 300.0, 640.0, 700.0, 900.0, 2000.0]
         # 两条分支都要对：拐点 > 0 走指数饱和，拐点 0 走硬钳制
-        for knee in (PITCH_MAP_TAIL_ROOM_SEMITONES, 0.0, 3.0):
+        for knee in (PITCH_MAP_TAIL_ROOM_HZ, 0.0, 120.0):
             with self.subTest(knee=knee):
                 args = (40.0, 640.0, 120.0, 720.0, knee)
                 got_t = apply_pitch_map(torch.tensor(values), *args).numpy()
@@ -137,11 +139,14 @@ class TestPitchMap(unittest.TestCase):
 
 
 class TestPitchMapKnee(unittest.TestCase):
-    """拐点（上尾余量）可调：默认值复现常量行为，0 退化成硬钳制。
+    """拐点（上尾余量，单位 Hz）可调：默认值复现常量行为，0 退化成硬钳制。
 
     这个旋钮同时改两件事——主体段顶端停在 dst_max 以下多少、上尾要多长跨度
     才逼近 dst_max——所以两个量必须一起验证，只测其中一个会让「拐点调了但
     斜率没跟着变」这种半拉子实现通过。
+
+    单位是 Hz 而不是半音：用户调的是「顶端还留多少赫兹」，所以 60 在 720 上
+    必须正好让到 660，且在别的 dst_max 下让出的 Hz 数不变（换算基准是 dst_max）。
     """
 
     CFG = (40.0, 640.0, 120.0, 720.0)
@@ -150,8 +155,16 @@ class TestPitchMapKnee(unittest.TestCase):
         """不传 knee 与传常量值必须逐位一致（GUI 缺省不改变既有行为）。"""
         f0 = torch.tensor([40.0, 300.0, 640.0, 900.0, 2000.0])
         default = apply_pitch_map(f0, *self.CFG)
-        explicit = apply_pitch_map(f0, *self.CFG, PITCH_MAP_TAIL_ROOM_SEMITONES)
+        explicit = apply_pitch_map(f0, *self.CFG, PITCH_MAP_TAIL_ROOM_HZ)
         self.assertTrue(torch.equal(default, explicit))
+
+    def test_body_top_is_dst_max_minus_knee_hz(self):
+        """拐点按 Hz 生效：60Hz 在 720 上让到 660，40Hz 在 600 上让到 560。"""
+        for dst_max, knee_hz in ((720.0, 60.0), (600.0, 40.0), (900.0, 100.0)):
+            with self.subTest(dst_max=dst_max, knee_hz=knee_hz):
+                out = apply_pitch_map(
+                    torch.tensor([640.0]), 40.0, 640.0, 120.0, dst_max, knee_hz)
+                self.assertAlmostEqual(float(out[0]), dst_max - knee_hz, delta=0.5)
 
     def test_zero_knee_clamps_above_src_max(self):
         """拐点 0 = 硬钳制：越过 src_max 后音高不再上升，但仍是浊音。"""
@@ -166,15 +179,25 @@ class TestPitchMapKnee(unittest.TestCase):
     def test_larger_knee_lowers_body_top(self):
         """拐点越大，主体顶端越低（让出的缓冲更宽），且仍严格单调、不越界。"""
         f0 = torch.tensor([640.0])
-        tops = [float(apply_pitch_map(f0, *self.CFG, k)[0]) for k in (0.0, 1.5, 3.0, 6.0)]
+        tops = [float(apply_pitch_map(f0, *self.CFG, k)[0])
+                for k in (0.0, 30.0, 60.0, 120.0)]
         self.assertEqual(tops, sorted(tops, reverse=True), f"顶端没随拐点下降：{tops}")
         self.assertGreater(tops[0], tops[-1])
         for top in tops:
             self.assertLessEqual(top, 720.0 + 1e-2)
 
+    def test_knee_beyond_dst_max_stays_finite(self):
+        """拐点设得比 dst_max 还大：先钳到 dst_max 的 90%，再被「余量不超过目标
+        音域 25%」兜住——结果是有限值，不是 inf/NaN，也不会退到 dst_min 附近。"""
+        out = apply_pitch_map(torch.tensor([640.0, 2000.0]), *self.CFG, 5000.0)
+        self.assertTrue(bool(torch.isfinite(out).all()))
+        self.assertTrue(bool((out > 0).all()))
+        self.assertTrue(bool((out <= 720.0 + 1e-2).all()))
+        self.assertGreater(float(out[0]), 400.0, "余量没被 25% 上限兜住")
+
     def test_negative_knee_behaves_like_zero(self):
         f0 = torch.tensor([640.0, 2000.0])
-        self.assertTrue(torch.equal(apply_pitch_map(f0, *self.CFG, -3.0),
+        self.assertTrue(torch.equal(apply_pitch_map(f0, *self.CFG, -30.0),
                                     apply_pitch_map(f0, *self.CFG, 0.0)))
 
     def test_knee_is_capped_on_narrow_dst(self):
@@ -306,7 +329,7 @@ class TestPitchMapSnapshot(unittest.TestCase):
         from rvc.pipeline.context import InferenceContext
         ctx = InferenceContext()
         self._reset(ctx, pitch_map_src_min=120.0, pitch_map_src_max=480.0)
-        self.assertEqual(ctx.pitch_map, (120.0, 480.0, 200.0, 800.0, 1.5))
+        self.assertEqual(ctx.pitch_map, (120.0, 480.0, 200.0, 800.0, 60.0))
 
     def test_inverted_keeps_previous_snapshot(self):
         """撕裂成 src_min > src_max 时沿用上一块的一致态。"""
@@ -326,7 +349,7 @@ class TestPitchMapSnapshot(unittest.TestCase):
         self._reset(ctx)
         self._reset(ctx, pitch_map_src_min=900.0, pitch_map_src_max=500.0)   # 撕裂态
         self._reset(ctx, pitch_map_src_min=150.0, pitch_map_src_max=900.0)   # 写完
-        self.assertEqual(ctx.pitch_map, (150.0, 900.0, 200.0, 800.0, 1.5))
+        self.assertEqual(ctx.pitch_map, (150.0, 900.0, 200.0, 800.0, 60.0))
 
 
 class TestCoarseF0MatchesUpstream(unittest.TestCase):

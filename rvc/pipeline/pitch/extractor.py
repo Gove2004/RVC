@@ -99,7 +99,7 @@ def postprocess_f0(f0, device, pitch_map) -> tuple[torch.Tensor, torch.Tensor]:
         f0: 原始连续 F0（可能是 np.ndarray 或 tensor，Hz）
         device: 目标设备
         pitch_map: 音域映射五元组
-            `(src_min, src_max, dst_min, dst_max, knee)`，knee 为上尾拐点（半音）。
+            `(src_min, src_max, dst_min, dst_max, knee)`，knee 为上尾拐点（Hz）。
             **不接受 config 对象**：实时路径的 config 是 runtime_params 的活引用，
             逐字段读取会在 GUI 拖滑条时跨线程撕裂，而元组是一个逻辑整体——
             调用方必须整体取好再传进来（实时路径见 InferenceContext.reset）。

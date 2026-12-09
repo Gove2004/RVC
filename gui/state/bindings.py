@@ -40,7 +40,7 @@ DERIVED_FIELDS = frozenset({"enable_out2"})
 BINDINGS = [
     # ── 音色参数（voice.*）──
     ("voice.formant", "formant_slider", FLOAT),
-    ("voice.pitch_map_knee", "pitch_map_knee_slider", FLOAT),
+    ("voice.pitch_map_knee_hz", "pitch_map_knee_slider", FLOAT),
     ("rms_mix", "rms_mix_slider", FLOAT),
     ("volume", "volume_slider", FLOAT),
     # ── F0 参数（f0.*）──

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from rvc.core.constants import (
     DEFAULT_TRAIN_SR,
     FCPE_CONFIDENCE_THRESHOLD_INFER,
-    PITCH_MAP_TAIL_ROOM_SEMITONES,
+    PITCH_MAP_TAIL_ROOM_HZ,
     RMVPE_THRESHOLD_INFER,
 )
 
@@ -49,11 +49,12 @@ class VoiceParams:
     pitch_map_src_max: float = 500.0
     pitch_map_dst_min: float = 200.0
     pitch_map_dst_max: float = 800.0
-    # 上尾拐点（半音）：模型音域顶端往下留多少给「超出原声音域的帧」做指数饱和。
+    # 上尾拐点（Hz）：模型音域顶端往下留多少赫兹给「超出原声音域的帧」做指数
+    # 饱和，即主体段顶端停在 dst_max - 拐点。
     # 0 = 上尾退化成硬钳制（越过原声上限后音高不再上升）；越大越平缓，但主体段
     # 可用宽度被挤压、整体音高被压低。默认值与
-    # `rvc.core.constants.PITCH_MAP_TAIL_ROOM_SEMITONES` 同一个值。
-    pitch_map_knee: float = PITCH_MAP_TAIL_ROOM_SEMITONES
+    # `rvc.core.constants.PITCH_MAP_TAIL_ROOM_HZ` 同一个值。
+    pitch_map_knee_hz: float = PITCH_MAP_TAIL_ROOM_HZ
 
 
 @dataclass

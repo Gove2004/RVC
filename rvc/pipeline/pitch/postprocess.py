@@ -8,13 +8,14 @@
 按 `if xp is torch` 把算法复制两份——两边的更新迟早不同步，而本模块
 存在的理由就是消灭这种漂移。
 """
+import math
 from types import ModuleType
 from typing import Any
 
 import numpy as np
 import torch
 
-from rvc.core.constants import PITCH_MAP_TAIL_ROOM_SEMITONES
+from rvc.core.constants import PITCH_MAP_TAIL_ROOM_HZ
 from rvc.dsp.hz_midi import hz_to_midi, midi_to_hz
 from rvc.dsp.mel import F0_MEL_MAX, F0_MEL_MIN, hz_to_mel_htk
 
@@ -29,6 +30,9 @@ _PITCH_MAP_CACHE_LIMIT = 128
 
 # 目标音域过窄时余量按这个比例收缩，避免主体段宽度变成 0 甚至负数
 _PITCH_MAP_TAIL_ROOM_MAX_RATIO = 0.25
+
+# 拐点（Hz）最多吃掉目标音域顶端的这个比例：再大 log2 就发散（余量趋近 dst_max）
+_PITCH_MAP_KNEE_MAX_FRACTION = 0.9
 
 # 音域映射预计算缓存：参数组合 → (src_min_m, src_max_m, dst_min_m, dst_max_m)
 # 避免每次调用重复计算 4 次 hz_to_midi（参数在运行时很少变化）
@@ -129,6 +133,25 @@ def _pitch_map_consts(key: tuple, ops: _Ops, f0: Any) -> tuple:
     return cached
 
 
+def knee_hz_to_semitones(knee_hz: float, dst_max: float) -> float:
+    """拐点（Hz）→ 上尾余量（半音），以 dst_max 为基准换算。
+
+    「顶端让出膝盖那么多赫兹」在 Hz 上是直观的（720 → 660 就是 60），但映射
+    本身在半音尺度上做，所以要用 12·log2(dst_max / (dst_max - knee_hz)) 换成
+    半音余量。同一个 knee_hz 在不同 dst_max 下让出的 Hz 数不变，这正是用户调的
+    那个量。
+
+    取 0 时返回 0（= 硬钳制分支），负值同 0；上限钳到 dst_max 的 90%，否则
+    余量逼近 dst_max、对数发散。
+    """
+    knee_hz = max(float(knee_hz), 0.0)
+    dst_max = max(float(dst_max), 1.0)
+    room_hz = min(knee_hz, dst_max * _PITCH_MAP_KNEE_MAX_FRACTION)
+    if room_hz <= 0.0:
+        return 0.0
+    return 12.0 * math.log2(dst_max / (dst_max - room_hz))
+
+
 def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max, knee=None):
     """半音尺度音域映射：主体线性缩放，上尾指数饱和。
 
@@ -146,7 +169,6 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max, knee=None):
       `out_m = dst_max_m - A·exp(-k·(f0_m - src_max_m)/A)`，A 是上尾余量。
       在 `f0 = src_max` 处值与导数（= k）都连续，之后斜率单调衰减、渐进于
       `dst_max_m` 但永不达到。
-
     高端为什么不能清零、钳制或折八度：这三条都在某个维度上崩掉。清零把谐波
     换成噪声激励（`pitchf=0`），听感是整段嘶哑漏气；钳制让整段恒定在同一
     频率，听感是机械的单音；折八度是 12 半音的跳变，听感是跑调（清零与钳制
@@ -163,11 +185,12 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max, knee=None):
         f0: 输入 F0（torch.Tensor 或 numpy.ndarray，单位 Hz），0=清音/UV
         src_min/src_max: 原声音域（Hz）
         dst_min/dst_max: 目标音域（Hz）
-        knee: 上尾余量（半音）。None 取 `PITCH_MAP_TAIL_ROOM_SEMITONES`。
-            它同时决定两件事：主体段顶端停在 dst_max 以下多少，以及上尾需要
-            多长的跨度才逼近 dst_max。取 0 = 上尾退化成硬钳制（越过 src_max
-            后音高不再上升），负数按 0 处理；目标音域过窄时按 25% 收缩，
-            避免主体段宽度被吃成 0。
+        knee: 上尾余量（Hz，即「主体顶端离 dst_max 还有多少赫兹」）。
+            None 取 `PITCH_MAP_TAIL_ROOM_HZ`。它同时决定两件事：主体段顶端停在
+            dst_max 以下多少，以及上尾需要多长的跨度才逼近 dst_max。取 0 = 上尾
+            退化成硬钳制（越过 src_max 后音高不再上升），负数按 0 处理；目标音域
+            过窄时按 25% 收缩，避免主体段宽度被吃成 0。Hz → 半音的换算见
+            `knee_hz_to_semitones`。
 
     Returns:
         映射后的 F0，类型与输入一致，恒落在 `[dst_min, dst_max]`；
@@ -179,7 +202,7 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max, knee=None):
     src_max = max(float(src_max), _MIN_FREQ)
     dst_min = max(float(dst_min), _MIN_FREQ)
     dst_max = max(float(dst_max), _MIN_FREQ)
-    knee_semi = PITCH_MAP_TAIL_ROOM_SEMITONES if knee is None else float(knee)
+    knee_hz = PITCH_MAP_TAIL_ROOM_HZ if knee is None else float(knee)
     if src_min >= src_max or dst_min >= dst_max:
         raise ValueError(
             f"音域映射参数无效：src=({src_min}, {src_max}) dst=({dst_min}, {dst_max})，"
@@ -195,9 +218,10 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max, knee=None):
     ops = _ops_for(f0)
     c_src_min, c_src_max, c_dst_min, c_dst_max = _pitch_map_consts(key, ops, f0)
 
-    # 上尾余量：目标音域过窄时按比例收缩，否则主体段宽度会被余量吃成 0 或负数
+    # 上尾余量：先把 Hz 换成半音（顶端正好让出 knee_hz），目标音域过窄时再按
+    # 比例收缩，否则主体段宽度会被余量吃成 0 或负数
     src_min_m, src_max_m, dst_min_m, dst_max_m = midi
-    tail_room = min(max(knee_semi, 0.0),
+    tail_room = min(knee_hz_to_semitones(knee_hz, dst_max),
                     _PITCH_MAP_TAIL_ROOM_MAX_RATIO * (dst_max_m - dst_min_m))
     k = (dst_max_m - tail_room - dst_min_m) / (src_max_m - src_min_m)
 
