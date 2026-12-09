@@ -100,7 +100,7 @@ def build_timbre_tab(win: "InferWindowHost"):
     # 量程跟着模型音域走：拐点高于模型上限就没意义（等于硬钳制），低于下限则
     # 主体段没有宽度。滑条贴着这两个边界，用户不用记 720 这个数。
     win.pitch_map_top_slider, pitch_map_top_label = create_slider_row(
-        params.voice.pitch_map_dst_min, params.voice.pitch_map_dst_max, 5.0,
+        params.voice.pitch_map_dst_min, params.voice.pitch_map_dst_max, 10.0,
         params.voice.pitch_map_top_hz, fmt=".0f", unit=" Hz",
     )
     win.pitch_map_top_slider.setToolTip(
