@@ -6,12 +6,8 @@
 
 ## git 跟踪 vs 本地未跟踪
 
-- `tools/` 被 git 跟踪的**只有** `tools/pitch_map_demo.html` 与 `tools/vb_loopback_latency.py`
-  （2026-12-07 复核，现场以 `git ls-files tools/` 为准）。实验/测量脚本与未跟踪数据大部分已删除。
-- 本地未跟踪目录（gitignore，仍在）：`tools/kaggle/`、`tools/new/`（约 2.3GB）、
-  `tools/horizon/`（探针，含 `probe.py`）。
-- **`tools/kaggle/weights/` 与 `artifacts_vctk/` 有 `assets/` 里没有的已训练模型**
-  （songyue40k_ktum_vctk 系），删掉不可恢复（git 安全规矩见 [conventions.md](conventions.md)）。
+- `tools/` 只剩 `tools/pitch_map_demo.html`（音域映射演示页，git 跟踪）。实验脚本、
+  探针结果、缓存与训练产物均已清除；需要时按下文的测量口径重写，别指望本地还有存档。
 - 历史探针脚本（`probe_pitch.py` 等）已清理、**现在不存在**，需要时按
   [measurements.md](measurements.md) 的探针判据与测量口径重写。
 
@@ -60,7 +56,6 @@
 
 ```bash
 git ls-files tools/                      # 跟踪的 tools 文件
-for d in tools/kaggle tools/new tools/horizon; do [ -d "$d" ] && echo "EXIST $d"; done
 for f in "/e/Download/audio/凤凰.wav" "/e/Download/audio/ah_sweep_step1.wav"; do
   [ -e "$f" ] && echo "EXIST $f" || echo "GONE $f"; done
 ls assets/hubert/ assets/models/songyue/  # 权重布局

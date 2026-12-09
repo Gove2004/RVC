@@ -43,8 +43,9 @@ _PREWARMED_WARMUP_ITERATIONS = 2
 
 # 驱动层延迟补偿（毫秒）。WASAPI 共享模式下 PortAudio 拿不到「系统混音器 + 声卡
 # 驱动缓冲」的真实深度（硬件时间戳偏小、stream.latency 偏大），只能靠校准值补。
-# 100.0 是用 tools/vb_loopback_latency.py 对拍得出的固定开销（虚拟线 + 系统混音器，
-# 与块长无关）：往 CABLE Input 写噪声脉冲、从 CABLE Output 录回，扣掉写入时刻取相关峰。
+# 100.0 是对拍得出的固定开销（虚拟线 + 系统混音器，与块长无关）：往 CABLE Input
+# 写噪声脉冲、从 CABLE Output 录回，扣掉写入时刻取相关峰。复现这一步需要自己写
+# 脚本，仓库里没有现成工具。
 # 换输出设备就不成立：走真实声卡时这一项要重新测，或直接改回 0。
 _DRIVER_LATENCY_COMPENSATION_MS = 100.0
 
