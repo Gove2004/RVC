@@ -1,9 +1,13 @@
 """rvc.pipeline.pitch.postprocess — 音域映射与中值滤波的核心语义。
 
 关键契约（用户裁定，勿动）：
-- 半音尺度线性映射（音程按常数斜率 k 缩放，k<1 时压缩——刻意行为）
-- 越界帧转 0（清音），**不钳制到目标边界**。钳制会把一整段越界帧压成同一个
-  频率（低端全 dst_min、高端全 dst_max），听感是持续单音嗡鸣
+- 半音尺度映射，主体段按常数斜率 k 缩放（k<1 时压缩——刻意的变声效果）
+- **低端**越界（f0 < src_min）转 0：那批帧多是气声被 RMVPE 报成的低频伪影，
+  钳制会把它们压成一个低频嗡鸣
+- **高端**越界（f0 > src_max）指数饱和到 dst_max，不清零也不钳制：清零让谐波
+  变成噪声激励（整段嘶哑），钳制让整段恒定在一个频率（机械单音），折八度是
+  12 半音跳变（跑调）。饱和保留「音还在往上走但走不动了」，且恒不越过
+  dst_max，所以永远不会给模型喂超限音高
 - 清音帧（0）全程保持 0：`SineGen` 靠它切噪声激励，清音插值会让擦音变正弦
 """
 import math
@@ -11,19 +15,52 @@ import unittest
 
 import torch
 
-from rvc.dsp.hz_midi import hz_to_midi
+from rvc.dsp.hz_midi import hz_to_midi, midi_to_hz
 from rvc.pipeline.pitch.postprocess import (
+    PITCH_MAP_TAIL_ROOM_SEMITONES,
     apply_pitch_map,
     interpolate_unvoiced,
     median_filter_f0,
 )
 
 
+def _tail_top(src_max, dst_min, dst_max):
+    """主体段顶端（src_max 的映射值）——dst_max 往下留一个上尾余量。"""
+    return float(midi_to_hz(
+        hz_to_midi(torch.tensor(dst_max)) - PITCH_MAP_TAIL_ROOM_SEMITONES))
+
+
 class TestPitchMap(unittest.TestCase):
-    def test_identity_when_domains_equal(self):
-        f0 = torch.tensor([80.0, 200.0, 400.0, 600.0])
-        out = apply_pitch_map(f0, 80.0, 640.0, 80.0, 640.0)
-        self.assertTrue(torch.allclose(out, f0, rtol=1e-4))
+    def test_output_never_exceeds_dst_max(self):
+        """任意大的 f0 都不能映射到 dst_max 以上——这是「模型超限」的唯一防线。"""
+        f0 = torch.tensor([700.0, 1200.0, 2400.0, 8000.0, 20000.0])
+        out = apply_pitch_map(f0, 40.0, 640.0, 120.0, 720.0)
+        self.assertTrue(bool((out <= 720.0 + 1e-2).all()),
+                        f"映射结果越过 dst_max：{out.tolist()}")
+
+    def test_above_src_max_saturates_monotonically(self):
+        """高端越界：不清零、不恒定，逐帧严格递增且趋近 dst_max。
+
+        恒定（钳制）会让整段高音变成同一个音；清零会让它变成气声——两者都
+        能被「值都相等」或「值等于 0」检测出来。
+        """
+        f0 = torch.tensor([640.0, 700.0, 800.0, 1000.0, 1400.0])
+        out = apply_pitch_map(f0, 40.0, 640.0, 120.0, 720.0)
+        self.assertTrue(bool((out > 0).all()), "高端越界不许转清音")
+        self.assertTrue(bool((out[1:] > out[:-1]).all()), "高端越界必须保持单调上升")
+        # 饱和段总共只有「上尾余量」那么宽（约 60Hz），能爬掉四成以上就说明
+        # 它还在动；恒定值（钳制）会在这里差 0
+        tail_room_hz = 720.0 - _tail_top(640.0, 120.0, 720.0)
+        self.assertGreater(float(out[-1]) - float(out[0]), 0.4 * tail_room_hz,
+                           "饱和段几乎不动，等于钳制")
+
+    def test_tail_is_continuous_with_body(self):
+        """src_max 处值与斜率连续：一帧之差不能跳变（跳变 = 咔哒声）。"""
+        f0 = torch.tensor([640.0, 640.5])
+        out = apply_pitch_map(f0, 40.0, 640.0, 120.0, 720.0)
+        step_semitones = math.log2(float(out[1]) / float(out[0])) * 12
+        self.assertLess(step_semitones, 0.05,
+                        "边界处斜率不连续，高音起止会有一声咔")
 
     def test_interval_scaled_by_constant_slope(self):
         # 设计行为：半音尺度线性映射，音程按常数斜率 k 缩放（k<1 时压缩——
@@ -32,16 +69,10 @@ class TestPitchMap(unittest.TestCase):
         out = apply_pitch_map(f0, 40.0, 640.0, 120.0, 720.0)
         dist_in = 12.0
         dist_out = math.log2(float(out[1]) / float(out[0])) * 12
-        k = (float(hz_to_midi(torch.tensor(720.0))) - float(hz_to_midi(torch.tensor(120.0)))) / (
+        k = ((float(hz_to_midi(torch.tensor(720.0))) - PITCH_MAP_TAIL_ROOM_SEMITONES)
+             - float(hz_to_midi(torch.tensor(120.0)))) / (
             float(hz_to_midi(torch.tensor(640.0))) - float(hz_to_midi(torch.tensor(40.0))))
         self.assertAlmostEqual(dist_out, dist_in * k, places=3)
-
-    def test_above_src_max_becomes_unvoiced(self):
-        """超过 src_max 的帧转 0，不再钳到 dst_max。"""
-        f0 = torch.tensor([650.0, 800.0, 1000.0])
-        out = apply_pitch_map(f0, 40.0, 640.0, 120.0, 720.0)
-        for v in out:
-            self.assertEqual(float(v), 0.0)
 
     def test_below_src_min_becomes_unvoiced(self):
         """低于 src_min 的帧转 0，不再钳到 dst_min。"""
@@ -51,7 +82,7 @@ class TestPitchMap(unittest.TestCase):
             self.assertEqual(float(v), 0.0)
 
     def test_boundaries_themselves_stay_voiced(self):
-        """恰在 src_min / src_max 上的帧必须映射到 dst 两端，不能被判成越界。
+        """恰在 src_min / src_max 上的帧必须是浊音，不能被判成越界。
 
         判据故意用 ratio 而不是「映射后的 Hz 比边界」：后者受浮点误差影响，
         边界帧会时而被判越界，表现为长音起止处的随机断音。
@@ -59,7 +90,26 @@ class TestPitchMap(unittest.TestCase):
         f0 = torch.tensor([40.0, 640.0])
         out = apply_pitch_map(f0, 40.0, 640.0, 120.0, 720.0)
         self.assertAlmostEqual(float(out[0]), 120.0, places=3)
-        self.assertAlmostEqual(float(out[1]), 720.0, places=3)
+        self.assertAlmostEqual(float(out[1]), _tail_top(640.0, 120.0, 720.0), places=2)
+
+    def test_numpy_and_torch_match(self):
+        """两个后端逐值一致——推理走 torch、离线/训练走 numpy，口径只能有一份。"""
+        import numpy as np
+
+        values = [0.0, 30.0, 40.0, 300.0, 640.0, 700.0, 900.0, 2000.0]
+        args = (40.0, 640.0, 120.0, 720.0)
+        got_t = apply_pitch_map(torch.tensor(values), *args).numpy()
+        got_n = np.asarray(apply_pitch_map(np.array(values, dtype=np.float32), *args))
+        np.testing.assert_allclose(got_t, got_n, rtol=1e-5, atol=1e-4)
+
+    def test_narrow_dst_shrinks_tail_room(self):
+        """目标音域很窄时余量按比例收缩，主体段宽度不能被吃成 0 或负数。"""
+        f0 = torch.tensor([40.0, 640.0, 2000.0])
+        out = apply_pitch_map(f0, 40.0, 640.0, 120.0, 130.0)
+        self.assertTrue(bool((out > 0).all()))
+        self.assertTrue(bool((out <= 130.0 + 1e-2).all()))
+        self.assertGreater(float(out[1]), float(out[0]),
+                           "余量没收缩，主体段被压成零宽度")
 
     def test_fry_registers_become_unvoiced(self):
         """气泡音段（30~60Hz，低于 src_min）转清音，而不是全落到 dst_min。

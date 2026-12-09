@@ -26,6 +26,18 @@ PITCH_BINS = PITCH_BIN_MAX - PITCH_BIN_MIN + 1  # 255
 # 音域映射缓存上限（MIDI 常量缓存与 (参数,设备) tensor 缓存共用同一上限）
 _PITCH_MAP_CACHE_LIMIT = 128
 
+# 音域映射上尾的余量（半音）。目标音域顶端往下留这么宽的一段给「超出原声
+# 声明音域的帧」做指数饱和，主体线性段就只用到 dst_max - 余量。
+#
+# 这个余量是「连续 + 单调 + 有界」三者同时成立的代价：一个从 dst_max 起单调
+# 递增的函数不可能不越过 dst_max，所以必须让主体段顶端停在下面，把剩下的
+# 空间留给饱和。取值是听感折中——太小会让上尾一两帧就顶到 720（等于硬钳制），
+# 太大则主体段的可用宽度被挤掉、整体音高被压低。
+PITCH_MAP_TAIL_ROOM_SEMITONES = 1.5
+
+# 目标音域过窄时余量按这个比例收缩，避免主体段宽度变成 0 甚至负数
+_PITCH_MAP_TAIL_ROOM_MAX_RATIO = 0.25
+
 # 音域映射预计算缓存：参数组合 → (src_min_m, src_max_m, dst_min_m, dst_max_m)
 # 避免每次调用重复计算 4 次 hz_to_midi（参数在运行时很少变化）
 # 无锁设计：GIL 保证单次 dict 读写原子；并发 check-then-set 最坏情况是两个线程
@@ -126,26 +138,31 @@ def _pitch_map_consts(key: tuple, ops: _Ops, f0: Any) -> tuple:
 
 
 def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max):
-    """半音尺度线性音域映射（音程按恒定斜率 k 等比缩放，旋律形状不变）。
+    """半音尺度音域映射：主体线性缩放，上尾指数饱和。
 
-    在 MIDI 半音尺度上做线性映射，而不是 Hz 尺度：Hz 尺度线性映射的压缩比
-    随音高变化，旋律会变形。半音尺度下所有音程统一缩放为 k 倍，相对形状不变。
+    在 MIDI 半音尺度上做映射，而不是 Hz 尺度：Hz 尺度线性映射的压缩比随音高
+    变化，旋律会变形。半音尺度下所有音程统一缩放为 k 倍，相对形状不变。
 
-    越界帧转清音（不是钳制）：原声音域 [src_min, src_max] 之外的帧输出 0，
-    由下游当 UV 处理。映射是线性的，`ratio ∈ [0, 1]` 恰好等价于
-    `f0 ∈ [src_min, src_max]`，因此「撞到目标边界」与「原声越界」是同一批帧，
-    两种表述可以互换。
+    三段的处理规则不同，原因是这三批帧的性质不同：
 
-    钳制会把一整段越界帧压成同一个频率（低端全 `dst_min`、高端全 `dst_max`），
-    听感是持续的单音嗡鸣——气声段被 RMVPE 报成 40~54Hz 时尤其明显，
-    而这些帧本来就是清音，转 0 反而恢复了它们的真实属性。
+    - **`f0 < src_min`（低端越界）→ 0**，交给下游当 UV。这批帧几乎都不是真
+      音高：RMVPE 在气声、清音边缘会报 40~54 Hz。转 0 是**归类**而不是兜底，
+      钳制反而会把气声压成一个低频嗡鸣。
+    - **`src_min ≤ f0 ≤ src_max` → 线性**，斜率
+      `k = (dst_max_m - 余量 - dst_min_m) / (src_max_m - src_min_m)`。
+    - **`f0 > src_max`（高端越界）→ 指数饱和**：
+      `out_m = dst_max_m - A·exp(-k·(f0_m - src_max_m)/A)`，A 是上尾余量。
+      在 `f0 = src_max` 处值与导数（= k）都连续，之后斜率单调衰减、渐进于
+      `dst_max_m` 但永不达到。
 
-    **0 在这条链路里不等于静音**：`pitchf=0` 让 `SineGen` 切到噪声激励，
-    离散 pitch 走插值后离散化，输出是由内容特征塑形的气声/耳语，
-    响度仍由 RMS 包络给出。要真正的静音得在输出侧做，不在这里。
+    高端为什么不能清零、钳制或折八度：这三条都在某个维度上崩掉。清零把谐波
+    换成噪声激励（`pitchf=0`），听感是整段嘶哑漏气；钳制让整段恒定在同一
+    频率，听感是机械的单音；折八度是 12 半音的跳变，听感是跑调。指数饱和
+    保留的是「音还在往上走，但走不动了」——它对应真实演唱里「顶不上去」，
+    是四者中唯一还在模型音域内的连续结果。
 
-    `out_m = dst_min + ratio * (dst_max - dst_min)` 无斜率约束，k = 两区间半音
-    宽度之比。用户存档 60–720 → 160–720（k=0.6053）是他要的效果，别当 bug 改。
+    **这个函数保证输出 ≤ dst_max**，对任意大的 f0 都成立。于是「输出音高超出
+    模型能力」这条失效路径在代码层面被消除，不再依赖用户把参数设对。
 
     参数无效（下限不低于上限）直接 raise：静默原样返回等于悄悄关掉变调。
 
@@ -155,7 +172,8 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max):
         dst_min/dst_max: 目标音域（Hz）
 
     Returns:
-        映射后的 F0，类型与输入一致，清音与越界帧均为 0
+        映射后的 F0，类型与输入一致，恒落在 `[dst_min, dst_max]`；
+        清音帧与低端越界帧为 0
     """
     # 参数下限保护：避免 hz_to_midi(0) = -inf 导致 NaN
     _MIN_FREQ = 1.0
@@ -178,20 +196,33 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max):
     ops = _ops_for(f0)
     c_src_min, c_src_max, c_dst_min, c_dst_max = _pitch_map_consts(key, ops, f0)
 
+    # 上尾余量：目标音域过窄时按比例收缩，否则主体段宽度会被余量吃成 0 或负数
+    src_min_m, src_max_m, dst_min_m, dst_max_m = midi
+    tail_room = min(PITCH_MAP_TAIL_ROOM_SEMITONES,
+                    _PITCH_MAP_TAIL_ROOM_MAX_RATIO * (dst_max_m - dst_min_m))
+    k = (dst_max_m - tail_room - dst_min_m) / (src_max_m - src_min_m)
+
     # 清音掩码在钳制前取：钳制把 0 抬到 1e-6，之后就找不到哪些是 UV 帧了
     uv_mask = f0 <= 0
     f0_m = hz_to_midi(ops.clip(f0, 1e-6, None), ops.xp)   # Hz → MIDI 半音
 
     ratio = (f0_m - c_src_min) / (c_src_max - c_src_min)   # 半音尺度线性映射
-    out_m = c_dst_min + ratio * (c_dst_max - c_dst_min)
+    out_m = c_dst_min + ratio * ((c_dst_max - tail_room) - c_dst_min)
+
+    # 上尾指数饱和。参数上界钳到 0：ratio ≤ 1 的帧本来会被 where 丢掉，但它们的
+    # exp 参数在低端会变成正的大数（f0→0 时 (f0_m - src_max_m) 极负），不钳会
+    # 溢出成 inf。钳到 0 后 exp ∈ (0, 1]，形状定形、无 inf、可进 CUDA Graph。
+    tail_arg = ops.clip(-k * (f0_m - c_src_max) / tail_room, None, 0.0)
+    tail_m = c_dst_max - tail_room * ops.xp.exp(tail_arg)
+    out_m = ops.where(ratio > 1, tail_m, out_m)
 
     # 越界判定必须在 ratio 上做：算成 Hz 再比边界会因为浮点误差把边界帧判成越界。
-    # 判据用「原声音域」而非「目标边界」——两者等价（映射是从 src 线性映到 dst），
+    # 判据用「原声音域」而非「目标边界」——两者等价（映射是从 src 映到 dst），
     # 但前者不依赖映射后的数值，边界帧（ratio 恰为 0 或 1）不会误伤。
-    outside = (ratio < 0) | (ratio > 1)
+    below = ratio < 0
     out = midi_to_hz(out_m, ops.xp)   # MIDI → Hz
-    # 原始 UV 帧 + NaN/inf 帧 + 越界帧 → 输出 0
-    return ops.where(uv_mask | outside, ops.zeros_like(out), ops.nan_to_num(out))
+    # 原始 UV 帧 + NaN/inf 帧 + 低端越界帧 → 输出 0
+    return ops.where(uv_mask | below, ops.zeros_like(out), ops.nan_to_num(out))
 
 
 def _f0_to_mel(f0, xp):

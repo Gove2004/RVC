@@ -80,7 +80,7 @@
 
   <div class="panel">
     <div id="chart"></div>
-    <div class="drag-hint">提示：可直接拖动图中蓝色端点调整参数；滑条与拖拽的吸附刻度跟随上方单位（Hz 按 10 取整 / 半音取整），数值标签始终同时给出两种单位</div>
+    <div class="drag-hint">提示：可直接拖动图中蓝色端点调整参数；滑条与拖拽的吸附刻度跟随上方单位（Hz 按 10 取整 / 半音取整），数值标签始终同时给出两种单位。原声上限之后的曲线进入饱和段，贴着红色虚线（模型上限）走——这一段不会越界，代价是音高爬升变缓。</div>
   </div>
 </div>
 
@@ -133,6 +133,12 @@ function onSlider(k) {
 
 let dragging = null; // 'left' | 'right' | null
 
+// 上尾余量：与 rvc/pipeline/pitch/postprocess.py 的 PITCH_MAP_TAIL_ROOM_SEMITONES 同值。
+// dst_max 是渐近线而不是顶点——主体段的顶端停在它下面，剩下的空间留给越界帧做饱和，
+// 于是映射曲线一路连续、单调，且永远不越过 dst_max（模型因此永远收不到超限音高）。
+const TAIL_ROOM = 1.5;
+const TAIL_SPAN = 12;   // 图上把上尾画到 src_max 往上一个八度
+
 function update() {
   for (const k of KEYS) {
     document.getElementById('val' + k).textContent =
@@ -142,29 +148,43 @@ function update() {
 
   const mA = hz2midi(A), mB = hz2midi(B), mC = hz2midi(C), mD = hz2midi(D);
   const inRange = mB - mA, outRange = mD - mC;
-  const slope = inRange ? outRange / inRange : 0;
-  const offset = mC - slope * mA;
+  const tailRoom = Math.min(TAIL_ROOM, 0.25 * outRange);   // 音域很窄时按比例收缩
+  const slope = inRange ? (outRange - tailRoom) / inRange : 0;
+
+  // 低端越界 → null（清音：那批帧多是气声误报，不是音高）
+  // 高端越界 → 指数饱和：值永远小于 dst_max，且与主体段在 src_max 处连续
+  const mapOut = m => {
+    if (m < mA) return null;
+    if (m <= mB) return mC + slope * (m - mA);
+    return mD - tailRoom * Math.exp(-slope * (m - mB) / tailRoom);
+  };
 
   const m120 = hz2midi(120);
-  // 越界帧转清音，不钳制：in-range 之外没有可用输出
-  const outOfRange120 = m120 < mA || m120 > mB;
-  const outMidi120 = outOfRange120 ? null : slope * m120 + offset;
-  const outHz120 = outOfRange120 ? null : midi2hz(outMidi120);
-  const deltaSemi = outOfRange120 ? null : 12 * Math.log2(outHz120 / 120);
+  const outMidi120 = mapOut(m120);
+  const outHz120 = outMidi120 === null ? null : midi2hz(outMidi120);
+  const deltaSemi = outHz120 === null ? null : 12 * Math.log2(outHz120 / 120);
 
   document.getElementById('slope').textContent = slope.toFixed(3);
   document.getElementById('out120').innerHTML =
-    outOfRange120 ? '<small>越界 → 静音</small>' : outHz120.toFixed(1) + ' <small>Hz</small>';
+    outHz120 === null ? '<small>低于原声下限 → 清音</small>'
+      : outHz120.toFixed(1) + ' <small>Hz</small>';
   document.getElementById('delta120').innerHTML =
-    outOfRange120 ? '<small>—</small>'
+    deltaSemi === null ? '<small>—</small>'
       : (deltaSemi >= 0 ? '+' : '') + deltaSemi.toFixed(1) + ' <small>半音</small>';
   document.getElementById('ranges').innerHTML = inRange.toFixed(1) + ' / ' + outRange.toFixed(1) + ' <small>半音</small>';
 
   const lineData = [];
-  const steps = 50;
+  const steps = 40;
   for (let i = 0; i <= steps; i++) {
-    const mIn = mA + (mB - mA) * i / steps;
-    const mOut = slope * mIn + offset;
+    const mIn = mA + inRange * i / steps;
+    const mOut = mapOut(mIn);
+    lineData.push([+mIn.toFixed(2), +mOut.toFixed(2), midi2hz(mIn).toFixed(0), midi2hz(mOut).toFixed(0)]);
+  }
+  // 上尾：src_max 往上一个八度，展示饱和段如何贴着 dst_max 走
+  const tailSteps = 24;
+  for (let i = 1; i <= tailSteps; i++) {
+    const mIn = mB + TAIL_SPAN * i / tailSteps;
+    const mOut = mapOut(mIn);
     lineData.push([+mIn.toFixed(2), +mOut.toFixed(2), midi2hz(mIn).toFixed(0), midi2hz(mOut).toFixed(0)]);
   }
 
@@ -207,6 +227,12 @@ function update() {
         lineStyle: { color: '#ccc', type: 'dashed', width: 1 }, symbol: 'none', silent: true
       },
       {
+        name: 'dst_max 渐近线', type: 'line',
+        data: [[+(mA - 2).toFixed(2), +mD.toFixed(2)],
+               [+(mB + TAIL_SPAN + 2).toFixed(2), +mD.toFixed(2)]],
+        lineStyle: { color: '#ea6668', type: 'dotted', width: 1 }, symbol: 'none', silent: true
+      },
+      {
         name: '映射直线', type: 'line', data: lineData,
         lineStyle: { color: '#8bc8ea', width: 3 }, symbol: 'none', silent: true, z: 2
       },
@@ -214,18 +240,20 @@ function update() {
         name: '端点', type: 'scatter',
         data: [
           { value: [+mA.toFixed(2), +mC.toFixed(2)], name: 'left', itemStyle: { color: '#5ba3d9' } },
-          { value: [+mB.toFixed(2), +mD.toFixed(2)], name: 'right', itemStyle: { color: '#5ba3d9' } }
+          { value: [+mB.toFixed(2), +(mD - tailRoom).toFixed(2)], name: 'right', itemStyle: { color: '#5ba3d9' } }
         ],
         symbolSize: 18,
         label: {
           show: true, position: 'top', fontSize: 11, fontWeight: 600, color: '#333',
-          formatter: p => p.data.name === 'left' ? `${Math.round(A)}→${Math.round(C)}` : `${Math.round(B)}→${Math.round(D)}`
+          formatter: p => p.data.name === 'left'
+            ? `${Math.round(A)}→${Math.round(C)}`
+            : `${Math.round(B)}→${Math.round(midi2hz(mD - tailRoom))}`
         },
         z: 3
       },
       {
         name: '120Hz点', type: 'scatter',
-        data: outOfRange120 ? [] : [[+m120.toFixed(2), +outMidi120.toFixed(2), '120', outHz120.toFixed(0)]],
+        data: outMidi120 === null ? [] : [[+m120.toFixed(2), +outMidi120.toFixed(2), '120', outHz120.toFixed(0)]],
         symbolSize: 12, itemStyle: { color: '#ea6668', borderColor: '#fff', borderWidth: 2 },
         label: {
           show: true, formatter: p => `120→${p.data[3]}Hz`, position: 'top',
@@ -242,7 +270,9 @@ const zr = chart.getZr();
 zr.on('mousedown', e => {
   const point = [e.offsetX, e.offsetY];
   const leftPx = chart.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, [hz2midi(hz.A), hz2midi(hz.C)]);
-  const rightPx = chart.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, [hz2midi(hz.B), hz2midi(hz.D)]);
+  // 右端点画在主体段顶端（dst_max 往下让出一个上尾余量），拖拽命中区要跟着走
+  const tailRoom = Math.min(TAIL_ROOM, 0.25 * (hz2midi(hz.D) - hz2midi(hz.C)));
+  const rightPx = chart.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, [hz2midi(hz.B), hz2midi(hz.D) - tailRoom]);
   const dist = (p1, p2) => Math.hypot(p1[0]-p2[0], p1[1]-p2[1]);
   if (dist(point, leftPx) < 20) dragging = 'left';
   else if (dist(point, rightPx) < 20) dragging = 'right';
