@@ -809,6 +809,33 @@ class TestCompactWindow(unittest.TestCase):
                                      f"「{tab}」页签把窗口最小宽顶到 "
                                      f"{page.minimumSizeHint().width()}px")
 
+    def test_initial_size_is_left_to_the_layout(self):
+        """初始 `resize` 必须小于任何可能的布局最小尺寸——即「交给布局」那一档。
+
+        给一个「看起来合理」的数值并不更保险：只要它大于最小尺寸就真的生效，
+        窗口每次启动都多留一圈空白，而且没人能一眼看出那是预设还是布局。比最小
+        尺寸还小的数会被 Qt 顶回去，等于「开在最紧凑档」。
+        """
+        import ast
+        from pathlib import Path
+
+        src = (Path(__file__).resolve().parents[1] / "gui/view/window.py").read_text(
+            encoding="utf-8")
+        sizes = [
+            (a.value, b.value)
+            for node in ast.walk(ast.parse(src))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "resize" and len(node.args) == 2
+            for a, b in [node.args]
+            if isinstance(a, ast.Constant) and isinstance(a.value, int)
+            and isinstance(b, ast.Constant) and isinstance(b.value, int)
+        ]
+        self.assertEqual(len(sizes), 1,
+                         f"window.py 应只有一处字面量 resize，实际 {sizes}")
+        w, h = sizes[0]
+        self.assertLess(w, 100, f"初始宽 {w} 已大于最小尺寸，会平白多留空白")
+        self.assertLess(h, 100, f"初始高 {h} 已大于最小尺寸，会平白多留空白")
+
     def test_knee_slider_tracks_model_range(self):
         """拐点量程跟着模型音域：它是主体段最高音高，不可能设到上限之外。"""
         slider = self.host.pitch_map_top_slider

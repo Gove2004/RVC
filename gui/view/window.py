@@ -90,10 +90,12 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("RVC")
-        # 初始尺寸取紧凑档，量级就是页签的最小尺寸（标签 + 滑条 + 数值三列，
-        # 约 280 宽）。更小的值会被布局最小宽直接顶回来，等于没设；需要更大
-        # 画面时用户自己拉 —— 三方控件都允许压缩，拉宽只会让滑条行程变长。
-        self.resize(300, 300)
+        # 初始尺寸交给布局：给一个小于最小尺寸的数，Qt 会把它顶到最小尺寸，
+        # 于是窗口开在最紧凑的一档（实测 292×236，由最高的设备页五行决定）。
+        # 写死一个「看起来合理」的数值反而会平白多留一圈空白——那个数值一旦
+        # 大于最小尺寸就生效，而最小尺寸本来就已经是能用的下限。
+        # 想要更大的画面用户自己拉：所有控件都允许压缩，拉宽只会让滑条行程变长。
+        self.resize(40, 30)
         self.controller = InferController(on_runtime_error=self._on_runtime_error)
         self.runtime_params = self.controller.runtime_params
         self.runtime_error.connect(self._handle_runtime_error)
