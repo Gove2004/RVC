@@ -69,7 +69,11 @@
         <div class="value" id="slope">-</div>
       </div>
       <div class="stat">
-        <div class="label">主体顶端 = 拐点 660 Hz</div>
+        <div class="label">拐点（主体顶端）
+          <input type="number" id="kneeIn" value="660" min="10" max="1000" step="1"
+                 oninput="onKneeInput()" onchange="onKneeCommit()"
+                 title="主体线性段的最高音高，绝对值。与 GUI 的拐点滑条一样被钳在模型音域内">
+          Hz</div>
         <div class="value" id="bodyTop">-</div>
       </div>
       <div class="stat">
@@ -94,7 +98,8 @@
     </div>
     <div class="drag-hint">
       三段规则（与 <code>apply_pitch_map</code> 一致）：<b>原声下限以左</b> → 输出清音 0（那批帧多是气声误报，不是音高）；<b>原声区间内</b> → 半音尺度直线，音程统一乘 k；<b>原声上限以右</b> → 指数饱和，贴着红色虚线（dst_max）走但永不到达，所以模型永远收不到超限音高，代价是这段音高爬升变缓。<br>
-      可直接拖动图中蓝色端点调整参数；滑条与拖拽的吸附刻度跟随上方单位（Hz 按 10 取整 / 半音取整），数值标签始终同时给出两种单位。
+      可直接拖动图中蓝色端点调整参数：左端点横向改原声下限、纵向改模型下限；右端点横向改原声上限、**纵向直接改拐点**。滑条与拖拽的吸附刻度跟随上方单位（Hz 按 10 取整 / 半音取整），数值标签始终同时给出两种单位。<br>
+      <b>拐点</b>也可在右上输入框里直接填（如 660）：它是主体段的最高音高、绝对值，被钳在模型音域 `[C, D]` 内——把 D 拖到它下面时拐点跟着收到新上限，和 GUI 的拐点滑条是同一条约束。
     </div>
   </div>
 </div>
@@ -149,16 +154,26 @@ function onSlider(k) {
 
 let dragging = null; // 'left' | 'right' | null
 
-// 拐点：主体线性段的最高音高，绝对值，与 rvc/core/constants.py 的 PITCH_MAP_TOP_HZ
-// 同值。dst_max 则是渐近线——更高帧走上尾指数饱和，永远逼近但不越过它，于是映射
-// 曲线一路连续、单调，模型永远收不到超限音高（用户调的是「我最高能唱到哪」，不是
-// 一个要跟 dst_max 做减法的宽度，所以改 D 时顶端不跟着走）。
+// 拐点 = 主体线性段的最高音高（绝对值），与 rvc/core/constants.py 的
+// PITCH_MAP_TOP_HZ 同值。dst_max 则是渐近线——更高的帧走上尾指数饱和，永远逼近
+// 但不越过它，于是曲线一路连续、单调，模型永远收不到超限音高。
+// 它是个绝对值：改 D 不会带着顶端一起走，只会在顶端越界时把它钳回 [C, D]，
+// 与 GUI 上「拐点滑条量程跟着模型音域」是同一条约束。
 // 映射在半音尺度上做，半音余量 = midi(D) - midi(拐点) = 12·log2(D / 拐点)；
-// 拐点高于 D 时余量为 0，退化成硬钳制。
-const TOP_HZ = 660;
+// 拐点贴住 D 时余量为 0，退化成硬钳制。
+let TOP_HZ = 660;
+function kneeHz() { return clamp(TOP_HZ, hz.C, hz.D); }
 function topSemi(dstMax) {
-  const top = Math.min(TOP_HZ, dstMax);
+  const top = Math.min(kneeHz(), dstMax);
   return top > 0 ? 12 * Math.log2(dstMax / top) : 0;
+}
+// 输入过程中只读不写：逐字符回写会把正在敲的中间值冲掉。
+// 失焦/回车才把钳过的值写回去，让框里显示的就是真正生效的那个数。
+function onKneeInput() { TOP_HZ = +document.getElementById('kneeIn').value || 0; update(); }
+function onKneeCommit() {
+  TOP_HZ = kneeHz();
+  document.getElementById('kneeIn').value = Math.round(TOP_HZ);
+  update();
 }
 const TAIL_SPAN = 12;   // 图上把上尾画到 src_max 往上一个八度
 
@@ -190,8 +205,14 @@ function update() {
   const deltaSemi = outHzProbe === null ? null : 12 * Math.log2(outHzProbe / probeHz);
 
   document.getElementById('slope').textContent = slope.toFixed(3);
+  // 输入框显示「真正生效的拐点」：越出模型音域、或被 25% 保护钳过时，框里是钳完的
+  // 值而不是你敲的那个，否则读数会和曲线对不上。正在打字时不回写，免得冲掉中间值。
+  const bodyTopHz = midi2hz(mD - tailRoom);
+  const kneeIn = document.getElementById('kneeIn');
+  if (document.activeElement !== kneeIn) kneeIn.value = Math.round(bodyTopHz);
   document.getElementById('bodyTop').innerHTML =
-    midi2hz(mD - tailRoom).toFixed(0) + ' <small>Hz</small>';
+    bodyTopHz.toFixed(0) + ' <small>Hz</small>'
+    + (Math.abs(bodyTopHz - kneeHz()) > 1 ? ' <small>← 受音域/25% 保护</small>' : '');
   document.getElementById('probeOut').innerHTML =
     outHzProbe === null ? '<small>低于原声下限 → 清音 0</small>'
       : outHzProbe.toFixed(1) + ' <small>Hz</small>'
@@ -324,11 +345,10 @@ zr.on('mousemove', e => {
   const outHz = quantize(midi2hz(midiCoord[1]));
   if (dragging === 'left') { setHz('A', inHz); setHz('C', outHz); }
   else {
-    // 右端点画在「主体顶端」（= 拐点），拖到哪就要把余量加回去
-    // 写进 D，否则松手后端点会跳开一个余量，和鼠标位置对不上。
-    const room = Math.min(topSemi(hz.D), 0.25 * Math.max(1e-3, hz2midi(hz.D) - hz2midi(hz.C)));
+    // 右端点就画在主体段顶端（= 拐点）：竖向拖拽直接改拐点，横向改原声上限。
+    // 拐点是绝对值、不与 D 联动，越界由 kneeHz() 钳回模型音域。
     setHz('B', inHz);
-    setHz('D', midi2hz(hz2midi(outHz) + room));
+    TOP_HZ = clamp(outHz, hz.C, hz.D);
   }
   syncSliders();
   update();
