@@ -709,6 +709,34 @@ class TestDeviceComboWidth(unittest.TestCase):
                              f"设备名把页签最小宽度顶宽了：{before} → {after}")
 
 
+class TestElidedCombos(unittest.TestCase):
+    """所有下拉框都走 ElidedCombo。
+
+    Qt 画非可编辑下拉框走 `CE_ComboBoxLabel`，只按编辑区裁剪、不给省略号，
+    文字放不下时切在字形中间——框里明明还有地方，读起来却像「右边不写了」。
+    所以「每个下拉框都是 ElidedCombo」这条要钉死，别哪天顺手改回 QComboBox()。
+    """
+
+    def test_every_combo_uses_elided_combo(self):
+        from gui.view.widgets import ElidedCombo
+
+        host, _pages = _build_all_pages()
+        for name in ("gpu_combo", "hostapi_combo", "input_combo", "sr_combo",
+                     "output_combo", "output2_combo", "f0_combo", "hubert_combo"):
+            self.assertIsInstance(getattr(host, name), ElidedCombo, name)
+
+    def test_popup_widens_to_widest_item(self):
+        """弹出列表撑到最长条目：点开是为了读全名，不能还是省略号。"""
+        from gui.view.widgets import ElidedCombo
+
+        combo = ElidedCombo()
+        combo.addItems(["短", "麦克风阵列 (Intel® Smart Sound Technology)"])
+        combo.resize(120, 28)
+        combo._widen_popup_to_widest_item()
+        widest = combo.view().fontMetrics().horizontalAdvance(combo.itemText(1))
+        self.assertGreaterEqual(combo.view().minimumWidth(), widest)
+
+
 class TestBindingsPathsExist(unittest.TestCase):
     """BINDINGS 里的参数路径必须能落到 `InferenceParams` 的真实字段上。
 

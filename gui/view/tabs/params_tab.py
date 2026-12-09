@@ -17,11 +17,11 @@
 """
 from typing import TYPE_CHECKING
 
-from PySide6.QtWidgets import QComboBox, QSizePolicy, QWidget
+from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from gui.state import bindings
 from gui.view.widgets import (
-    add_row, create_slider_row, form_grid, label_width, row_label,
+    ElidedCombo, add_row, create_slider_row, form_grid, label_width, row_label,
 )
 
 if TYPE_CHECKING:
@@ -36,15 +36,14 @@ def build_params_tab(win: "InferWindowHost"):
     r = 0
 
     # ── 音高算法 + 音高阈值 ──
-    win.f0_combo = QComboBox()
+    win.f0_combo = ElidedCombo()
     win.f0_combo.addItem("RMVPE", "rmvpe")
     win.f0_combo.addItem("FCPE", "fcpe")
     win.f0_combo.setMinimumHeight(28)
     # 宽度 = 四字标签宽：与另外四页共用同一条左列线。按文字取宽会到 90px，
-    # 那 42px 会平摊到整页左列上。放不下的算法名由 Qt 省略，tooltip 给全名。
+    # 那 42px 会平摊到整页左列上。放不下的算法名由 ElidedCombo 用省略号收尾，
+    # 展开列表按最长算法名加宽，所以点开就能看到全名。
     win.f0_combo.setFixedWidth(label_width())
-    # 弹出列表仍按内容宽（否则两个算法名在浮层里也被截）
-    win.f0_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
     win.f0_combo.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
     win.f0_combo.setCurrentIndex(0 if params.f0.method == "rmvpe" else 1)
     win.f0_combo.setToolTip(
