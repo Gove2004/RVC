@@ -13,8 +13,9 @@ if TYPE_CHECKING:
 def build_params_tab(win: "InferWindowHost"):
     """参数 Tab — 音高算法与阈值同排，其后是缓冲与响度参数。
 
-    音高阈值不单独占一行：它只对上面选中的那个算法有意义，所以和算法下拉框
-    并排——「选哪个算法、调哪个阈值」在视觉上就是一句话。
+    音高阈值不单独占一行：它只对左面选中的那个算法有意义，所以和算法下拉框
+    并排——「选哪个算法、调哪个阈值」在视觉上就是一句话。算法下拉框自己就是
+    这一行的标题，不再额外配文字标签。
     """
     params = win.runtime_params
     w = QWidget()
@@ -29,7 +30,7 @@ def build_params_tab(win: "InferWindowHost"):
     g.setColumnStretch(3, 3)
     r = 0
 
-    # ── 音高算法 + 音高阈值 ──
+    # ── 音高算法（下拉框自带名称，不再另配文字标签）+ 音高阈值 ──
     win.f0_combo = QComboBox()
     win.f0_combo.addItem("RMVPE", "rmvpe")
     win.f0_combo.addItem("FCPE", "fcpe")
@@ -44,8 +45,8 @@ def build_params_tab(win: "InferWindowHost"):
     )
     win.f0_threshold_slider.setToolTip(bindings.f0_threshold_tooltip(params.f0.method))
 
-    g.addWidget(QLabel("音高算法"), r, 0)
-    g.addWidget(win.f0_combo, r, 1)
+    # 下拉框占 col0+col1：左侧与其他行的文字标签同一起点，宽度也够放下算法名。
+    g.addWidget(win.f0_combo, r, 0, 1, 2)
     g.addWidget(win.f0_threshold_slider, r, 2)
     g.addWidget(f0_threshold_label, r, 3)
     r += 1
