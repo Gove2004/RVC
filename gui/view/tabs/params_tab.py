@@ -1,23 +1,23 @@
 """参数 Tab — 音高算法（+阈值）/ 块时长 / 上下文 / 淡化 / 响度因子。
 
 版式（三列：标签 | 控件 | 尾部，见 `gui/view/widgets/grid.py`）：
-    [RMVPE ▾]  [阈值滑条]       数值
-    块时长     [滑条]           数值
-    上下文     [滑条]           数值
-    淡化       [滑条]           数值
-    响度因子   [滑条]           数值
+    音高算法   [RMVPE ▾] [阈值滑条]   数值
+    块时长     [滑条]                数值
+    上下文     [滑条]                数值
+    淡化       [滑条]                数值
+    响度因子   [滑条]                数值
 
-首行没有文字标签：算法下拉框自己就是那一行的标题，占标签列。阈值不单独占一行，
-它只对左面选中的那个算法有意义，所以和下拉框并排——「选哪个算法、调哪个阈值」
-在视觉上就是一句话。下拉框宽度贴合最长的算法名（`AdjustToContents`），不撑满
-标签列：撑满会让它看起来像个输入框，也把下面四行滑条的左边界一起推右。
+首行四件东西：算法下拉与阈值滑条用 `pair(...)` 并排塞进控件列。阈值不单独占一行，
+它只对左面选中的那个算法有意义，「选哪个算法、调哪个阈值」在视觉上就是一句话。
+下拉框在 pair 里按 ratios=0 保持自身文字宽，不撑满控件列——既不会把滑条挤成一截，
+也不会因为宽得像输入框而抢眼。
 """
 from typing import TYPE_CHECKING
 
 from PySide6.QtWidgets import QComboBox, QSizePolicy, QWidget
 
 from gui.state import bindings
-from gui.view.widgets import add_row, create_slider_row, form_grid, row_label
+from gui.view.widgets import add_row, create_slider_row, form_grid, pair, row_label
 
 if TYPE_CHECKING:
     from gui.view.contracts import InferWindowHost
@@ -48,7 +48,9 @@ def build_params_tab(win: "InferWindowHost"):
         bindings.f0_active_threshold(params), fmt=".2f",
     )
     win.f0_threshold_slider.setToolTip(bindings.f0_threshold_tooltip(params.f0.method))
-    r = add_row(g, r, win.f0_combo, win.f0_threshold_slider, f0_threshold_label)
+    r = add_row(g, r, row_label("音高算法"),
+                pair(win.f0_combo, win.f0_threshold_slider, ratios=(0, 1)),
+                f0_threshold_label)
 
     # ── 采样长度（block_time）──
     win.block_time_slider, block_time_label = create_slider_row(0.01, 0.20, 0.01, params.buffer.block_time)
