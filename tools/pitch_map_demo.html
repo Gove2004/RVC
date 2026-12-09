@@ -172,30 +172,37 @@ function topSemi(dstMax) {
 const TAIL_SPAN = 12;   // 图上把上尾画到 src_max 往上一个八度
 const kneeEl = document.getElementById('E');
 const probeEl = document.getElementById('P');
-let PROBE_HZ = 661;
+let PROBE_HZ = 670;
+
+// 所有音高类滑条共用 10Hz 栅格（HZ_STEP），量程也吸附到同一栅格上：
+// 与 GUI 的音域/拐点滑条同刻度，页面上拖得出来的数就是界面里拖得出来的数。
+function snapDown(v) { return Math.floor(v / HZ_STEP) * HZ_STEP; }
+function snapUp(v) { return Math.ceil(v / HZ_STEP) * HZ_STEP; }
+function snapNear(v) { return Math.round(v / HZ_STEP) * HZ_STEP; }
 
 // 拐点滑条量程 = 模型音域 [C, D]：把 D 拖到拐点下面时，上限和设定值一起收到新上限，
-// 与 GUI 上「拐点滑条范围跟着音域走」是同一条约束。C == D 时留一格，避免滑条失效。
+// 与 GUI 上「拐点滑条范围跟着音域走」是同一条约束。音域窄于一格时留一格，避免滑条失效。
 function syncKneeSlider() {
-  const lo = Math.round(Math.min(hz.C, hz.D)), hi = Math.round(Math.max(hz.C, hz.D));
-  TOP_HZ = clamp(TOP_HZ, lo, hi);
+  const lo = snapUp(Math.min(hz.C, hz.D));
+  const hi = snapDown(Math.max(hz.C, hz.D));
+  TOP_HZ = clamp(snapNear(TOP_HZ), lo, Math.max(hi, lo));
   kneeEl.min = lo;
-  kneeEl.max = Math.max(hi, lo + 1);
-  kneeEl.step = 1;
-  kneeEl.value = Math.round(TOP_HZ);
+  kneeEl.max = Math.max(hi, lo + HZ_STEP);
+  kneeEl.step = HZ_STEP;
+  kneeEl.value = TOP_HZ;
 }
 function onKneeSlider() { TOP_HZ = +kneeEl.value; update(); }
 
 // 探测滑条量程 = 图上横轴范围（原声下限以左两个半音 ~ 原声上限以右一个八度），
 // 于是能拖到的点都在图里，读数不会指向看不见的地方。
 function syncProbeSlider(mA, mB) {
-  const lo = Math.max(1, Math.floor(midi2hz(mA - 2)));
-  const hi = Math.max(lo + 1, Math.ceil(midi2hz(mB + TAIL_SPAN + 2)));
-  PROBE_HZ = clamp(PROBE_HZ, lo, hi);
+  const lo = Math.max(HZ_STEP, snapUp(midi2hz(mA - 2)));
+  const hi = Math.max(snapDown(midi2hz(mB + TAIL_SPAN + 2)), lo + HZ_STEP);
+  PROBE_HZ = clamp(snapNear(PROBE_HZ), lo, hi);
   probeEl.min = lo;
   probeEl.max = hi;
-  probeEl.step = 1;
-  probeEl.value = Math.round(PROBE_HZ);
+  probeEl.step = HZ_STEP;
+  probeEl.value = PROBE_HZ;
 }
 function onProbeSlider() { PROBE_HZ = +probeEl.value; update(); }
 
