@@ -7,7 +7,7 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
 
 from types import SimpleNamespace
 
@@ -20,6 +20,62 @@ class _Win:
     runtime_params = InferenceParams()
 
 
+class _FullHost(QWidget):
+    """六页签共用宿主替身 — 只提供 build_* 期真正读到的属性。
+
+    与 MainWindow 的差别仅限于「没有引擎/托盘/设备目录」：控件与信号连接全是真的，
+    所以能验证版式归属（哪个控件在哪个页签）与绑定表完整性。
+    """
+
+    runtime_params = InferenceParams()
+    controller = SimpleNamespace(
+        models_dir=".", hubert_variants=("base", "chinese", "ktum"),
+        formant_range=(-2.5, 2.5), volume_range=(0.0, 2.5),
+        is_running=False, passthrough_running=False,
+    )
+
+    class _Offline:
+        def toggle_preview(self):
+            pass
+
+        def delete_output(self):
+            pass
+
+    offline_conversion = _Offline()
+
+    def _ha_changed(self, *_a):
+        pass
+
+    def _toggle_offline(self):
+        pass
+
+    def show_warning(self, m):
+        pass
+
+
+def _build_all_pages():
+    """构建六个页签，返回 (宿主, {页签名: 页容器})。"""
+    from gui.view.tabs.details_tab import build_details_tab
+    from gui.view.tabs.device_tab import build_device_tab
+    from gui.view.tabs.merge_tab import build_merge_tab
+    from gui.view.tabs.offline_tab import build_offline_tab
+    from gui.view.tabs.params_tab import build_params_tab
+    from gui.view.tabs.timbre_tab import build_timbre_tab
+
+    host = _FullHost()
+    host.model_tools = SimpleNamespace(inspect_model=lambda p: "")
+    pages = {
+        "设备": build_device_tab(host),
+        "音色": build_timbre_tab(host),
+        "参数": build_params_tab(host),
+        "离线": build_offline_tab(host),
+        "融合": build_merge_tab(host),
+        "详情": build_details_tab(host),
+    }
+    host._pages = pages   # 持有引用：页容器被 GC 后子控件随之销毁
+    return host, pages
+
+
 class TestTabsConstruct(unittest.TestCase):
     def test_params_tab_builds(self):
         from gui.view.tabs.params_tab import build_params_tab
@@ -27,8 +83,8 @@ class TestTabsConstruct(unittest.TestCase):
         w = build_params_tab(_Win())
         self.assertIsNotNone(w.layout())
 
-    def test_details_tab_no_inspect_button(self):
-        # 详情页契约：选定即自动解析，没有「查看」按钮
+    def test_details_tab_is_one_clickable_page(self):
+        # 详情页契约：整页就是一个可点击的输入/展示区，没有任何按钮或标签行
         from gui.view.tabs.details_tab import build_details_tab
 
         class _Ctrl:
@@ -43,8 +99,8 @@ class TestTabsConstruct(unittest.TestCase):
                 self.model_tools = _Tools()
 
         w = build_details_tab(_Win3())
-        btns = [b.text() for b in w.findChildren(QPushButton)]
-        self.assertEqual(btns, ["选择模型..."])
+        self.assertEqual(w.findChildren(QPushButton), [], "详情页不该再有按钮")
+        self.assertEqual(len(w.findChildren(QLabel)), 0, "详情页不该再有行标签")
 
 
 class TestTimbreTabFormant(unittest.TestCase):
@@ -163,14 +219,19 @@ class TestDropdowns(unittest.TestCase):
         return win
 
     def _device_win(self):
+        from types import SimpleNamespace
+
         from gui.view.tabs.device_tab import build_device_tab
 
-        class _DWin:
+        class _DWin(QWidget):
+            runtime_params = InferenceParams()
+            controller = SimpleNamespace(volume_range=(0.0, 2.5))
+
             def _ha_changed(self, *_a):
                 pass
 
         win = _DWin()
-        win._page, win._refresh = build_device_tab(win)
+        win._page = build_device_tab(win)
         return win
 
     def test_f0_combo_semantic_userdata(self):
@@ -193,19 +254,18 @@ class TestDropdowns(unittest.TestCase):
         win.runtime_params = InferenceParams()
         win.f0_combo = pw.f0_combo
         win.f0_threshold_slider = pw.f0_threshold_slider
-        win.f0_threshold_name = pw.f0_threshold_name
 
         win.f0_combo.setCurrentIndex(1)   # fcpe
         win._on_f0_method_changed()
         self.assertEqual(win.runtime_params.f0.method, "fcpe")
-        self.assertEqual(win.f0_threshold_name.text(), "FCPE 阈值")
+        self.assertIn("FCPE", win.f0_threshold_slider.toolTip())
         self.assertAlmostEqual(win.f0_threshold_slider.value(),
                                win.runtime_params.f0.fcpe_confidence_threshold, places=6)
 
         win.f0_combo.setCurrentIndex(0)   # rmvpe
         win._on_f0_method_changed()
         self.assertEqual(win.runtime_params.f0.method, "rmvpe")
-        self.assertEqual(win.f0_threshold_name.text(), "RMVPE 阈值")
+        self.assertIn("RMVPE", win.f0_threshold_slider.toolTip())
         self.assertAlmostEqual(win.f0_threshold_slider.value(),
                                win.runtime_params.f0.rmvpe_threshold, places=6)
 
@@ -459,6 +519,154 @@ class TestPassthroughDuringLoading(unittest.TestCase):
         lc._on_mode_passthrough()
         lc._cancel_load.assert_called_once()
         lc.controller.start_passthrough.assert_called_once_with(3, 7)
+
+
+class TestBindingsWidgetsExist(unittest.TestCase):
+    """BINDINGS 表里的控件必须真的被建出来。
+
+    绑定表是 apply_params/collect_params 的遍历源：名字写错或控件被版式重排时
+    顺手删掉，都只在启动路径上炸（AttributeError），而启动路径没有单测。
+    """
+
+    def test_every_bindings_widget_exists(self):
+        from gui.state.bindings import BINDINGS
+
+        host, _ = _build_all_pages()
+        for path, widget, _kind in BINDINGS:
+            self.assertTrue(hasattr(host, widget),
+                            f"参数 {path} 绑定的控件 {widget} 没被任何页签建出来")
+
+
+class TestWidgetsLiveOnTheRequestedTab(unittest.TestCase):
+    """版式归属：参数搬到哪个页签是产品决定，别在重构时搬回去。
+
+    输出音量归设备页（它是设备链路的一部分），响度因子归参数页（它是合成参数），
+    拐点归音色页（它和两个音域滑条是一组）。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.host, cls.pages = _build_all_pages()
+
+    def _assert_on(self, tab: str, widget: str):
+        w = getattr(self.host, widget)
+        self.assertTrue(self.pages[tab].isAncestorOf(w),
+                        f"{widget} 不在「{tab}」页签里")
+
+    def test_volume_slider_on_device_tab(self):
+        self._assert_on("设备", "volume_slider")
+
+    def test_rms_mix_slider_on_params_tab(self):
+        self._assert_on("参数", "rms_mix_slider")
+
+    def test_knee_slider_on_timbre_tab(self):
+        self._assert_on("音色", "pitch_map_knee_slider")
+
+    def test_offline_output_picker_on_offline_tab(self):
+        self._assert_on("离线", "offline_output_btn")
+
+    def test_inspect_view_on_details_tab(self):
+        self._assert_on("详情", "inspect_view")
+
+    def test_gpu_refresh_on_device_tab(self):
+        self._assert_on("设备", "gpu_refresh_btn")
+
+    def test_no_progress_bar_anywhere(self):
+        """进度已改为提示文本：不许再出现 QProgressBar（两个入口会自相矛盾）。"""
+        from PySide6.QtWidgets import QProgressBar
+
+        self.assertEqual(self.pages["离线"].findChildren(QProgressBar), [])
+
+
+class TestOfflineProgressAsText(unittest.TestCase):
+    """离线页没有进度条：状态文案与百分比拼成同一行，且各自独立可更新。
+
+    controller 用 offline_set_status / offline_set_progress 两个入口分别更新，
+    所以 view 侧必须分别缓存再合成——否则后到的那个会把先到的擦掉，
+    表现为「取消时百分比把正在取消...冲掉」或反过来。
+    """
+
+    def _host(self):
+        from gui.view.host_impl import HostContractMixin
+        from gui.view.tabs.offline_tab import build_offline_tab
+
+        class _OfflineHost(HostContractMixin, QWidget):
+            offline_conversion = _FullHost._Offline()
+
+            def _toggle_offline(self):
+                pass
+
+            def show_warning(self, m):
+                pass
+
+        host = _OfflineHost()
+        host._page = build_offline_tab(host)   # 真实控件：复位路径也要能跑
+        return host
+
+    def test_status_and_percent_combine(self):
+        host = self._host()
+        host.offline_set_status("转换中")
+        host.offline_set_progress(45, 100)
+        self.assertEqual(host.offline_status.text(), "转换中  45%")
+
+    def test_percent_survives_later_status_update(self):
+        host = self._host()
+        host.offline_set_progress(30, 100)
+        host.offline_set_status("正在取消...")
+        self.assertEqual(host.offline_status.text(), "正在取消...  30%")
+
+    def test_progress_without_status_shows_percent_only(self):
+        host = self._host()
+        host.offline_set_progress(7, 10)
+        self.assertEqual(host.offline_status.text(), "70%")
+
+    def test_reset_clears_percent(self):
+        host = self._host()
+        host.offline_set_progress(100, 100)
+        host.offline_reset("完成: out.wav")
+        self.assertEqual(host.offline_status.text(), "完成: out.wav")
+
+    def test_zero_total_is_ignored(self):
+        """total=0 时不能除零，也不该把上一条百分比冲成 0%。"""
+        host = self._host()
+        host.offline_set_progress(50, 100)
+        host.offline_set_progress(0, 0)
+        self.assertEqual(host.offline_status.text(), "50%")
+
+
+class TestOfflineOutputPicker(unittest.TestCase):
+    """输出路径选择器：选输入时自动派生，但用户改过之后不再被冲掉。"""
+
+    def _host(self):
+        from gui.view.tabs.offline_tab import build_offline_tab
+
+        host = _FullHost()
+        host._page = build_offline_tab(host)
+        return host
+
+    def test_input_pick_fills_derived_output(self):
+        host = self._host()
+        host.offline_input_btn.set_path("E:/audio/aaa.wav")
+        self.assertEqual(host.offline_output_btn.path(), "E:/audio/aaa_converted.wav")
+
+    def test_derived_output_follows_later_input_changes(self):
+        host = self._host()
+        host.offline_input_btn.set_path("E:/audio/aaa.wav")
+        host.offline_input_btn.set_path("E:/audio/bbb.wav")
+        self.assertEqual(host.offline_output_btn.path(), "E:/audio/bbb_converted.wav")
+
+    def test_user_choice_is_not_clobbered(self):
+        host = self._host()
+        host.offline_input_btn.set_path("E:/audio/aaa.wav")
+        host.offline_output_btn.set_path("D:/elsewhere/x.wav")
+        host.offline_input_btn.set_path("E:/audio/bbb.wav")
+        self.assertEqual(host.offline_output_btn.path(), "D:/elsewhere/x.wav",
+                         "用户选过的输出路径被输入变化冲掉了")
+
+    def test_missing_suffix_is_completed(self):
+        host = self._host()
+        host.offline_output_btn.set_path("D:/elsewhere/no_ext")
+        self.assertEqual(host.offline_output_btn.path(), "D:/elsewhere/no_ext.wav")
 
 
 if __name__ == "__main__":

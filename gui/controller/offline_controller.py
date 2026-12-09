@@ -28,7 +28,8 @@ logger = logging.getLogger(__name__)
 # 放在 controller 层（view 层禁止运行时 import rvc，见 tests/test_layering.py）。
 AUDIO_FILTER = "音频 (" + " ".join(f"*{ext}" for ext in sorted(AUDIO_EXTS)) + ")"
 
-# 输出文件后缀：输出恒与输入同目录，只在文件名后追加该后缀（界面不可修改）
+# 输出文件默认后缀：输出默认与输入同目录，只在文件名后追加该后缀。
+# 这只是**默认值**——界面上的「输出文件」是可改的路径选择器。
 OUTPUT_SUFFIX = "_converted.wav"
 
 
@@ -81,8 +82,8 @@ class OfflineConversion:
             self.host.show_warning(f"文件不存在: {inp}")
             return
 
-        # 输出路径由输入派生（界面上是只读文本，用户不可修改）
-        out = default_output_path(inp)
+        # 输出路径来自界面上那个可改的「输出文件」；空着才回落到派生路径
+        out = self._output_path()
 
         pth = self.host.offline_model_path()
         if not pth:
@@ -134,8 +135,14 @@ class OfflineConversion:
     # ── 输出文件监听 / 删除 ──
 
     def _output_path(self) -> str:
-        """由当前输入文件派生输出路径（未选输入返回空串）。"""
-        return default_output_path(self.host.offline_input_path())
+        """输出路径：界面选过的优先，未选则按输入派生（未选输入返回空串）。
+
+        派生值只是**默认值**（选输入时由 view 自动填进输出选择器）；用户改成
+        别处之后，转换/监听/删除都必须跟着他选的那条路径走，否则会出现
+        「转换写到 A、删除删掉 B」这种分叉。
+        """
+        return self.host.offline_output_path() or default_output_path(
+            self.host.offline_input_path())
 
     def _preview_active(self) -> bool:
         import sounddevice as sd

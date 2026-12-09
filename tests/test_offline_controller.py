@@ -11,12 +11,13 @@ class FakeHost:
     """OfflineViewHost / DeviceViewHost 替身 — 记录全部语义调用。"""
 
     def __init__(self, input_path="", model_path="m.pth", hubert="chinese",
-                 running=False, exists=None, loading=False):
+                 running=False, exists=None, loading=False, output_path=""):
         self.controller = mock.Mock()
         self.controller.is_running = running
         self.controller.passthrough_running = False
         self._loading = loading
         self._input_path = input_path
+        self._output_path = output_path
         self._model_path = model_path
         self._hubert = hubert
         self._exists = exists if exists is not None else (lambda p: bool(p))
@@ -29,6 +30,9 @@ class FakeHost:
     # 读取
     def offline_input_path(self):
         return self._input_path
+
+    def offline_output_path(self):
+        return self._output_path
 
     def offline_model_path(self):
         return self._model_path
@@ -175,6 +179,18 @@ class TestStartConversionHappyPath(unittest.TestCase):
         self.assertNotIn("hubert", kwargs)
         self.assertTrue(conv.is_converting)
         self.assertIsNotNone(host.last_call("enter_converting"))
+
+    def test_user_output_path_wins_over_derived(self):
+        """输出文件是可改的选择器：选过就按它写，没选才回落到派生路径。"""
+        host = FakeHost(input_path="E:/audio/aaa.wav", model_path="m.pth",
+                        output_path="D:/elsewhere/bbb.wav")
+        conv = _make_conversion(host)
+        with mock.patch("gui.controller.offline_controller.os.path.exists", lambda p: True), \
+             mock.patch("gui.controller.offline_controller.OfflineParams.from_inference") as from_inf, \
+             mock.patch("gui.controller.offline_controller.OfflineWorker", _FakeWorker):
+            from_inf.return_value = mock.Mock()
+            conv.start_conversion()
+        self.assertEqual(from_inf.call_args.kwargs["output_path"], "D:/elsewhere/bbb.wav")
 
     def test_cancel_when_idle_is_noop(self):
         host = FakeHost()

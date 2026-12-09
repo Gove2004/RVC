@@ -25,8 +25,9 @@
   （hostapi 的 currentTextChanged 触发按驱动重扫重填，顺序颠倒会让设备回填全部落空、
   静默回落首项）。锁在 `TestBindingsOrdering`。
 - F0 阈值单源 helper（`f0_active_threshold` / `f0_store_threshold` /
-  `f0_threshold_label`）：四处消费点（apply/collect/window 信号与方法切换）共用，
-  只写活动方法的阈值字段，行为锁在 `TestF0ThresholdHelpers`。
+  `f0_threshold_label` / `f0_threshold_tooltip`）：四处消费点（apply/collect/window
+  信号与方法切换）共用，只写活动方法的阈值字段，行为锁在 `TestF0ThresholdHelpers`。
+  阈值滑条与算法下拉框同排（没有独立的行标签），算法名因此落在滑条 tooltip 上。
 - `enable_out2` 是**派生属性不持久化**：从 `output2_device` 派生（空/「不使用」→
   False，真实设备名 → True）。
 
@@ -34,7 +35,7 @@
 
 | 参数 | 生效方式 |
 |---|---|
-| pitch_map 四元组 / F0 阈值 / rms_mix / volume | 热生效（rms_mix/volume 块首快照、pitch_map 回调活读见 [realtime-pipeline.md](realtime-pipeline.md) 跨线程契约；F0 阈值活读与图键行为见其 CUDA Graph 契约节） |
+| pitch_map 五元组（src/dst 上下限 + 拐点）/ F0 阈值 / rms_mix / volume | 热生效（rms_mix/volume 块首快照、pitch_map 回调活读见 [realtime-pipeline.md](realtime-pipeline.md) 跨线程契约；F0 阈值活读与图键行为见其 CUDA Graph 契约节） |
 | `f0.method` | 热切换：GUI 只写 `runtime_params.f0.method`；每块推理经 `create_f0_extractor` 按当前方法取提取器，方法变化时释放旧方法模型（`switch_f0_method→release`），新模型首次加载发生在推理路径上，切换后首块可能顿一下 |
 | formant | 滑条提交（松开）即停止转换，**不自动重启**，下次启动生效（b02c2d9）；启动时全量程预捕获图 |
 | buffer 三参数（block/crossfade/extra） | 拖动即自动停止转换（几何变了图签名全变），下次启动生效 |

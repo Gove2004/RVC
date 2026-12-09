@@ -255,8 +255,8 @@ class InferencePipeline:
         state.last_input_pitch_gpu = ((f0_raw_flat * mask).sum(), mask.sum())
 
         # confidence 刻意不传入：postprocess_f0 不消费它。
-        # 音域映射四元组取块首快照（ctx.reset 已整体取好），不在这里活读
-        # runtime_params.voice 的四个字段——那是跨线程撕裂的来源。
+        # 音域映射五元组取块首快照（ctx.reset 已整体取好），不在这里活读
+        # runtime_params.voice 的五个字段——那是跨线程撕裂的来源。
         pitch, pitchf = postprocess_f0(
             f0_raw_flat,
             state.device,

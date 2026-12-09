@@ -3,6 +3,10 @@
 controller 层禁止触碰控件；本模块把「语义」归结为「控件机械操作」。
 独立成 mixin 只为文件组织：window.py 保留装配 / 信号连接 / 模式切换，
 全部宿主契约方法集中在这里。按钮文案恒 2 字（换长度会撑动整列宽度，刻意设计）。
+
+离线页只有一条提示文本，进度不再单占一条进度条：这里把「状态文案」和
+「百分比」拼成同一行（`状态  45%`），两者各自被 controller 独立更新，所以
+必须分别缓存再合成，不能谁后到谁覆盖。
 """
 from PySide6.QtWidgets import QMessageBox
 
@@ -12,10 +16,18 @@ from gui.state.bindings import OUTPUT2_NONE_TEXT
 class HostContractMixin:
     """MainWindow 混入：离线转换与设备下拉框的宿主契约实现。"""
 
+    # 类级缺省：契约方法可能被测代码直接调用（不经过 __init__），
+    # 用类属性兜底比在每个构造路径里重复初始化更稳。
+    _offline_pct: int | None = None
+    _offline_status_text: str = ""
+
     # ── 离线转换 OfflineViewHost ──
 
     def offline_input_path(self) -> str:
         return self.offline_input_btn.path().strip()
+
+    def offline_output_path(self) -> str:
+        return self.offline_output_btn.path().strip()
 
     def offline_model_path(self) -> str:
         return self.model_path_btn.path().strip()
@@ -48,39 +60,56 @@ class HostContractMixin:
 
     def offline_enter_converting(self) -> None:
         self.offline_button.setText("取消")
-        # 输入文件也锁住：输出路径由输入派生，转换途中改选输入会让「完成」
-        # 之后的输出行/监听/删除全部指向另一个文件（用户听到或删掉的是旧产物）
+        # 输入/输出都锁住：转换途中改路径会让「完成」之后的监听/删除指向
+        # 另一个文件（用户听到或删掉的是旧产物）
         self.offline_input_btn.setEnabled(False)
+        self.offline_output_btn.setEnabled(False)
         self.offline_preview_btn.setEnabled(False)
         self.offline_delete_btn.setEnabled(False)
-        self.offline_status.setText("初始化...")
-        self.offline_progress.setValue(0)
+        self._offline_pct = 0
+        self._offline_status_text = "初始化..."
+        self._refresh_offline_text()
 
     def offline_enter_cancelling(self) -> None:
         self.offline_button.setEnabled(False)
-        self.offline_status.setText("正在取消...")
+        self._offline_status_text = "正在取消..."
+        self._refresh_offline_text()
 
     def offline_reset(self, status: str) -> None:
         self.offline_button.setEnabled(True)
         self.offline_button.setText("开始")
         self.offline_input_btn.setEnabled(True)
+        self.offline_output_btn.setEnabled(True)
         self.offline_preview_btn.setEnabled(True)
         self.offline_delete_btn.setEnabled(True)
-        self.offline_status.setText(status)
+        self._offline_pct = None
+        self._offline_status_text = status
+        self._refresh_offline_text()
 
     def offline_set_progress(self, current: int, total: int) -> None:
-        """只推进度条。状态行由 controller 经 offline_set_status 单独控制——
-        取消时状态行要停在「正在取消...」，不能被进度覆盖。"""
+        """只更新百分比。状态文案由 controller 经 offline_set_status 单独控制——
+        取消时文案要停在「正在取消...」，不能被进度覆盖。"""
         if total > 0:
-            self.offline_progress.setValue(current)
+            self._offline_pct = int(current * 100 / total)
+            self._refresh_offline_text()
 
     def offline_set_status(self, text: str) -> None:
-        self.offline_status.setText(text)
+        self._offline_status_text = text
+        self._refresh_offline_text()
 
     def offline_set_previewing(self, on: bool, name: str = "") -> None:
         self.offline_preview_btn.setText("停止" if on else "监听")
         if on:
-            self.offline_status.setText(f"监听中: {name}")
+            self._offline_status_text = f"监听中: {name}"
+            self._refresh_offline_text()
+
+    def _refresh_offline_text(self) -> None:
+        """把缓存的状态文案与百分比合成一行（进度条已取消，进度就是这几个字）。"""
+        pct = self._offline_pct
+        text = self._offline_status_text or ""
+        if pct is not None:
+            text = f"{text}  {pct}%" if text else f"{pct}%"
+        self.offline_status.setText(text)
 
     # ── 设备下拉框 DeviceViewHost ──
 

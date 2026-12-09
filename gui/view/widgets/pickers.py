@@ -1,10 +1,12 @@
-"""路径与文本展示控件 — 文件选择按钮、中间省略标签。"""
+"""路径与文本展示控件 — 文件选择按钮、中间省略标签、整页可点击文本视图。"""
 from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QResizeEvent
-from PySide6.QtWidgets import QLabel, QPushButton, QFileDialog, QSizePolicy, QWidget
+from PySide6.QtGui import QResizeEvent, QTextCursor
+from PySide6.QtWidgets import (
+    QLabel, QPushButton, QFileDialog, QSizePolicy, QTextEdit, QWidget,
+)
 
 from gui.styles import ButtonStyles, Layout
 
@@ -16,22 +18,27 @@ class PathPickerButton(QPushButton):
     路径由控件自身持有（`path()` / `set_path()`），调用方不需要维护平行的
     字符串字段。
 
-    音色页签的模型路径、离线页签的输入文件、融合/详情页签的模型文件统一使用
-    本控件，交互一致（点一下即弹选择框）。不要退回「只读文本框 + 浏览按钮」
+    音色页签的模型路径、离线页签的输入/输出文件、融合/详情页签的模型文件统一
+    使用本控件，交互一致（点一下即弹选择框）。不要退回「只读文本框 + 浏览按钮」
     两件套——那是两个控件同步一份状态。
+
+    `mode="save"` 走另存对话框：起始位置可以是一个完整文件路径（由 base_dir
+    提供），对话框会带着该文件名打开，用来给「输出文件」预填派生路径。
     """
 
     pathChanged = Signal(str)
 
     def __init__(self, parent: QWidget | None = None, *, title: str = "选择文件",
                  filter_str: str = "PyTorch (*.pth)", placeholder: str = "选择文件...",
-                 base_dir: str | Callable[[], str] | None = None) -> None:
+                 base_dir: str | Callable[[], str] | None = None,
+                 mode: str = "open") -> None:
         super().__init__(placeholder, parent)
         self._placeholder = placeholder
         self._title = title
         self._filter = filter_str
         # base_dir 允许传 callable：起始目录可能来自惰性构造的 controller
         self._base_dir = base_dir
+        self._mode = mode
         self._path = ""
         self.setMinimumHeight(Layout.BTN_HEIGHT_NORMAL)
         self.setStyleSheet(ButtonStyles.path_button())
@@ -43,7 +50,10 @@ class PathPickerButton(QPushButton):
 
     def _pick(self) -> None:
         base = self._base_dir() if callable(self._base_dir) else (self._base_dir or "")
-        path, _ = QFileDialog.getOpenFileName(self, self._title, str(base), self._filter)
+        if self._mode == "save":
+            path, _ = QFileDialog.getSaveFileName(self, self._title, str(base), self._filter)
+        else:
+            path, _ = QFileDialog.getOpenFileName(self, self._title, str(base), self._filter)
         if path:
             self.set_path(path)
 
@@ -62,6 +72,51 @@ class PathPickerButton(QPushButton):
             self.setToolTip(self._idle_tooltip())
         if emit:
             self.pathChanged.emit(self._path)
+
+
+class ClickableTextView(QTextEdit):
+    """整页可点击的只读文本视图 — 点任意位置即弹文件选择框。
+
+    用来做「选中即展示」的模型信息页：页面上不摆任何按钮/标签，正文就是控件
+    本身（可滚动、可复制）。按下鼠标直接开对话框，不调父类，于是不会出现
+    「点一下只是挪光标」的空动作；再点一次就是重选。
+    """
+
+    pathChanged = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None, *, title: str = "选择文件",
+                 filter_str: str = "PyTorch (*.pth)", placeholder: str = "选择文件...",
+                 base_dir: str | Callable[[], str] | None = None) -> None:
+        super().__init__(parent)
+        self._title = title
+        self._filter = filter_str
+        self._base_dir = base_dir
+        self._path = ""
+        self.setReadOnly(True)
+        self.setPlaceholderText(placeholder)
+        self.setToolTip(placeholder)
+
+    def path(self) -> str:
+        """当前选中的完整路径（未选择时为空串）。"""
+        return self._path
+
+    def set_path(self, path: str, *, emit: bool = True) -> None:
+        """程序化设置路径（不改正文，正文由调用方按解析结果填写）。"""
+        self._path = path or ""
+        if emit:
+            self.pathChanged.emit(self._path)
+
+    def show_text(self, text: str) -> None:
+        """显示正文（纯文本，保留换行与缩进），并把视图滚回顶部。"""
+        self.setPlainText(text)
+        self.moveCursor(QTextCursor.MoveOperation.Start)
+
+    def mousePressEvent(self, event) -> None:
+        """单击 = 重新选择文件（不调用父类，避免只移动光标）。"""
+        base = self._base_dir() if callable(self._base_dir) else (self._base_dir or "")
+        path, _ = QFileDialog.getOpenFileName(self, self._title, str(base), self._filter)
+        if path:
+            self.set_path(path)
 
 
 class ElidedLabel(QLabel):

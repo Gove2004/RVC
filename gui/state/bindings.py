@@ -40,6 +40,7 @@ DERIVED_FIELDS = frozenset({"enable_out2"})
 BINDINGS = [
     # ── 音色参数（voice.*）──
     ("voice.formant", "formant_slider", FLOAT),
+    ("voice.pitch_map_knee", "pitch_map_knee_slider", FLOAT),
     ("rms_mix", "rms_mix_slider", FLOAT),
     ("volume", "volume_slider", FLOAT),
     # ── F0 参数（f0.*）──
@@ -90,6 +91,14 @@ F0_THRESHOLD_LABELS = {"rmvpe": "RMVPE 阈值", "fcpe": "FCPE 阈值"}
 def f0_threshold_label(method: str) -> str:
     """当前 F0 方法对应的阈值滑条标签文案。"""
     return F0_THRESHOLD_LABELS.get(method, F0_THRESHOLD_LABELS["fcpe"])
+
+
+def f0_threshold_tooltip(method: str) -> str:
+    """阈值滑条的提示文案（滑条与算法下拉框同排，名称只能落在 tooltip 上）。"""
+    return (
+        f"{f0_threshold_label(method)}：越大越保守（更多帧判为清音），"
+        "越小越容易把噪声当成音高。"
+    )
 
 
 def f0_active_threshold(params: InferenceParams) -> float:
@@ -220,7 +229,7 @@ def apply_params(win: "InferWindowHost", params: InferenceParams) -> None:
     slider = win.f0_threshold_slider
     slider.setValue(f0_active_threshold(params))
     slider.update_label()
-    win.f0_threshold_name.setText(f0_threshold_label(params.f0.method))
+    slider.setToolTip(f0_threshold_tooltip(params.f0.method))
 
     # 音域映射 RangeSlider
     #

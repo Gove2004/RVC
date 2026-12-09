@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 import torch
 
+from rvc.core.constants import PITCH_MAP_TAIL_ROOM_SEMITONES
 from rvc.dsp.hz_midi import hz_to_midi, midi_to_hz
 from rvc.dsp.mel import F0_MEL_MAX, F0_MEL_MIN, hz_to_mel_htk
 
@@ -25,15 +26,6 @@ PITCH_BINS = PITCH_BIN_MAX - PITCH_BIN_MIN + 1  # 255
 
 # 音域映射缓存上限（MIDI 常量缓存与 (参数,设备) tensor 缓存共用同一上限）
 _PITCH_MAP_CACHE_LIMIT = 128
-
-# 音域映射上尾的余量（半音）。目标音域顶端往下留这么宽的一段给「超出原声
-# 声明音域的帧」做指数饱和，主体线性段就只用到 dst_max - 余量。
-#
-# 这个余量是「连续 + 单调 + 有界」三者同时成立的代价：一个从 dst_max 起单调
-# 递增的函数不可能不越过 dst_max，所以必须让主体段顶端停在下面，把剩下的
-# 空间留给饱和。取值是听感折中——太小会让上尾一两帧就顶到 720（等于硬钳制），
-# 太大则主体段的可用宽度被挤掉、整体音高被压低。
-PITCH_MAP_TAIL_ROOM_SEMITONES = 1.5
 
 # 目标音域过窄时余量按这个比例收缩，避免主体段宽度变成 0 甚至负数
 _PITCH_MAP_TAIL_ROOM_MAX_RATIO = 0.25
@@ -137,7 +129,7 @@ def _pitch_map_consts(key: tuple, ops: _Ops, f0: Any) -> tuple:
     return cached
 
 
-def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max):
+def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max, knee=None):
     """半音尺度音域映射：主体线性缩放，上尾指数饱和。
 
     在 MIDI 半音尺度上做映射，而不是 Hz 尺度：Hz 尺度线性映射的压缩比随音高
@@ -157,9 +149,10 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max):
 
     高端为什么不能清零、钳制或折八度：这三条都在某个维度上崩掉。清零把谐波
     换成噪声激励（`pitchf=0`），听感是整段嘶哑漏气；钳制让整段恒定在同一
-    频率，听感是机械的单音；折八度是 12 半音的跳变，听感是跑调。指数饱和
-    保留的是「音还在往上走，但走不动了」——它对应真实演唱里「顶不上去」，
-    是四者中唯一还在模型音域内的连续结果。
+    频率，听感是机械的单音；折八度是 12 半音的跳变，听感是跑调（清零与钳制
+    恰好是 `knee` 取 0 时的退化解，此时上尾不再上升）。指数饱和保留的是
+    「音还在往上走，但走不动了」——它对应真实演唱里「顶不上去」，是四者中
+    唯一还在模型音域内的连续结果。
 
     **这个函数保证输出 ≤ dst_max**，对任意大的 f0 都成立。于是「输出音高超出
     模型能力」这条失效路径在代码层面被消除，不再依赖用户把参数设对。
@@ -170,6 +163,11 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max):
         f0: 输入 F0（torch.Tensor 或 numpy.ndarray，单位 Hz），0=清音/UV
         src_min/src_max: 原声音域（Hz）
         dst_min/dst_max: 目标音域（Hz）
+        knee: 上尾余量（半音）。None 取 `PITCH_MAP_TAIL_ROOM_SEMITONES`。
+            它同时决定两件事：主体段顶端停在 dst_max 以下多少，以及上尾需要
+            多长的跨度才逼近 dst_max。取 0 = 上尾退化成硬钳制（越过 src_max
+            后音高不再上升），负数按 0 处理；目标音域过窄时按 25% 收缩，
+            避免主体段宽度被吃成 0。
 
     Returns:
         映射后的 F0，类型与输入一致，恒落在 `[dst_min, dst_max]`；
@@ -181,6 +179,7 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max):
     src_max = max(float(src_max), _MIN_FREQ)
     dst_min = max(float(dst_min), _MIN_FREQ)
     dst_max = max(float(dst_max), _MIN_FREQ)
+    knee_semi = PITCH_MAP_TAIL_ROOM_SEMITONES if knee is None else float(knee)
     if src_min >= src_max or dst_min >= dst_max:
         raise ValueError(
             f"音域映射参数无效：src=({src_min}, {src_max}) dst=({dst_min}, {dst_max})，"
@@ -198,7 +197,7 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max):
 
     # 上尾余量：目标音域过窄时按比例收缩，否则主体段宽度会被余量吃成 0 或负数
     src_min_m, src_max_m, dst_min_m, dst_max_m = midi
-    tail_room = min(PITCH_MAP_TAIL_ROOM_SEMITONES,
+    tail_room = min(max(knee_semi, 0.0),
                     _PITCH_MAP_TAIL_ROOM_MAX_RATIO * (dst_max_m - dst_min_m))
     k = (dst_max_m - tail_room - dst_min_m) / (src_max_m - src_min_m)
 
@@ -209,12 +208,17 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max):
     ratio = (f0_m - c_src_min) / (c_src_max - c_src_min)   # 半音尺度线性映射
     out_m = c_dst_min + ratio * ((c_dst_max - tail_room) - c_dst_min)
 
-    # 上尾指数饱和。参数上界钳到 0：ratio ≤ 1 的帧本来会被 where 丢掉，但它们的
-    # exp 参数在低端会变成正的大数（f0→0 时 (f0_m - src_max_m) 极负），不钳会
-    # 溢出成 inf。钳到 0 后 exp ∈ (0, 1]，形状定形、无 inf、可进 CUDA Graph。
-    tail_arg = ops.clip(-k * (f0_m - c_src_max) / tail_room, None, 0.0)
-    tail_m = c_dst_max - tail_room * ops.xp.exp(tail_arg)
-    out_m = ops.where(ratio > 1, tail_m, out_m)
+    if tail_room <= 1e-6:
+        # 拐点贴住 dst_max：上尾没有可用的渐近空间，退化为硬钳制。
+        # 这是 knee=0 的定义行为，不是缺陷——只是线在 src_max 处折了个角。
+        out_m = ops.xp.minimum(out_m, c_dst_max)
+    else:
+        # 上尾指数饱和。参数上界钳到 0：ratio ≤ 1 的帧本来会被 where 丢掉，但它们的
+        # exp 参数在低端会变成正的大数（f0→0 时 (f0_m - src_max_m) 极负），不钳会
+        # 溢出成 inf。钳到 0 后 exp ∈ (0, 1]，形状定形、无 inf、可进 CUDA Graph。
+        tail_arg = ops.clip(-k * (f0_m - c_src_max) / tail_room, None, 0.0)
+        tail_m = c_dst_max - tail_room * ops.xp.exp(tail_arg)
+        out_m = ops.where(ratio > 1, tail_m, out_m)
 
     # 越界判定必须在 ratio 上做：算成 Hz 再比边界会因为浮点误差把边界帧判成越界。
     # 判据用「原声音域」而非「目标边界」——两者等价（映射是从 src 映到 dst），

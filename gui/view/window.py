@@ -26,7 +26,7 @@ from gui.state.bindings import (
     apply_params,
     f0_active_threshold,
     f0_store_threshold,
-    f0_threshold_label,
+    f0_threshold_tooltip,
 )
 
 from gui.view.lifecycle import WindowLifecycle
@@ -130,6 +130,7 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         self._refresh_mode()
         # device_catalog 就绪后再连接刷新按钮信号
         self.refresh_btn.clicked.connect(self._reload_dev)
+        self.gpu_refresh_btn.clicked.connect(self._reload_gpus)
         # 窗口事件循环启动后立即后台预热引擎（torch 加载 ~1.7s，后台线程不抢主线程；
         # 预热越早完成，点「开始」越不容易撞上预热）
         QTimer.singleShot(0, self._warmup_engine)
@@ -168,9 +169,7 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
 
         tabs = QTabWidget()
 
-        # 设备页签同时返回刷新按钮（device_catalog 就绪后由 window 连信号）
-        device_w, self.refresh_btn = build_device_tab(self)
-        tabs.addTab(device_w, "设备")
+        tabs.addTab(build_device_tab(self), "设备")
         tabs.addTab(build_timbre_tab(self), "音色")
         tabs.addTab(build_params_tab(self), "参数")
         tabs.addTab(build_offline_tab(self), "离线")
@@ -339,7 +338,8 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         """F0 方法切换时，更新 runtime_params 和阈值滑动条（读 userData）。"""
         self.runtime_params.f0.method = self.f0_combo.currentData()
         self.f0_threshold_slider.setValue(f0_active_threshold(self.runtime_params))
-        self.f0_threshold_name.setText(f0_threshold_label(self.runtime_params.f0.method))
+        self.f0_threshold_slider.setToolTip(
+            f0_threshold_tooltip(self.runtime_params.f0.method))
 
     # ── 设备/离线委托 ──
 
@@ -349,6 +349,20 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
             self.show_warning("运行中不能刷新设备，请先停止")
             return
         self.device_catalog.reload_devices()
+
+    def _reload_gpus(self):
+        """重新探测显卡列表（后台线程，结果经 gpu_list_ready 回主线程回填）。
+
+        首次探测在引擎预热线程里做（torch 那会儿才加载完）；这个按钮负责的是
+        「预热没赶上」与「换卡后手工重扫」。探测本身是只读查询，不碰音频流，
+        故运行中也可用；换卡本身仍需重启程序才生效（权重与 CUDA Graph 已驻留）。
+        """
+        import threading
+
+        threading.Thread(
+            target=lambda: self.gpu_list_ready.emit(self.controller.list_gpus()),
+            daemon=True, name="gpu-probe",
+        ).start()
 
     def _ha_changed(self, name):
         """音频驱动切换（下拉框直选）— 与刷新按钮是同一条「全量重扫+重填」链路。

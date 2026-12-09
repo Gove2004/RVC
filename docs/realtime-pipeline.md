@@ -102,11 +102,11 @@ skip_head=250、return_length=11：
 - `voice.formant` **会话内固定**：启动时 runner 从配置取入 `state.formant_factor`
   （`runner.py:91`），改值由 GUI 停流、下次启动生效，回调不读它。
 - **跨字段一致性不保证**：写两个字段（如 pitch_map 的 src_min/src_max）不是原子的，
-  读者可能拿到"新 min + 旧 max"。**pitch_map 四元组因此纳入块首快照**：
-  `InferenceContext.reset` 一次取完 4 个字段并校验 `src_min < src_max` /
+  读者可能拿到"新 min + 旧 max"。**pitch_map 五元组因此纳入块首快照**：
+  `InferenceContext.reset` 一次取完 5 个字段（含上尾拐点）并校验 `src_min < src_max` /
   `dst_min < dst_max`，非法（撞上撕裂，或存档被手改成倒置区间）时沿用**上一块**的
-  一致快照；`postprocess_f0` 只收这个四元组，不再碰 config（它是 runtime_params 的
-  活引用）。对照：非法四元组会让 `apply_pitch_map` raise，连续三块即停流——
+  一致快照；`postprocess_f0` 只收这个五元组，不再碰 config（它是 runtime_params 的
+  活引用）。对照：非法五元组会让 `apply_pitch_map` raise，连续三块即停流——
   这是"沿用上一次一致态"而非"静默关掉变调"的理由。
   代价是撕裂可能持续到 GUI 写完，那一块用的是上一份参数；但它至少是一个真实存在过的
   整体，而不是"新下限 + 旧上限"这种从未配置过的组合。

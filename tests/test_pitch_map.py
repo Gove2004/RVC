@@ -97,10 +97,13 @@ class TestPitchMap(unittest.TestCase):
         import numpy as np
 
         values = [0.0, 30.0, 40.0, 300.0, 640.0, 700.0, 900.0, 2000.0]
-        args = (40.0, 640.0, 120.0, 720.0)
-        got_t = apply_pitch_map(torch.tensor(values), *args).numpy()
-        got_n = np.asarray(apply_pitch_map(np.array(values, dtype=np.float32), *args))
-        np.testing.assert_allclose(got_t, got_n, rtol=1e-5, atol=1e-4)
+        # 两条分支都要对：拐点 > 0 走指数饱和，拐点 0 走硬钳制
+        for knee in (PITCH_MAP_TAIL_ROOM_SEMITONES, 0.0, 3.0):
+            with self.subTest(knee=knee):
+                args = (40.0, 640.0, 120.0, 720.0, knee)
+                got_t = apply_pitch_map(torch.tensor(values), *args).numpy()
+                got_n = np.asarray(apply_pitch_map(np.array(values, dtype=np.float32), *args))
+                np.testing.assert_allclose(got_t, got_n, rtol=1e-5, atol=1e-4)
 
     def test_narrow_dst_shrinks_tail_room(self):
         """目标音域很窄时余量按比例收缩，主体段宽度不能被吃成 0 或负数。"""
@@ -131,6 +134,57 @@ class TestPitchMap(unittest.TestCase):
         f0 = torch.tensor([200.0])
         with self.assertRaises(ValueError):
             apply_pitch_map(f0, 640.0, 40.0, 120.0, 720.0)  # src 倒置
+
+
+class TestPitchMapKnee(unittest.TestCase):
+    """拐点（上尾余量）可调：默认值复现常量行为，0 退化成硬钳制。
+
+    这个旋钮同时改两件事——主体段顶端停在 dst_max 以下多少、上尾要多长跨度
+    才逼近 dst_max——所以两个量必须一起验证，只测其中一个会让「拐点调了但
+    斜率没跟着变」这种半拉子实现通过。
+    """
+
+    CFG = (40.0, 640.0, 120.0, 720.0)
+
+    def test_default_knee_equals_module_constant(self):
+        """不传 knee 与传常量值必须逐位一致（GUI 缺省不改变既有行为）。"""
+        f0 = torch.tensor([40.0, 300.0, 640.0, 900.0, 2000.0])
+        default = apply_pitch_map(f0, *self.CFG)
+        explicit = apply_pitch_map(f0, *self.CFG, PITCH_MAP_TAIL_ROOM_SEMITONES)
+        self.assertTrue(torch.equal(default, explicit))
+
+    def test_zero_knee_clamps_above_src_max(self):
+        """拐点 0 = 硬钳制：越过 src_max 后音高不再上升，但仍是浊音。"""
+        f0 = torch.tensor([640.0, 700.0, 900.0, 2000.0])
+        out = apply_pitch_map(f0, *self.CFG, 0.0)
+        self.assertTrue(bool((out > 0).all()), "拐点 0 不许把高端越界转成清音")
+        self.assertTrue(bool((out <= 720.0 + 1e-2).all()))
+        self.assertAlmostEqual(float(out[0]), 720.0, places=2)
+        for v in out[1:]:
+            self.assertAlmostEqual(float(v), 720.0, places=2)
+
+    def test_larger_knee_lowers_body_top(self):
+        """拐点越大，主体顶端越低（让出的缓冲更宽），且仍严格单调、不越界。"""
+        f0 = torch.tensor([640.0])
+        tops = [float(apply_pitch_map(f0, *self.CFG, k)[0]) for k in (0.0, 1.5, 3.0, 6.0)]
+        self.assertEqual(tops, sorted(tops, reverse=True), f"顶端没随拐点下降：{tops}")
+        self.assertGreater(tops[0], tops[-1])
+        for top in tops:
+            self.assertLessEqual(top, 720.0 + 1e-2)
+
+    def test_negative_knee_behaves_like_zero(self):
+        f0 = torch.tensor([640.0, 2000.0])
+        self.assertTrue(torch.equal(apply_pitch_map(f0, *self.CFG, -3.0),
+                                    apply_pitch_map(f0, *self.CFG, 0.0)))
+
+    def test_knee_is_capped_on_narrow_dst(self):
+        """目标音域过窄时不按传入值让位，否则主体段会被压成负斜率。"""
+        f0 = torch.tensor([40.0, 640.0, 2000.0])
+        out = apply_pitch_map(f0, 40.0, 640.0, 120.0, 130.0, 50.0)
+        self.assertTrue(bool((out > 0).all()))
+        self.assertTrue(bool((out[1] > out[0])),
+                        "余量没被收缩，主体段斜率变成 0 或负数")
+        self.assertTrue(bool((out <= 130.0 + 1e-2).all()))
 
 
 class TestMedianFilterF0(unittest.TestCase):
@@ -222,8 +276,8 @@ class TestPostprocessTwoOutputs(unittest.TestCase):
         from rvc.pipeline.pitch.extractor import postprocess_f0
 
         f0 = torch.tensor([0.0, 0.0, 220.0, 0.0], dtype=torch.float32)
-        # 四元组而非 config：实时路径整体快照后传入，避免逐字段活读撕裂
-        pitch, pitchf = postprocess_f0(f0, "cpu", (100.0, 500.0, 200.0, 800.0))
+        # 五元组而非 config：实时路径整体快照后传入，避免逐字段活读撕裂
+        pitch, pitchf = postprocess_f0(f0, "cpu", (100.0, 500.0, 200.0, 800.0, 1.5))
         self.assertEqual(float(pitchf[0]), 0.0)
         self.assertEqual(float(pitchf[3]), 0.0)
         self.assertGreater(float(pitchf[2]), 0.0)
@@ -234,7 +288,7 @@ class TestPostprocessTwoOutputs(unittest.TestCase):
 
 
 class TestPitchMapSnapshot(unittest.TestCase):
-    """音域映射四元组必须**整体**取：GUI 逐字段写，回调逐字段读会撕裂。
+    """音域映射五元组必须**整体**取：GUI 逐字段写，回调逐字段读会撕裂。
 
     `apply_pitch_map` 对倒置区间是 raise（不是静默失效），所以撕裂成
     「新下限 + 旧上限」会把一次跨线程写升级成三块错误计数 → 停流。
@@ -252,7 +306,7 @@ class TestPitchMapSnapshot(unittest.TestCase):
         from rvc.pipeline.context import InferenceContext
         ctx = InferenceContext()
         self._reset(ctx, pitch_map_src_min=120.0, pitch_map_src_max=480.0)
-        self.assertEqual(ctx.pitch_map, (120.0, 480.0, 200.0, 800.0))
+        self.assertEqual(ctx.pitch_map, (120.0, 480.0, 200.0, 800.0, 1.5))
 
     def test_inverted_keeps_previous_snapshot(self):
         """撕裂成 src_min > src_max 时沿用上一块的一致态。"""
@@ -263,7 +317,7 @@ class TestPitchMapSnapshot(unittest.TestCase):
         # 模拟「新下限已写、新上限还没写」
         self._reset(ctx, pitch_map_src_min=900.0, pitch_map_src_max=500.0)
         self.assertEqual(ctx.pitch_map, good,
-                         "非法四元组不许覆盖上一块快照——它会直接让 apply_pitch_map raise")
+                         "非法五元组不许覆盖上一块快照——它会直接让 apply_pitch_map raise")
 
     def test_recovers_once_write_completes(self):
         """撕裂结束后立刻跟上，不是永久沿用旧值。"""
@@ -272,7 +326,7 @@ class TestPitchMapSnapshot(unittest.TestCase):
         self._reset(ctx)
         self._reset(ctx, pitch_map_src_min=900.0, pitch_map_src_max=500.0)   # 撕裂态
         self._reset(ctx, pitch_map_src_min=150.0, pitch_map_src_max=900.0)   # 写完
-        self.assertEqual(ctx.pitch_map, (150.0, 900.0, 200.0, 800.0))
+        self.assertEqual(ctx.pitch_map, (150.0, 900.0, 200.0, 800.0, 1.5))
 
 
 class TestCoarseF0MatchesUpstream(unittest.TestCase):

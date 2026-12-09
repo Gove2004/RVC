@@ -14,8 +14,7 @@ from typing import TYPE_CHECKING, Protocol
 if TYPE_CHECKING:
     from PySide6.QtCore import QTimer, Signal
     from PySide6.QtWidgets import (
-        QComboBox, QLabel, QLineEdit, QProgressBar, QPushButton,
-        QSlider, QTextEdit,
+        QComboBox, QLabel, QLineEdit, QPushButton, QSlider,
     )
 
     from gui.controller.device_controller import DeviceCatalog
@@ -24,7 +23,8 @@ if TYPE_CHECKING:
     from gui.controller.tool_controller import ModelToolController, ToolRunner
     from gui.view.tray import SystemTray
     from gui.view.widgets import (
-        DoubleSlider, ElidedLabel, LoadThread, ModeToggle, PathPickerButton, RangeSlider,
+        ClickableTextView, DoubleSlider, LoadThread, ModeToggle, PathPickerButton,
+        RangeSlider,
     )
     from rvc.core.config import InferenceParams
 
@@ -68,16 +68,15 @@ class InferWindowHost(Protocol):
     hubert_combo: "QComboBox"
     pitch_map_src_range: "RangeSlider"
     pitch_map_dst_range: "RangeSlider"
+    pitch_map_knee_slider: "DoubleSlider"
     formant_slider: "DoubleSlider"
-    rms_mix_slider: "DoubleSlider"
-    volume_slider: "DoubleSlider"
 
     # ── 参数控件（params_tab）──
     block_time_slider: "DoubleSlider"
     extra_time_slider: "DoubleSlider"
     crossfade_slider: "DoubleSlider"
+    rms_mix_slider: "DoubleSlider"
     f0_threshold_slider: "DoubleSlider"
-    f0_threshold_name: "QLabel"
     f0_combo: "QComboBox"
 
     # ── 设备控件（device_tab / BINDINGS）──
@@ -87,6 +86,9 @@ class InferWindowHost(Protocol):
     output2_combo: "QComboBox"
     gpu_combo: "QComboBox"
     sr_combo: "QComboBox"
+    volume_slider: "DoubleSlider"
+    refresh_btn: "QPushButton"
+    gpu_refresh_btn: "QPushButton"
 
     # ── 融合控件（merge_tab）──
     merge_a: "PathPickerButton"
@@ -98,17 +100,15 @@ class InferWindowHost(Protocol):
     merge_status: "QLabel"
 
     # ── 详情控件（details_tab）──
-    inspect_path: "PathPickerButton"
-    inspect_result: "QTextEdit"
+    inspect_view: "ClickableTextView"
 
     # ── 离线控件（offline_tab）──
     offline_input_btn: "PathPickerButton"
-    offline_output: "ElidedLabel"
+    offline_output_btn: "PathPickerButton"
     offline_button: "QPushButton"
     offline_preview_btn: "QPushButton"
     offline_delete_btn: "QPushButton"
     offline_status: "QLabel"
-    offline_progress: "QProgressBar"
 
     # ── 底部控制栏 ──
     mode_toggle: "ModeToggle"
@@ -155,6 +155,10 @@ class OfflineViewHost(Protocol):
     # ── 读取（view 从控件归结；路径已 strip）──
     def offline_input_path(self) -> str: ...
 
+    def offline_output_path(self) -> str:
+        """用户选定的输出路径；空串表示按输入派生（派生逻辑在 controller）。"""
+        ...
+
     def offline_model_path(self) -> str: ...
 
     def is_engine_loading(self) -> bool:
@@ -172,23 +176,26 @@ class OfflineViewHost(Protocol):
         """删除输出文件的二次确认（弹窗在 view 层）。"""
         ...
 
-    # ── 转换态 UI（三态 + 进度/状态行）──
+    # ── 转换态 UI（三态 + 提示文本）──
     def offline_enter_converting(self) -> None:
-        """进入转换态：主按钮改「取消」，监听/删除置灰，状态「初始化...」，进度清零。"""
+        """进入转换态：主按钮改「取消」，两个路径选择器与监听/删除置灰，
+        提示文本「初始化...」并清零百分比。"""
         ...
 
     def offline_enter_cancelling(self) -> None: ...
 
     def offline_reset(self, status: str) -> None:
-        """转换结束（完成/取消/出错）复位按钮组。"""
+        """转换结束（完成/取消/出错）复位按钮组与百分比。"""
         ...
 
-    def offline_set_progress(self, current: int, total: int) -> None: ...
+    def offline_set_progress(self, current: int, total: int) -> None:
+        """进度（没有进度条，view 把百分比拼进提示文本）。"""
+        ...
 
     def offline_set_status(self, text: str) -> None: ...
 
     def offline_set_previewing(self, on: bool, name: str = "") -> None:
-        """监听按钮文案（「停止」/「监听」）与状态行；name 为播放中的文件名。"""
+        """监听按钮文案（「停止」/「监听」）与提示文本；name 为播放中的文件名。"""
         ...
 
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QWidget, QGridLayout, QLabel, QLineEdit,
+    QWidget, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
     QMessageBox, QPushButton, QSlider,
 )
 
@@ -29,23 +29,27 @@ def build_merge_tab(win) -> QWidget:
     g.setColumnStretch(2, 3)
     r = 0
 
-    # ── 模型 A / 模型 B（自带文件对话框的路径按钮，与音色页签一致）──
+    # ── 模型 A / 模型 B（并排两个路径按钮，自带文件对话框）──
     win.merge_a = PathPickerButton(
-        win, title="选择模型 A", placeholder="选择模型...",
+        win, title="选择模型 A", placeholder="模型 A...",
         base_dir=lambda: win.controller.models_dir,
     )
     win.merge_a.pathChanged.connect(lambda _: _update_merge_label(win, win.merge_slider.value()))
-    g.addWidget(QLabel("模型 A"), r, 0)
-    g.addWidget(win.merge_a, r, 1, 1, 2)
-    r += 1
-
     win.merge_b = PathPickerButton(
-        win, title="选择模型 B", placeholder="选择模型...",
+        win, title="选择模型 B", placeholder="模型 B...",
         base_dir=lambda: win.controller.models_dir,
     )
     win.merge_b.pathChanged.connect(lambda _: _update_merge_label(win, win.merge_slider.value()))
-    g.addWidget(QLabel("模型 B"), r, 0)
-    g.addWidget(win.merge_b, r, 1, 1, 2)
+    # A/B 等宽：grid 跨列 span 的 stretch 分配不精确（col2 只有 3 份），
+    # 嵌套 HBox 才能保证两个按钮 1:1
+    ab_row = QWidget()
+    ab_h = QHBoxLayout(ab_row)
+    ab_h.setContentsMargins(0, 0, 0, 0)
+    ab_h.setSpacing(6)
+    ab_h.addWidget(win.merge_a, 1)
+    ab_h.addWidget(win.merge_b, 1)
+    g.addWidget(QLabel("模型"), r, 0)
+    g.addWidget(ab_row, r, 1, 1, 2)
     r += 1
 
     # ── 融合比例（A 的占比；B = 100 - A）──
@@ -68,23 +72,26 @@ def build_merge_tab(win) -> QWidget:
     g.addWidget(win.merge_label, r, 2)
     r += 1
 
-    # ── 模型名（输出文件名，落 assets/models/<名>.pth）──
+    # ── 输出模型名（落 assets/models/<名>.pth）+ 开始按钮 ──
     win.merge_name = QLineEdit("merged")
     win.merge_name.setPlaceholderText("输出模型名（不含 .pth）")
-    g.addWidget(QLabel("模型名"), r, 0)
-    g.addWidget(win.merge_name, r, 1, 1, 2)
-    r += 1
+    win.merge_name.setMinimumHeight(32)
+    win.merge_name.returnPressed.connect(lambda: _run_merge(win))
 
-    # ── 开始融合 ──
-    win.btn_merge = QPushButton("开始融合")
+    win.btn_merge = QPushButton("开始")
     win.btn_merge.setMinimumHeight(32)
+    win.btn_merge.setToolTip("按当前比例融合 A 与 B，保存到 assets/models/<名称>.pth")
     win.btn_merge.setStyleSheet(ButtonStyles.primary())
     win.btn_merge.clicked.connect(lambda: _run_merge(win))
-    g.addWidget(win.btn_merge, r, 0, 1, 3)
+
+    g.addWidget(QLabel("输出"), r, 0)
+    g.addWidget(win.merge_name, r, 1)
+    g.addWidget(win.btn_merge, r, 2)
     r += 1
 
-    # ── 状态文本 ──
+    # ── 提示文本 ──
     win.merge_status = QLabel("")
+    win.merge_status.setWordWrap(True)
     g.addWidget(win.merge_status, r, 0, 1, 3)
     r += 1
 

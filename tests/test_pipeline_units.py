@@ -415,7 +415,7 @@ class TestFormantDoesNotShiftPitch(unittest.TestCase):
         pipe.state.return_length = 31
         pipe.state.formant_factor = formant_factor
         pipe.ctx = InferenceContext()
-        # 音域映射四元组由块首快照提供（reset 从 config 整体取一次）
+        # 音域映射五元组由块首快照提供（reset 从 config 整体取一次）
         pipe.ctx.reset(InferenceParams())
         # 量化后的合成帧数是「最可能被顺手乘进 pitchf」的那个量，一并摆好
         pipe.ctx.return_length2 = quantize_formant_frames(31, formant_factor)

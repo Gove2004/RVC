@@ -47,6 +47,16 @@ FCPE_CONFIDENCE_THRESHOLD_INFER = 0.05
 # 右对齐分支生效**：F0 帧数少于 p_len 时要左补零，否则 F0 与特征错位。
 FCPE_TAIL_WINDOW_SEC = 0.6
 
+# 音域映射上尾的余量（半音，默认值）。目标音域顶端往下留这么宽的一段给「超出
+# 原声声明音域的帧」做指数饱和，主体线性段就只用到 dst_max - 余量。
+#
+# 这个余量是「连续 + 单调 + 有界」三者同时成立的代价：一个从 dst_max 起单调
+# 递增的函数不可能不越过 dst_max，所以必须让主体段顶端停在下面，把剩下的
+# 空间留给饱和。取值是听感折中——太小会让上尾一两帧就顶到限值（等于硬钳制），
+# 太大则主体段的可用宽度被挤掉、整体音高被压低。
+# 运行期取 InferenceParams.voice.pitch_map_knee（GUI「拐点」滑条），这里只是缺省。
+PITCH_MAP_TAIL_ROOM_SEMITONES = 1.5
+
 # ── 训练预处理默认值（PreProcessor / Slicer 的签名默认值同时引用这里）──
 # 切片时长（秒）：单条训练切片的目标长度
 SLICE_PERIOD_DEFAULT = 3.7

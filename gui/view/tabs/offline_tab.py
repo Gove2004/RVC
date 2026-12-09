@@ -1,30 +1,39 @@
-"""离线 Tab — 离线音频文件转换"""
+"""离线 Tab — 离线音频文件转换。
+
+版式（自上而下）：
+    文件   [输入文件]  [输出文件]
+    [开始]  [监听]  [删除]
+    提示文本（进度以文字形式附在末尾）
+
+输出文件是可选的第二个路径选择器：选输入时自动填一条派生路径
+（同目录 `<原名>_converted.wav`），想换地方就直接点它另存。派生值只覆盖
+「用户没动过」的情况，手动改过之后就不再被输入变化冲掉。
+"""
 from PySide6.QtWidgets import (
-    QWidget, QLabel, QPushButton, QGridLayout, QProgressBar,
+    QWidget, QLabel, QPushButton, QGridLayout, QHBoxLayout, QSizePolicy,
 )
 from gui.controller.offline_controller import AUDIO_FILTER, default_output_path
-from gui.styles import ButtonStyles, Layout
-from gui.styles.colors import Colors
-from gui.view.widgets import ElidedLabel, PathPickerButton
+from gui.styles import ButtonStyles
+from gui.view.widgets import PathPickerButton
 
-# 未选输入文件时输出行的占位文案
-OUTPUT_PLACEHOLDER = "选择输入文件后自动确定"
+# 未选输入文件时输出按钮的占位文案
+OUTPUT_PLACEHOLDER = "输出文件（选输入后自动生成）"
 
 
 def _on_input_picked(win, path: str) -> None:
-    """选完输入文件后刷新只读的输出路径（恒为输入同目录的 <原名>_converted.wav）。"""
-    win.offline_output.setText(default_output_path(path) or OUTPUT_PLACEHOLDER)
+    """选完输入文件后刷新输出路径——只在用户没手动改过输出时覆盖。"""
+    derived = default_output_path(path)
+    current = win.offline_output_btn.path()
+    if current and current != win._offline_auto_output:
+        return   # 用户自己选过输出位置，不抢
+    win._offline_auto_output = derived
+    win.offline_output_btn.set_path(derived, emit=False)
 
 
-def _readonly_style() -> str:
-    """只读文本行的外观：与路径按钮一致，但文字为次要色以示不可编辑。"""
-    return (
-        f"background-color: {Colors.INPUT_BG};"
-        f"color: {Colors.TEXT_SECONDARY};"
-        f"border: 1px solid {Colors.BORDER};"
-        f"border-radius: {Layout.RADIUS_NORMAL}px;"
-        "padding: 3px 8px;"
-    )
+def _on_output_picked(win, path: str) -> None:
+    """输出路径补全后缀（另存对话框在部分平台不会自动追加扩展名）。"""
+    if path and not path.lower().endswith(".wav"):
+        win.offline_output_btn.set_path(path + ".wav", emit=False)
 
 
 def _pin_button_width(btn) -> None:
@@ -33,53 +42,49 @@ def _pin_button_width(btn) -> None:
     按钮宽度由布局（列 stretch）决定而不是由文案 intrinsic 宽度决定，
     这样 开始↔取消、监听↔停止 切换时列宽不会跳变。
     """
-    from PySide6.QtWidgets import QSizePolicy
-
     btn.setMinimumWidth(btn.fontMetrics().horizontalAdvance("取消") + 32)
     btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
 
 def build_offline_tab(win):
-    """6 行布局：输入 / 输出 / 开始(取消) / 监听删除 / 进度 / 状态。"""
+    """3 行布局：文件（输入+输出）/ 按钮组 / 提示文本。"""
     w = QWidget()
     g = QGridLayout(w)
     g.setSpacing(6)
     g.setContentsMargins(8, 8, 8, 8)
-    # 四列等 stretch：监听/删除（各跨两列）恒等宽，按钮文案切换不改变分配
-    for c in range(4):
-        g.setColumnStretch(c, 1)
+    g.setColumnStretch(0, 0)
+    g.setColumnStretch(1, 1)
+    g.setColumnStretch(2, 1)
     r = 0
 
-    # 输入文件行（自带文件对话框的路径按钮，文本显示所选文件名）
+    # ── 文件行：输入 + 输出（两个路径选择器，地位对等）──
     win.offline_input_btn = PathPickerButton(
         win, title="选择输入文件", filter_str=AUDIO_FILTER,
         placeholder="选择输入文件...",
     )
+    win._offline_auto_output = ""
     win.offline_input_btn.pathChanged.connect(lambda p: _on_input_picked(win, p))
-    g.addWidget(QLabel("输入文件"), r, 0)
-    g.addWidget(win.offline_input_btn, r, 1, 1, 3)
+
+    win.offline_output_btn = PathPickerButton(
+        win, title="选择输出文件", filter_str="WAV (*.wav)",
+        placeholder=OUTPUT_PLACEHOLDER, mode="save",
+        # 起始位置直接给派生路径：对话框带着 <原名>_converted.wav 打开
+        base_dir=lambda: default_output_path(win.offline_input_btn.path()),
+    )
+    win.offline_output_btn.pathChanged.connect(lambda p: _on_output_picked(win, p))
+
+    g.addWidget(QLabel("文件"), r, 0)
+    g.addWidget(win.offline_input_btn, r, 1)
+    g.addWidget(win.offline_output_btn, r, 2)
     r += 1
 
-    # 输出文件行（纯文本展示，不可修改：恒为输入文件同目录的 <原名>_converted.wav）
-    win.offline_output = ElidedLabel(OUTPUT_PLACEHOLDER)
-    win.offline_output.setMinimumHeight(28)
-    win.offline_output.setStyleSheet(_readonly_style())
-    g.addWidget(QLabel("输出文件"), r, 0)
-    g.addWidget(win.offline_output, r, 1, 1, 3)
-    r += 1
-
-    # 开始 / 取消（单按钮切换：空闲时开始，转换中取消；文案恒 2 字防宽度跳动）
+    # ── 按钮组：开始 / 监听 / 删除（等宽，文案恒 2 字）──
     win.offline_button = QPushButton("开始")
     win.offline_button.setMinimumHeight(32)
-    win.offline_button.setToolTip("开始离线转换（输入 → <原名>_converted.wav）；转换中点击取消")
+    win.offline_button.setToolTip("开始离线转换（转换中点击取消）")
     win.offline_button.setStyleSheet(ButtonStyles.primary())
     win.offline_button.clicked.connect(win._toggle_offline)
     _pin_button_width(win.offline_button)
-    g.addWidget(win.offline_button, r, 0, 1, 4)
-    r += 1
-
-    # 监听 / 删除（针对输出文件；嵌套 HBox 强制 1:1 等宽——grid 跨列 span 下 stretch 分配不精确）
-    from PySide6.QtWidgets import QHBoxLayout
 
     win.offline_preview_btn = QPushButton("监听")
     win.offline_preview_btn.setMinimumHeight(32)
@@ -98,19 +103,17 @@ def build_offline_tab(win):
     btn_h = QHBoxLayout(btn_row)
     btn_h.setContentsMargins(0, 0, 0, 0)
     btn_h.setSpacing(6)
-    btn_h.addWidget(win.offline_preview_btn, 1)
-    btn_h.addWidget(win.offline_delete_btn, 1)
-    g.addWidget(btn_row, r, 0, 1, 4)
+    for btn in (win.offline_button, win.offline_preview_btn, win.offline_delete_btn):
+        btn_h.addWidget(btn, 1)
+    g.addWidget(btn_row, r, 0, 1, 3)
     r += 1
 
-    # 进度条
-    win.offline_progress = QProgressBar()
-    win.offline_progress.setMinimumHeight(24)
-    g.addWidget(win.offline_progress, r, 0, 1, 4)
-    r += 1
-
-    # 状态文本（最后一行）
+    # ── 提示文本（进度以文字追加在末尾，不再单占一条进度条）──
     win.offline_status = QLabel("")
-    g.addWidget(win.offline_status, r, 0, 1, 4)
+    win.offline_status.setWordWrap(True)
+    win.offline_status.setMinimumHeight(28)
+    g.addWidget(win.offline_status, r, 0, 1, 3)
+    r += 1
 
+    g.setRowStretch(r, 1)
     return w
