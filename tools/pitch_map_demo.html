@@ -21,8 +21,6 @@
   .stat .label { font-size: 12px; color: #6b7280; margin-bottom: 4px; }
   .stat .value { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .stat .value small { font-size: 13px; font-weight: 400; color: #6b7280; }
-  .stat .label input { width: 58px; font: inherit; font-size: 12px; padding: 1px 4px; margin: 0 2px;
-    border: 1px solid #d4d3cc; border-radius: 4px; text-align: right; font-variant-numeric: tabular-nums; }
   #chart { width: 100%; height: 400px; }
   .seg-row { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; }
   .seg-row .seg-label { font-size: 13px; color: #6b7280; }
@@ -62,6 +60,14 @@
         <label>D 模型上限 <span id="valD"></span></label>
         <input type="range" id="D" oninput="onSlider('D')">
       </div>
+      <div class="control">
+        <label>拐点（主体顶端） <span id="valE"></span></label>
+        <input type="range" id="E" oninput="onKneeSlider()">
+      </div>
+      <div class="control">
+        <label>探测输入 <span id="valP"></span></label>
+        <input type="range" id="P" oninput="onProbeSlider()">
+      </div>
     </div>
     <div class="stats">
       <div class="stat">
@@ -69,15 +75,11 @@
         <div class="value" id="slope">-</div>
       </div>
       <div class="stat">
-        <div class="label">拐点（主体顶端）
-          <input type="number" id="kneeIn" value="660" min="10" max="1000" step="1"
-                 oninput="onKneeInput()" onchange="onKneeCommit()"
-                 title="主体线性段的最高音高，绝对值。与 GUI 的拐点滑条一样被钳在模型音域内">
-          Hz</div>
+        <div class="label">实际生效拐点</div>
         <div class="value" id="bodyTop">-</div>
       </div>
       <div class="stat">
-        <div class="label">探测 <input type="number" id="probe" value="661" min="8" max="2000" step="1" oninput="update()"> Hz →</div>
+        <div class="label">探测输出</div>
         <div class="value" id="probeOut">-</div>
       </div>
       <div class="stat">
@@ -99,7 +101,7 @@
     <div class="drag-hint">
       三段规则（与 <code>apply_pitch_map</code> 一致）：<b>原声下限以左</b> → 输出清音 0（那批帧多是气声误报，不是音高）；<b>原声区间内</b> → 半音尺度直线，音程统一乘 k；<b>原声上限以右</b> → 指数饱和，贴着红色虚线（dst_max）走但永不到达，所以模型永远收不到超限音高，代价是这段音高爬升变缓。<br>
       可直接拖动图中蓝色端点调整参数：左端点横向改原声下限、纵向改模型下限；右端点横向改原声上限、**纵向直接改拐点**。滑条与拖拽的吸附刻度跟随上方单位（Hz 按 10 取整 / 半音取整），数值标签始终同时给出两种单位。<br>
-      <b>拐点</b>也可在右上输入框里直接填（如 660）：它是主体段的最高音高、绝对值，被钳在模型音域 `[C, D]` 内——把 D 拖到它下面时拐点跟着收到新上限，和 GUI 的拐点滑条是同一条约束。
+      <b>拐点滑条</b>就是主体段的最高音高、绝对值，量程跟着模型音域 <code>[C, D]</code>——把 D 拖到它下面时，滑条上限和拐点一起收到新上限，和 GUI 的拐点滑条是同一条约束。<b>探测滑条</b>的量程与图上横轴一致（原声下限以左两个半音 ~ 原声上限以右一个八度），拖它能直接看三段规则各自的输出。
     </div>
   </div>
 </div>
@@ -167,17 +169,38 @@ function topSemi(dstMax) {
   const top = Math.min(kneeHz(), dstMax);
   return top > 0 ? 12 * Math.log2(dstMax / top) : 0;
 }
-// 输入过程中只读不写：逐字符回写会把正在敲的中间值冲掉。
-// 失焦/回车才把钳过的值写回去，让框里显示的就是真正生效的那个数。
-function onKneeInput() { TOP_HZ = +document.getElementById('kneeIn').value || 0; update(); }
-function onKneeCommit() {
-  TOP_HZ = kneeHz();
-  document.getElementById('kneeIn').value = Math.round(TOP_HZ);
-  update();
-}
 const TAIL_SPAN = 12;   // 图上把上尾画到 src_max 往上一个八度
+const kneeEl = document.getElementById('E');
+const probeEl = document.getElementById('P');
+let PROBE_HZ = 661;
+
+// 拐点滑条量程 = 模型音域 [C, D]：把 D 拖到拐点下面时，上限和设定值一起收到新上限，
+// 与 GUI 上「拐点滑条范围跟着音域走」是同一条约束。C == D 时留一格，避免滑条失效。
+function syncKneeSlider() {
+  const lo = Math.round(Math.min(hz.C, hz.D)), hi = Math.round(Math.max(hz.C, hz.D));
+  TOP_HZ = clamp(TOP_HZ, lo, hi);
+  kneeEl.min = lo;
+  kneeEl.max = Math.max(hi, lo + 1);
+  kneeEl.step = 1;
+  kneeEl.value = Math.round(TOP_HZ);
+}
+function onKneeSlider() { TOP_HZ = +kneeEl.value; update(); }
+
+// 探测滑条量程 = 图上横轴范围（原声下限以左两个半音 ~ 原声上限以右一个八度），
+// 于是能拖到的点都在图里，读数不会指向看不见的地方。
+function syncProbeSlider(mA, mB) {
+  const lo = Math.max(1, Math.floor(midi2hz(mA - 2)));
+  const hi = Math.max(lo + 1, Math.ceil(midi2hz(mB + TAIL_SPAN + 2)));
+  PROBE_HZ = clamp(PROBE_HZ, lo, hi);
+  probeEl.min = lo;
+  probeEl.max = hi;
+  probeEl.step = 1;
+  probeEl.value = Math.round(PROBE_HZ);
+}
+function onProbeSlider() { PROBE_HZ = +probeEl.value; update(); }
 
 function update() {
+  syncKneeSlider();
   for (const k of KEYS) {
     document.getElementById('val' + k).textContent =
       `${trim(hz[k], 1)} Hz · MIDI ${trim(hz2midi(hz[k]), 2)}`;
@@ -185,6 +208,7 @@ function update() {
   const [A, B, C, D] = KEYS.map(k => hz[k]);
 
   const mA = hz2midi(A), mB = hz2midi(B), mC = hz2midi(C), mD = hz2midi(D);
+  syncProbeSlider(mA, mB);
   const inRange = mB - mA, outRange = mD - mC;
   const tailRoom = Math.min(topSemi(D), 0.25 * outRange);   // 音域很窄时按比例收缩
   const slope = inRange ? (outRange - tailRoom) / inRange : 0;
@@ -198,18 +222,18 @@ function update() {
   };
 
   // 探测点：换算成 MIDI 后走同一个 mapOut，所以三段规则在读数上也一致
-  const probeHz = clamp(+document.getElementById('probe').value || 1, 1, 4000);
-  const mProbe = hz2midi(probeHz);
+  const mProbe = hz2midi(PROBE_HZ);
   const outMidiProbe = mapOut(mProbe);
   const outHzProbe = outMidiProbe === null ? null : midi2hz(outMidiProbe);
-  const deltaSemi = outHzProbe === null ? null : 12 * Math.log2(outHzProbe / probeHz);
+  const deltaSemi = outHzProbe === null ? null : 12 * Math.log2(outHzProbe / PROBE_HZ);
 
   document.getElementById('slope').textContent = slope.toFixed(3);
-  // 输入框显示「真正生效的拐点」：越出模型音域、或被 25% 保护钳过时，框里是钳完的
-  // 值而不是你敲的那个，否则读数会和曲线对不上。正在打字时不回写，免得冲掉中间值。
+  document.getElementById('valE').textContent =
+    `${trim(TOP_HZ, 0)} Hz · MIDI ${trim(hz2midi(TOP_HZ), 2)}`;
+  document.getElementById('valP').textContent =
+    `${trim(PROBE_HZ, 0)} Hz · MIDI ${trim(hz2midi(PROBE_HZ), 2)}`;
+  // 滑条手柄停在设定值上；25% 保护或音域过窄会让真正生效的顶端更低，差在这里单独标出来
   const bodyTopHz = midi2hz(mD - tailRoom);
-  const kneeIn = document.getElementById('kneeIn');
-  if (document.activeElement !== kneeIn) kneeIn.value = Math.round(bodyTopHz);
   document.getElementById('bodyTop').innerHTML =
     bodyTopHz.toFixed(0) + ' <small>Hz</small>'
     + (Math.abs(bodyTopHz - kneeHz()) > 1 ? ' <small>← 受音域/25% 保护</small>' : '');
@@ -253,7 +277,7 @@ function update() {
           return `输入 ${p.data[2]}Hz (MIDI ${p.data[0]})<br/>输出 ${p.data[3]}Hz (MIDI ${p.data[1]})`;
         }
         if (p.seriesName === '探测点') {
-          return `输入 ${probeHz.toFixed(0)}Hz (MIDI ${p.data[0]})<br/>输出 ${p.data[3]}Hz (MIDI ${p.data[1]})`;
+          return `输入 ${p.data[2]}Hz (MIDI ${p.data[0]})<br/>输出 ${p.data[3]}Hz (MIDI ${p.data[1]})`;
         }
         return '';
       }
@@ -312,7 +336,7 @@ function update() {
       {
         name: '探测点', type: 'scatter',
         data: outMidiProbe === null ? []
-          : [[+mProbe.toFixed(2), +outMidiProbe.toFixed(2), probeHz.toFixed(0), outHzProbe.toFixed(0)]],
+          : [[+mProbe.toFixed(2), +outMidiProbe.toFixed(2), PROBE_HZ.toFixed(0), outHzProbe.toFixed(0)]],
         symbolSize: 12, itemStyle: { color: '#ea6668', borderColor: '#fff', borderWidth: 2 },
         label: {
           show: true, formatter: p => `${p.data[2]}→${p.data[3]}Hz`, position: 'top',
