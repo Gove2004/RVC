@@ -4,17 +4,19 @@
 
     标签 | 控件 | 值
 
-- **标签列**：宽度只取文字宽，不参与拉伸。后台异步填充的列表（显卡、音频驱动）
-  不会因此把它撑宽。
+- **标签列**：定宽四个汉字（`row_label`，不足补齐）。后台异步填充的列表（显卡、
+  音频驱动）不会把它撑宽，六页签的控件列因此从同一条竖线上开始。
 - **控件列**：吃掉全部富余宽度，各页签的滑条因此拿到同样宽的行程。
 - **尾部列**：恒定 80px（与 `create_slider_row` 的值标签同宽）。有数值的行放
   数值标签，有按钮的行放按钮（刷新 / 开始），两类行的右边缘逐像素对齐，切页签
   时右边界不跳动。
 
-一行里有两个对等控件时（麦克风+采样率、主+副输出、模型 A/B、路径+特征器），
-两个控件塞进控件列的嵌套 HBox，尾部列留空。**别把第二个控件借放到尾部列**：
-跨列 span 的 stretch 分配不精确，1:1 会变成 1:0.3；而且它恰好与别行的数值同宽，
-看着像巧合而不是刻意等分。
+一行里有两个对等控件、且这行没有数值时（麦克风+采样率、主+副输出、模型 A/B），
+两个控件塞进 `pair(...)` 并用 `span=2` 吃掉控件列 + 尾部列——尾部列反正没有值，
+留着就成了一条无意义的空白条。**别把第二个控件单放到尾部列**：跨列 span 的
+stretch 分配不精确，1:1 会变成 1:0.3。
+
+例外是「模型路径 + 特征器」：特征器不是对等控件，它放尾部列，右边缘与数值标签对齐。
 """
 from PySide6.QtWidgets import (
     QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QWidget,
@@ -22,6 +24,11 @@ from PySide6.QtWidgets import (
 
 # 尾部列宽度，单位 px —— 与 create_slider_row / RangeSlider 的值标签同源
 VALUE_WIDTH = 80
+
+# 行标签固定宽度：四个汉字（「推理显卡」量出来的宽）。不足四字的标签用全角空格
+# 补齐，于是六页签的控件列都从同一条竖线上开始，标签字数不同也不会错位。
+LABEL_CHARS = 4
+_FILL = "\u3000"   # 全角空格：一个字符正好一个汉字宽
 
 
 def form_grid(owner: QWidget) -> QGridLayout:
@@ -41,9 +48,16 @@ def form_grid(owner: QWidget) -> QGridLayout:
 
 
 def row_label(text: str) -> QLabel:
-    """行标签 — 宽度钉死在文字宽度（Maximum 不参与拉伸）。"""
-    lbl = QLabel(text)
+    """行标签 — 定宽四个汉字，不足补齐，靠左对齐。
+
+    定宽而不是按自身文字宽：标签列一旦被最长的标签（或参数页的算法下拉框）撑开，
+    其余行的控件列左边界就会跟着偏移。补齐空格顺带让纯文本（截图、无障碍读出）
+    也是等宽的。
+    """
+    padded = text + _FILL * max(0, LABEL_CHARS - len(text))
+    lbl = QLabel(padded)
     lbl.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+    lbl.setFixedWidth(lbl.fontMetrics().horizontalAdvance(_FILL * LABEL_CHARS))
     return lbl
 
 
@@ -64,14 +78,20 @@ def pair(*widgets: QWidget, ratios=None) -> QWidget:
     return box
 
 
-def add_row(g: QGridLayout, r: int, head, control, tail=None) -> int:
+def add_row(g: QGridLayout, r: int, head, control, tail=None, span: int = 1) -> int:
     """按三列节奏加一行，返回下一行的行号。
 
     head 通常是 `row_label(...)`；参数页首行用它放下拉框——下拉框自己就是那一行的
     标题，不再另配文字标签。tail 为 None 时尾部列留空。
+
+    `span=2` 让控件吃掉控件列 + 尾部列（一行里两个对等控件、且该行没有数值时用）：
+    否则右侧会空出一条与数值标签同宽的空白，看起来像控件没铺满。
     """
     g.addWidget(head, r, 0)
-    g.addWidget(control, r, 1)
+    if span > 1:
+        g.addWidget(control, r, 1, 1, span)
+    else:
+        g.addWidget(control, r, 1)
     if tail is not None:
         g.addWidget(tail, r, 2)
     return r + 1

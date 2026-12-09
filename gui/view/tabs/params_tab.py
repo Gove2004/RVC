@@ -9,16 +9,15 @@
 
 首行没有文字标签：算法下拉框自己就是那一行的标题，占标签列。阈值不单独占一行，
 它只对左面选中的那个算法有意义，所以和下拉框并排——「选哪个算法、调哪个阈值」
-在视觉上就是一句话。下拉框放标签列、滑条占控件列，五行的滑条因此等宽。
+在视觉上就是一句话。下拉框宽度贴合最长的算法名（`AdjustToContents`），不撑满
+标签列：撑满会让它看起来像个输入框，也把下面四行滑条的左边界一起推右。
 """
 from typing import TYPE_CHECKING
 
-from PySide6.QtWidgets import QComboBox, QWidget
+from PySide6.QtWidgets import QComboBox, QSizePolicy, QWidget
 
 from gui.state import bindings
-from gui.view.widgets import (
-    VALUE_WIDTH, add_row, create_slider_row, form_grid, row_label,
-)
+from gui.view.widgets import add_row, create_slider_row, form_grid, row_label
 
 if TYPE_CHECKING:
     from gui.view.contracts import InferWindowHost
@@ -36,8 +35,10 @@ def build_params_tab(win: "InferWindowHost"):
     win.f0_combo.addItem("RMVPE", "rmvpe")
     win.f0_combo.addItem("FCPE", "fcpe")
     win.f0_combo.setMinimumHeight(28)
-    # 标签列宽度取「其他行文字标签」与「算法名」的较大者，保证 RMVPE 不被省略
-    win.f0_combo.setMinimumWidth(VALUE_WIDTH)
+    # 宽度贴合文字：AdjustToContents 取最长项（RMVPE / FCPE）的宽 + 箭头，
+    # 不跟随标签列被撑宽，也不会省略算法名
+    win.f0_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+    win.f0_combo.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
     win.f0_combo.setCurrentIndex(0 if params.f0.method == "rmvpe" else 1)
     win.f0_combo.setToolTip("音高提取算法。右侧阈值滑条始终作用于当前选中的算法。")
 

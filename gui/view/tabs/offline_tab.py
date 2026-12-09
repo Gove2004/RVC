@@ -16,8 +16,8 @@ from gui.controller.offline_controller import AUDIO_FILTER, default_output_path
 from gui.styles import ButtonStyles
 from gui.view.widgets import PathPickerButton, row_label
 
-# 未选输入文件时输出按钮的占位文案
-OUTPUT_PLACEHOLDER = "输出文件（选输入后自动生成）"
+# 未选输入文件时输出按钮的占位文案（按钮很窄，只留最短的可辨文本）
+OUTPUT_PLACEHOLDER = "输出文件"
 
 
 def _on_input_picked(win, path: str) -> None:
@@ -60,7 +60,7 @@ def build_offline_tab(win):
     # ── 文件行：输入 + 输出（两个路径选择器，地位对等）──
     win.offline_input_btn = PathPickerButton(
         win, title="选择输入文件", filter_str=AUDIO_FILTER,
-        placeholder="选择输入文件...",
+        placeholder="输入文件",
     )
     win._offline_auto_output = ""
     win.offline_input_btn.pathChanged.connect(lambda p: _on_input_picked(win, p))

@@ -241,10 +241,13 @@ class TestDropdowns(unittest.TestCase):
         self.assertEqual(items, [("RMVPE", "rmvpe"), ("FCPE", "fcpe")])
 
     def test_sr_combo_semantic_userdata(self):
+        """文案带真实采样率会变（「模型采样率：40000」），存档只认 userData。"""
         win = self._device_win()
         combo = win.sr_combo
-        items = [(combo.itemText(i), combo.itemData(i)) for i in range(combo.count())]
-        self.assertEqual(items, [("模型", "model"), ("设备", "device")])
+        self.assertEqual([combo.itemData(i) for i in range(combo.count())],
+                         ["model", "device"])
+        self.assertIn("模型", combo.itemText(0))
+        self.assertIn("设备", combo.itemText(1))
 
     def test_f0_switch_slot_refreshes_threshold(self):
         from gui.view.window import MainWindow
@@ -824,6 +827,87 @@ class TestCompactWindow(unittest.TestCase):
 
         self.assertIsInstance(self.host.pitch_map_top_slider, DoubleSlider)
         self.assertGreater(self.host.pitch_map_top_slider.value(), 0.0)
+
+
+class TestRowAlignmentDetails(unittest.TestCase):
+    """行内对齐的几条硬约束——它们只能靠「量」来保证，肉眼很难发现偏一两像素。
+
+    - 所有行标签定宽四个汉字（不足补全角空格），六页签的控件列从同一条竖线开始
+    - 「一对并排控件 + 没有数值」的行必须跨到尾部列，否则右侧留一条空白
+    - 音色页的路径按钮占控件列、特征器占尾部列（与四行滑条/数值对齐）
+    - 参数页首行的算法下拉框宽度贴合文字，不撑满标签列
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.host, cls.pages = _build_all_pages()
+
+    def test_row_labels_are_four_chars_wide(self):
+        from PySide6.QtWidgets import QGridLayout, QLabel
+
+        widths = set()
+        for tab, page in self.pages.items():
+            g = page.layout()
+            if not isinstance(g, QGridLayout):
+                continue   # 详情页是整页一个视图，没有行
+            for i in range(g.count()):
+                _r, col, _rs, _cs = g.getItemPosition(i)
+                w = g.itemAt(i).widget()
+                # 空文本的 QLabel 是跨列放的提示区（离线页状态行），不是行标签
+                if col == 0 and isinstance(w, QLabel) and w.text():
+                    widths.add(w.width())
+                    self.assertEqual(len(w.text()), 4,
+                                     f"「{tab}」的标签 {w.text()!r} 没补到四字")
+        self.assertEqual(len(widths), 1, f"标签列宽度不统一：{widths}")
+
+    def test_side_by_side_rows_span_the_tail_column(self):
+        """设备的两组设备行、融合的 A/B 行：控件要吃满控件列 + 尾部列。"""
+        from PySide6.QtWidgets import QWidget
+
+        cases = (("设备", self.host.input_combo), ("设备", self.host.output_combo),
+                 ("融合", self.host.merge_a))
+        for tab, child in cases:
+            g = self.pages[tab].layout()
+            row = None
+            for i in range(g.count()):
+                w = g.itemAt(i).widget()
+                if isinstance(w, QWidget) and w.isAncestorOf(child):
+                    row = i
+                    break
+            self.assertIsNotNone(row, f"「{tab}」里找不到包含 {type(child).__name__} 的行")
+            _r, _c, _rs, cspan = g.getItemPosition(row)
+            with self.subTest(tab=tab):
+                self.assertEqual(cspan, 2, "并排控件没跨到尾部列，右侧会留一条空白")
+
+    def test_timbre_path_and_hubert_sit_in_their_columns(self):
+        """路径按钮在 col1（与滑条同左边界），特征器在 col2（与数值同右边界）。"""
+        g = self.pages["音色"].layout()
+        cells = {}
+        for i in range(g.count()):
+            w = g.itemAt(i).widget()
+            _r, col, _rs, _cs = g.getItemPosition(i)
+            if w is None:
+                continue
+            if w is self.host.model_path_btn:
+                cells["path"] = col
+            elif w is self.host.hubert_combo:
+                cells["hubert"] = col
+        self.assertEqual(cells.get("path"), 1)
+        self.assertEqual(cells.get("hubert"), 2)
+
+    def test_algorithm_combo_fits_its_text(self):
+        """下拉框宽度贴合最长算法名，不能撑满标签列（否则看起来像输入框）。"""
+        combo = self.host.f0_combo
+        text_w = combo.fontMetrics().horizontalAdvance("RMVPE")
+        self.assertGreater(combo.sizeHint().width(), text_w)
+        self.assertLess(combo.sizeHint().width(), text_w + 60,
+                        "算法下拉框比文字宽太多，说明又按列宽撑开了")
+
+    def test_sample_rate_items_are_explicit(self):
+        """采样率两项要写明是哪一档的采样率，而不是「模型 / 设备」两个词。"""
+        combo = self.host.sr_combo
+        self.assertIn("采样率", combo.itemText(0))
+        self.assertIn("采样率", combo.itemText(1))
 
 
 if __name__ == "__main__":

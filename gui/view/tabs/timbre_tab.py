@@ -1,14 +1,15 @@
 """音色 Tab — 模型路径 / 音域映射（原声、模型、拐点）/ 性别因子。
 
 版式（三列：标签 | 控件 | 尾部，见 `gui/view/widgets/grid.py`）：
-    模型路径   [路径] [特征器]
+    模型路径   [路径按钮]        [特征器]
     原声音域   [双滑块]          数值
     模型音域   [双滑块]          数值
     拐点       [滑条]            数值
     性别因子   [滑条]            数值
 
-「模型路径」行的特征器与路径并排在控件列里（它是这个模型的一部分，不是一行的
-结果值），其余四行的尾部列放数值标签。
+路径按钮占控件列（左边界与四行滑条同一条竖线），特征器占尾部列（右边界与数值
+标签同一条竖线）——它是这个模型自带的属性，不是一行的结果值，但宽度上正好与
+尾部列对齐，视觉上不会多出第三条竖线。
 """
 from typing import TYPE_CHECKING
 
@@ -17,14 +18,15 @@ from PySide6.QtWidgets import QLabel, QComboBox, QWidget
 
 from gui.view.widgets import (
     VALUE_WIDTH, RangeSlider, PathPickerButton, add_row, create_slider_row,
-    form_grid, pair, row_label,
+    form_grid, row_label,
 )
 
 if TYPE_CHECKING:
     from gui.view.contracts import InferWindowHost
 
-# 特征器下拉框宽度：最长项 "chinese" 的文字宽 + 箭头与内边距（实测 112px）
-HUBERT_WIDTH = 112
+# 特征器下拉框宽度 = 尾部列宽（VALUE_WIDTH）：与数值标签共用一条竖线。
+# 代价是 "chinese" 会被省略成 "chines…"，全名与说明在 tooltip 上。
+HUBERT_WIDTH = VALUE_WIDTH
 
 
 def _range_row(min_val, max_val, step, low_val, high_val,
@@ -62,13 +64,13 @@ def build_timbre_tab(win: "InferWindowHost"):
     win.hubert_combo = QComboBox()
     win.hubert_combo.addItems(win.controller.hubert_variants)
     win.hubert_combo.setMinimumHeight(28)
-    win.hubert_combo.setToolTip("此模型训练时用的特征器（base=原版 hubert_base，chinese=腾讯中文 hubert，ktum=KtUltraMorph 自训练版）。训练与推理必须一致，选错会变噪音。")
-    # 定宽：要放下最长的 "chinese" + 下拉箭头（实测 112px，窄了会被省略成 "chine…"）
+    win.hubert_combo.setToolTip(
+        "此模型训练时用的特征器，训练与推理必须一致，选错会变噪音：\n"
+        "base = 原版 hubert_base\n"
+        "chinese = 腾讯中文 hubert\n"
+        "ktum = KtUltraMorph 自训练版")
     win.hubert_combo.setFixedWidth(HUBERT_WIDTH)
-    r = add_row(
-        g, r, row_label("模型路径"),
-        pair(win.model_path_btn, win.hubert_combo, ratios=(1, 0)),
-    )
+    r = add_row(g, r, row_label("模型路径"), win.model_path_btn, win.hubert_combo)
 
     # ── 原声音域 ──
     win.pitch_map_src_range, pitch_map_src_label = _range_row(

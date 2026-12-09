@@ -384,8 +384,8 @@ class WindowLifecycle:
 
         # 回写带真实采样率的项文案（userData 保持 model/device 不变）。
         # setItemText 不改当前索引，sr_combo 的 currentIndexChanged 不会触发。
-        self.sr_combo.setItemText(0, f"模型 {stats.model_sr}")
-        self.sr_combo.setItemText(1, f"设备 {stats.device_sr}")
+        self.sr_combo.setItemText(0, f"模型采样率：{stats.model_sr}")
+        self.sr_combo.setItemText(1, f"设备采样率：{stats.device_sr}")
         # 记录本次启动生效的 formant：滑条提交时与它比对，值没变不重启
         self._applied_formant = state.voice.formant
         self._mark_running()

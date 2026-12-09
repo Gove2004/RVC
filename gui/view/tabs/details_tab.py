@@ -12,7 +12,7 @@ from gui.controller.tool_controller import run_tool_async
 from gui.view.widgets import ClickableTextView
 
 # 未选模型时的占位文案（同时是 tooltip）
-PLACEHOLDER = "点击此处选择模型文件（再次点击可重新选择）"
+PLACEHOLDER = "点击选择模型"
 
 
 def build_details_tab(win) -> QWidget:

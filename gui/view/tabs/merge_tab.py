@@ -37,7 +37,8 @@ def build_merge_tab(win) -> QWidget:
         base_dir=lambda: win.controller.models_dir,
     )
     win.merge_b.pathChanged.connect(lambda _: _update_merge_label(win, win.merge_slider.value()))
-    r = add_row(g, r, row_label("模型"), pair(win.merge_a, win.merge_b))
+    # 跨列铺满：这一行没有数值，尾部列留着就是一条空白
+    r = add_row(g, r, row_label("模型"), pair(win.merge_a, win.merge_b), span=2)
 
     # ── 融合比例（A 的占比；B = 100 - A）──
     # 比例值必须是定宽标签（同 create_slider_row 的 80px）：宽度随文本变化的裸
