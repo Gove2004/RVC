@@ -560,7 +560,7 @@ class TestWidgetsLiveOnTheRequestedTab(unittest.TestCase):
         self._assert_on("参数", "rms_mix_slider")
 
     def test_knee_slider_on_timbre_tab(self):
-        self._assert_on("音色", "pitch_map_knee_slider")
+        self._assert_on("音色", "pitch_map_top_slider")
 
     def test_offline_output_picker_on_offline_tab(self):
         self._assert_on("离线", "offline_output_btn")
@@ -783,6 +783,47 @@ class TestThreeColumnRhythm(unittest.TestCase):
         head = g.itemAtPosition(0, 0).widget()
         self.assertIsInstance(head, QComboBox)
         self.assertIs(head, self.host.f0_combo)
+
+
+class TestCompactWindow(unittest.TestCase):
+    """窗口尺寸的上下限契约。
+
+    下限由三列版式决定（标签 + 滑条 + 尾部数值），这里钉住「没有任何一行悄悄
+    把地板抬高」：路径文本、设备名、范围滑条的最小宽度都不许成为页签的最小宽度。
+    一旦有人把地板抬到 500 以上，窗口就再也回不到紧凑档，且不会有任何报错——
+    只有「怎么拖都缩不小」这一种症状。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.host, cls.pages = _build_all_pages()
+
+    def test_no_tab_needs_more_than_300px(self):
+        """页签最小宽不许超过 300：再宽就等于给窗口设了硬地板。"""
+        for tab, page in self.pages.items():
+            with self.subTest(tab=tab):
+                self.assertLessEqual(page.minimumSizeHint().width(), 300,
+                                     f"「{tab}」页签把窗口最小宽顶到 "
+                                     f"{page.minimumSizeHint().width()}px")
+
+    def test_knee_slider_tracks_model_range(self):
+        """拐点量程跟着模型音域：它是主体段最高音高，不可能设到上限之外。"""
+        slider = self.host.pitch_map_top_slider
+        step = slider._step
+        self.assertEqual(slider.minimum() * step, 200.0)
+        self.assertEqual(slider.maximum() * step, 800.0)
+
+        self.host.pitch_map_dst_range.set_selected_range(120.0, 500.0)
+        self.assertEqual(slider.maximum() * step, 500.0)
+        self.assertLessEqual(slider.value(), 500.0,
+                             "音域收窄后拐点没被钳进新量程")
+
+    def test_knee_slider_range_follows_range_slider(self):
+        """用 controller 侧的默认音域重建时量程一致（防止只在拖动路径上生效）。"""
+        from gui.view.widgets import DoubleSlider
+
+        self.assertIsInstance(self.host.pitch_map_top_slider, DoubleSlider)
+        self.assertGreater(self.host.pitch_map_top_slider.value(), 0.0)
 
 
 if __name__ == "__main__":

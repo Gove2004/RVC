@@ -41,6 +41,9 @@ class PathPickerButton(QPushButton):
         self._mode = mode
         self._path = ""
         self.setMinimumHeight(Layout.BTN_HEIGHT_NORMAL)
+        # 水平 Ignored：按钮文本是文件路径，天生的长 → 用 sizeHint 会让窗口
+        # 最小宽跟着路径长度走。宽度完全交给布局分配，文本在按钮内省略。
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setStyleSheet(ButtonStyles.path_button())
         self.setToolTip(self._idle_tooltip())
         self.clicked.connect(self._pick)
