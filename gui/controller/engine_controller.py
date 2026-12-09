@@ -108,6 +108,13 @@ class InferController:
         return FORMANT_MIN, FORMANT_MAX
 
     @property
+    def bandwidth_range(self) -> tuple[float, float]:
+        """带宽滑条量程 (min, max)，单位 Hz。上限即旁路值。
+        View 层经此取数（不直接 import rvc 常量）。"""
+        from rvc.core.constants import BANDWIDTH_MAX_HZ, BANDWIDTH_MIN_HZ
+        return BANDWIDTH_MIN_HZ, BANDWIDTH_MAX_HZ
+
+    @property
     def hubert_variants(self) -> tuple[str, ...]:
         """HuBERT 特征器清单，View 层经此取数（不直接 import rvc）。"""
         from rvc.core.config import HUBERT_VARIANTS

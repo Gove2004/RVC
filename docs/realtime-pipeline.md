@@ -8,7 +8,7 @@
   ├─ stage_features     HuBERT 全窗特征（50fps）；F0 原始提取在 side stream 异步启动
   ├─ stage_f0           F0 同步/截断 + 清音插值/音域映射/离散化 + 特征 ×2 上采样(100fps)
   ├─ stage_synthesis    合成器推理（确定性噪声场）→ 模型率→work_sr 重采样 → formant → 长度对齐
-  └─ stage_output       RMS 响度混合 → SOLA 拼接 → 音量钳制 → 硬件输出（主 + 可选副）
+  └─ stage_output       RMS 响度混合 → SOLA 拼接 → 信道痕迹（带宽/房间）→ 音量钳制 → 硬件输出（主 + 可选副）
 ```
 
 - 每回调周期 = `block_time`，每块预算即块长。滑条量程以
@@ -89,14 +89,35 @@ skip_head=250、return_length=11：
 `repeat_interleave(2)` 与 `F.interpolate(nearest, ×2)` 逐位一致；末帧 padding 使
 `p_len = 2×(feats_T+1)`。
 
+## 输出侧信道痕迹（带宽 / 房间）
+
+`rvc/dsp/channel.py` 在 SOLA **之后**、音量之前，给干净的重建结果补两类痕迹：
+- **带宽**：255 抽头线性相位低通（`bandwidth_hz`，3000–15000 Hz，拉满 = 旁路）。
+  群延迟 (N-1)/2 ≈ 2.6 ms @48k——启用这一档会多出这段延迟。
+- **房间**：直达 + 早期反射（4→7 个抽头，几何间距）+ 短扩散尾，合成一条 90 ms IR，
+  按 `room`（0–1）连续变化。直达在 `IR[0]`，不额外增加延迟。
+
+**为什么在 SOLA 之后**：SOLA 用 sin² 窗把同一段内容的两次渲染叠起来。凡是随时间
+随机的东西（噪声、衰落）在两侧不同步，会在交叉淡化区互相抵消成相位跳动；放在
+后面只经过一次，也不用维护按内容位置滚动的确定性场。
+
+**块间连续性**：两级都是 FIR，各带一个定长历史（IR 长度 − 1），`conv1d` 用 valid
+卷积输出与输入等长的块。FIR 是有限记忆的，所以历史拼接是**精确**的——不像 IIR
+需要「预热多少样本才收敛」。注意 `conv1d` 算的是互相关，IR 在设计处已翻转；漏掉
+这次翻转会让输出整体后移一整个 IR 长度（带宽 2.6 ms、房间 90 ms）。
+
+**旁路也推进历史**：任意时刻开关都不在块首留断口（历史是零时，开启处会掉一段
+极短的静音）。两项默认关闭，所以升级后输出与加这一级之前逐样本相同。
+
 ## 热路径硬约束（音频回调线程）
 
 **禁止**：无界分配、强制 GPU 同步、阻塞等待、在主线程 `wait()` 线程。
 
 ### 跨线程契约（GUI 线程写 ↔ 回调线程读）
 
-- **块首快照组 = 2 个 float 标量**：`runtime_params` 的 `rms_mix` / `volume`，在
-  `process_block` 块首一次性快照（`runner.py:265-266`，两者都在块尾才被消费）。CPython
+- **块首快照组 = 4 个 float 标量**：`runtime_params` 的 `rms_mix` / `volume` /
+  `channel.bandwidth_hz` / `channel.room`，在 `process_block` 块首一次性快照
+  （都在块尾才被消费）。CPython
   单次属性/`dict` 赋值是原子的，读到旧值或新值都安全——**"无锁"成立的前提是"只读单个
   标量"**。实测 2 秒高频并发读写零撕裂。
 - `voice.formant` **会话内固定**：启动时 runner 从配置取入 `state.formant_factor`

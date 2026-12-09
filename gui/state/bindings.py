@@ -49,6 +49,9 @@ BINDINGS = [
     ("buffer.block_time", "block_time_slider", FLOAT),
     ("buffer.crossfade_time", "crossfade_slider", FLOAT),
     ("buffer.extra_time", "extra_time_slider", FLOAT),
+    # ── 输出信道（channel.*）──
+    ("channel.bandwidth_hz", "bandwidth_slider", FLOAT),
+    ("channel.room", "room_slider", FLOAT),
     # ── 音频设备参数（audio.*）──
     ("audio.sr_mode", "sr_combo", COMBO_SR),
     # hostapi 必须排在三个设备下拉框之前：apply_params 依序回填，hostapi 的

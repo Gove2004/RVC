@@ -18,6 +18,7 @@ app = QApplication.instance() or QApplication([])
 
 class _Win:
     runtime_params = InferenceParams()
+    controller = SimpleNamespace(bandwidth_range=(3000.0, 15000.0))
 
 
 class _FullHost(QWidget):
@@ -31,6 +32,7 @@ class _FullHost(QWidget):
     controller = SimpleNamespace(
         models_dir=".", hubert_variants=("base", "chinese", "ktum"),
         formant_range=(-2.5, 2.5), volume_range=(0.0, 2.5),
+        bandwidth_range=(3000.0, 15000.0),
         is_running=False, passthrough_running=False,
     )
 
@@ -175,6 +177,7 @@ class TestNoRealismSliderLeftover(unittest.TestCase):
 
         class _Win:
             runtime_params = InferenceParams()
+            controller = SimpleNamespace(bandwidth_range=(3000.0, 15000.0))
 
         win = _Win()
         win._page = build_params_tab(win)

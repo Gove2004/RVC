@@ -1,13 +1,14 @@
-"""音频效果器 — RMS 混合 / SOLA，统一 torch.Tensor（GPU）接口。
+"""音频效果器 — RMS 混合 / SOLA / 信道痕迹，统一 torch.Tensor（GPU）接口。
 
 输出侧处理链：
-  RMS 混合 → SOLA 拼接 → 硬件输出
+  RMS 混合 → SOLA 拼接 → 信道（带宽 + 房间）→ 硬件输出
 
 所有效果器在 setup() 时初始化，热路径纯向量化（零 Python 循环）。
 """
 import numpy as np
 import torch
 
+from rvc.dsp.channel import ChannelSim
 from rvc.dsp.rms import apply_rms_mix
 from rvc.dsp.sola import apply_sola
 
@@ -103,19 +104,21 @@ class SolaEffect:
 
 
 class AudioProcessor:
-    """音频处理编排器 — 持有 RMS / SOLA。
+    """音频处理编排器 — 持有 RMS / SOLA / 信道。
 
-    输出侧处理链：RMS 混合 → SOLA 拼接
+    输出侧处理链：RMS 混合 → SOLA 拼接 → 信道痕迹（带宽 + 房间）
     """
 
     def __init__(self):
         self.rms_mix = RmsMixEffect()
         self.sola = SolaEffect()
+        self.channel = ChannelSim()
 
     def setup(self, sr: int, block_samples: int, sola_buffer_samples: int,
               sola_search_samples: int, device: str):
         self.rms_mix.setup(sr, block_samples, device)
         self.sola.setup(block_samples, sola_buffer_samples, sola_search_samples, device)
+        self.channel.setup(sr, device)
 
     def reset(self):
         """重置所有有状态的效果器（warmup 后调用）。"""
@@ -123,8 +126,15 @@ class AudioProcessor:
         # 不对应新会话的起点。
         self.rms_mix.reset()
         self.sola.reset()
+        self.channel.reset()
 
-    def process_output(self, infer, ref, rms_mix):
-        """输出侧处理：RMS 混合 → SOLA。"""
+    def process_output(self, infer, ref, rms_mix, bandwidth_hz, room):
+        """输出侧处理：RMS 混合 → SOLA → 信道痕迹。
+
+        信道放在 SOLA **之后**：SOLA 用 sin² 窗把同一段内容的两次渲染叠起来，
+        带随机性的瑕疵在两侧不同步，会在交叉淡化区互相抵消成相位跳动。放在
+        这里只经过一次，也就不需要按内容位置滚动的确定性噪声场。
+        """
         infer = self.rms_mix.process(infer, ref, rms_mix)
-        return self.sola.process(infer)
+        block = self.sola.process(infer)
+        return self.channel.process(block, bandwidth_hz, room)

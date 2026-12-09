@@ -1,4 +1,4 @@
-"""参数 Tab — 音高算法（+阈值）/ 块时长 / 上下文 / 淡化 / 响度因子。
+"""参数 Tab — 音高算法（+阈值）/ 块时长 / 上下文 / 淡化 / 响度因子 / 信道痕迹。
 
 版式（三列：标签 | 控件 | 尾部，见 `gui/view/widgets/grid.py`）：
     [RMVPE ▾]  [阈值滑条]   数值
@@ -6,6 +6,8 @@
     上下文     [滑条]       数值
     淡化       [滑条]       数值
     响度因子   [滑条]       数值
+    带宽       [滑条]       数值
+    房间       [滑条]       数值
 
 首行没有文字标签：算法下拉框就是那一行的标题，占标签列。所以它的宽度必须钉在
 四字标签宽（`label_width()`）——这一列宽就是整页的左列宽，下拉框按文字撑开
@@ -29,7 +31,7 @@ if TYPE_CHECKING:
 
 
 def build_params_tab(win: "InferWindowHost"):
-    """参数 Tab — 音高算法与阈值同排，其后是缓冲与响度参数。"""
+    """参数 Tab — 音高算法与阈值同排，其后是缓冲、响度与信道痕迹。"""
     params = win.runtime_params
     w = QWidget()
     g = form_grid(w)
@@ -72,6 +74,26 @@ def build_params_tab(win: "InferWindowHost"):
     # ── 响度因子（rms_mix；0=全用模型自身响度，1=全贴合原声包络）──
     win.rms_mix_slider, rms_mix_label = create_slider_row(0.0, 1.0, 0.05, params.rms_mix)
     win.rms_mix_slider.setToolTip("输出响度贴合原声的程度：1 = 完全跟随原声包络，0 = 全用模型自身响度。")
-    add_row(g, r, row_label("响度因子"), win.rms_mix_slider, rms_mix_label)
+    r = add_row(g, r, row_label("响度因子"), win.rms_mix_slider, rms_mix_label)
+
+    # ── 信道痕迹：带宽 ──
+    # 拉满（15000 Hz）= 旁路，输出与不加这一级逐样本相同。往下拉是砍高频：
+    # 齿音、气声的毛刺先没，听感"封闭"下来，像经过一次有损链路。
+    bw_min, bw_max = win.controller.bandwidth_range
+    win.bandwidth_slider, bandwidth_label = create_slider_row(
+        bw_min, bw_max, 100.0, params.channel.bandwidth_hz, fmt=".0f", unit=" Hz")
+    win.bandwidth_slider.setToolTip(
+        "带宽上限：拉满 = 不加处理；往下拉砍掉高频，齿音和气声的毛刺先消失，"
+        "听感变封闭，像经过一次有损编码。3500 Hz 附近等同电话。")
+    r = add_row(g, r, row_label("带宽"), win.bandwidth_slider, bandwidth_label)
+
+    # ── 信道痕迹：房间 ──
+    # 一条滑条同时驱动直达衰减、反射延迟/数量、尾巴长度与亮度——调的是"离话筒
+    # 多远"，不是四个独立旋钮（那些组合大多不好听）。
+    win.room_slider, room_label = create_slider_row(0.0, 1.0, 0.02, params.channel.room, fmt=".2f")
+    win.room_slider.setToolTip(
+        "房间距离：0 = 干声（完全不处理），1 = 远场。越大直达越弱、反射越晚越密、"
+        "尾巴越长越暗。给声音一个容身的空间，代价是字头会稍微糊。")
+    add_row(g, r, row_label("房间"), win.room_slider, room_label)
 
     return w

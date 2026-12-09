@@ -370,6 +370,8 @@ class InferenceRunner:
         # 同一块内混用两个时刻的值（拖滑块时 rms_mix 与 volume 不同步）。
         p_rms_mix = self.runtime_params.rms_mix
         p_volume = self.runtime_params.volume
+        p_bandwidth = self.runtime_params.channel.bandwidth_hz
+        p_room = self.runtime_params.channel.room
 
         with torch.inference_mode():
             # ── stage_input：硬件输入 + 缓冲区滚动 + work_sr→16k 重采样 ──
@@ -401,7 +403,8 @@ class InferenceRunner:
             # `crossfade - sola_buffer`：那段正是消费窗末端到缓冲末端的距离，
             # RMS 取缓冲前 n 个样本时才与 infer 落在同一段内容上。
             ref = state.input_wav_work
-            block = self.effects.process_output(infer, ref, p_rms_mix)
+            block = self.effects.process_output(
+                infer, ref, p_rms_mix, p_bandwidth, p_room)
 
             # 输出音量增益（纯标量乘法，热路径上 in-place 避免分配）。
             # 范围钳制放在消费点：配置文件可被外部改写，滑块量程不构成保证。

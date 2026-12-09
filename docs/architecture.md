@@ -41,7 +41,7 @@ rank 0   rvc/core                      # 配置 / 常量 / 异常（最底层，
 |---|---|
 | `rvc/core/` | `config.py`（InferenceParams/OfflineParams/TrainConfig 等 dataclass）、`constants.py`（采样率、F0 阈值、训练预处理默认值等跨层常量，单源）、`errors.py` |
 | `rvc/runtime/` | `device.py`（设备管理：CUDA 必需、无 CPU 回退）、`graph.py`（CUDA Graph 捕获/重放、图签名、LRU）、`lru.py`（通用 LRU，淘汰回交调用方回收）、`paths.py`（路径单源） |
-| `rvc/dsp/` | `sola.py`（SOLA 时长对齐拼接）、`rms.py`（RMS 音量混合）、`mel.py`（mel 频谱，numpy）、`hz_midi.py`（Hz↔MIDI，torch/numpy 双后端）——纯函数、无 IO 与模型依赖 |
+| `rvc/dsp/` | `sola.py`（SOLA 时长对齐拼接）、`rms.py`（RMS 音量混合）、`channel.py`（输出信道：带宽低通 + 房间 IR，两级 FIR）、`mel.py`（mel 频谱，numpy）、`hz_midi.py`（Hz↔MIDI，torch/numpy 双后端）——纯函数、无 IO 与模型依赖 |
 | `rvc/io/` | `audio_file.py`（ffmpeg 解码加载，`ffmpeg_exe` 显式传参；`locate_ffmpeg` 查找链单源）、`wav_file.py`（WAV 读写/元信息）、`devices.py`（音频设备查询）、`atomic.py`（原子写 + 坏 JSON 备份回退，全仓单源） |
 | `rvc/models/` | `synthesizer.py`（v2 合成器：HuBERT 768 + NSF）、`synthesizer_encoder/decoder/flow.py`、`hubert.py`（特征器加载入口）、`hubert_replica.py`（纯 torch HuBERT 复刻，不依赖 transformers）、`rmvpe/` |
 | `rvc/nn/` | `attentions.py`/`modules.py`/`discriminator.py`（原版拷贝）、`vits_blocks.py`（VITS 通用数值块） |

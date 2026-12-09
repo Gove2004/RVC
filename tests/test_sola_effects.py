@@ -258,14 +258,26 @@ class TestRmsMixEffect(unittest.TestCase):
 
 class TestAudioProcessorChain(unittest.TestCase):
     def test_setup_process_roundtrip_on_cpu(self):
-        """全链（RMS→SOLA）在 CPU 上 setup+连续处理，长度正确、输出有限。"""
+        """全链（RMS→SOLA→信道）在 CPU 上 setup+连续处理，长度正确、输出有限。"""
         ap = AudioProcessor()
         ap.setup(sr=16000, block_samples=BLOCK, sola_buffer_samples=BUF,
                  sola_search_samples=SEARCH, device="cpu")
         _, blocks = _periodic_blocks(3)
         ref = torch.zeros(BLOCK)
         for b in blocks:
-            out = ap.process_output(b, ref, rms_mix=1.0)
+            out = ap.process_output(b, ref, rms_mix=1.0, bandwidth_hz=15000.0, room=0.0)
+            self.assertEqual(out.shape[0], BLOCK)
+            self.assertTrue(torch.isfinite(out).all())
+
+    def test_channel_stages_keep_block_length(self):
+        """信道两级都开：块长不变（历史拼接不能多吃或少吃样本）。"""
+        ap = AudioProcessor()
+        ap.setup(sr=16000, block_samples=BLOCK, sola_buffer_samples=BUF,
+                 sola_search_samples=SEARCH, device="cpu")
+        _, blocks = _periodic_blocks(3)
+        ref = torch.zeros(BLOCK)
+        for b in blocks:
+            out = ap.process_output(b, ref, rms_mix=1.0, bandwidth_hz=5000.0, room=0.8)
             self.assertEqual(out.shape[0], BLOCK)
             self.assertTrue(torch.isfinite(out).all())
 
