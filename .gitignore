@@ -64,10 +64,11 @@ assets/hubert/**
 # 曾同时留下这个空目录与 81 个 tmp* 空目录；空目录 git 看不见，但一旦有内容
 # 就会被 git status 看到并可能误提交。
 torchinductor_*/
-# tempfile 在 TEMP 被指向工作区时产生的 mkdtemp 目录（tmpXXXXXXXX）。
-# 正常退出会自清理，只有进程被强杀才残留——这类残留是空的，git 不跟踪，
-# 但会污染根目录列表，所以登记一条便于 `git clean` 一并处理。
-/tmp?????????/
+# tempfile 在 TEMP 被指向工作区时产生的 mkdtemp 目录（tmp + 8 位随机后缀，
+# 共 11 字符，后缀可能含下划线）。正常退出会自清理，只有进程被强杀才残留——
+# 这类残留是空的，git 不跟踪，但会污染根目录列表，所以登记一条便于
+# `git clean` 一并处理。
+/tmp????????/
 
 # OS
 Thumbs.db
