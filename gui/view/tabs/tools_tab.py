@@ -35,7 +35,8 @@ from gui.controller.tool_controller import run_tool_async
 from gui.styles import ButtonStyles, Layout
 from gui.styles.colors import Colors
 from gui.view.widgets import (
-    VALUE_WIDTH, PathPickerButton, add_row, form_grid, pair, row_label,
+    PathPickerButton, add_row, form_grid, pair, row_label, value_text,
+    value_width,
 )
 
 # 未选输入文件时输出按钮的占位文案（按钮很窄，只留最短的可辨文本）
@@ -137,8 +138,10 @@ def build_tools_tab(win):
     r = add_row(g, r, row_label("模型"), pair(win.merge_a, win.merge_b), span=2)
 
     # ── 比例（融合时 A 的占比；B = 100 - A）──
-    # 比例值必须是定宽标签（同 create_slider_row 的 80px）：宽度随文本变化的裸
+    # 比例值必须是定宽标签（同 create_slider_row 的 7 字符）：宽度随文本变化的裸
     # QLabel 会以整段文本作为最小宽，把尾部列挤宽、滑块与别的页签对不齐。
+    # 标签只写 A 的百分比：B 是 100 - A 的补数，两个都写就得 9 个字符，7 个字符
+    # 的列宽装不下（会被裁掉右端）。两个模型各自的占比在 tooltip 里。
     win.merge_slider = QSlider(Qt.Orientation.Horizontal)
     win.merge_slider.setRange(0, 100)
     win.merge_slider.setValue(50)
@@ -146,7 +149,7 @@ def build_tools_tab(win):
     win.merge_slider.valueChanged.connect(lambda v: _update_merge_label(win, v))
 
     win.merge_label = QLabel()
-    win.merge_label.setFixedWidth(VALUE_WIDTH)
+    win.merge_label.setFixedWidth(value_width())
     win.merge_label.setAlignment(Qt.AlignCenter)
     r = add_row(g, r, row_label("比例"), win.merge_slider, win.merge_label)
 
@@ -176,13 +179,14 @@ def build_tools_tab(win):
 # ── 融合：比例标签与执行 ──
 
 def _update_merge_label(win, value: int):
-    """刷新比例值标签 — 只显示百分比（宽 80px），完整模型名放 tooltip。
+    """刷新比例值标签 — 只显示 A 的百分比（7 字符宽），完整信息放 tooltip。
 
-    模型名在上面两个路径按钮上已经可见，值标签不重复占用宽度。
+    B 的占比是 100 - value 的补数，写进标签就得多占 4 个字符（「50% / 50%」），
+    而尾部列只留得下 7 个数字字符。模型名在上面两个路径按钮上已经可见。
     """
     a = Path(win.merge_a.path()).stem or "A"
     b = Path(win.merge_b.path()).stem or "B"
-    win.merge_label.setText(f"{value}% / {100 - value}%")
+    win.merge_label.setText(value_text(f"{value}%"))
     win.merge_label.setToolTip(f"{a}: {value}%    {b}: {100 - value}%")
 
 

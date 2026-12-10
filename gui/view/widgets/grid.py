@@ -7,9 +7,11 @@
 - **标签列**：定宽两个汉字（`row_label`），就是标签本身的宽。后台异步填充的列表
   （显卡、音频驱动）不会把它撑宽，各页签的控件列因此从同一条竖线上开始。
 - **控件列**：吃掉全部富余宽度，各页签的滑条因此拿到同样宽的行程。
-- **尾部列**：恒定 80px（与 `create_slider_row` 的值标签同宽）。有数值的行放
-  数值标签，有按钮的行放按钮（刷新 / 开始），两类行的右边缘逐像素对齐，切页签
-  时右边界不跳动。
+- **尾部列**：恒定 7 个数字字符宽（`value_width()`，与 `create_slider_row` 的
+  值标签同宽）。有数值的行放数值标签，有按钮的行放按钮（刷新 / 开始），两类行的
+  右边缘逐像素对齐，切页签时右边界不跳动。数值文本一律由 `value_text()` 补空格
+  到 7 个字符、**不带单位**（「100 Hz」→「100」），单位只留在 tooltip 上：单位占
+  的是标签里最贵的那几 px，而滑条旁边永远只有一个量，读的人不需要每个值都重申。
 
 一行里有两个对等控件、且这行没有数值时（麦克风+采样率、主+副输出、模型 A/B），
 两个控件塞进 `pair(...)` 并用 `span=2` 吃掉控件列 + 尾部列——尾部列反正没有值，
@@ -23,8 +25,10 @@ from PySide6.QtWidgets import (
     QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QWidget,
 )
 
-# 尾部列宽度，单位 px —— 与 create_slider_row / RangeSlider 的值标签同源
-VALUE_WIDTH = 80
+# 尾部列宽度，按字符计：7 个数字字符 —— 最长的一条数值是音域区间的「100-500」。
+# 不写 px：字体会随系统与 DPI 变化，按字符度量才能保证「100-500」永远装得下。
+VALUE_CHARS = 7
+_VALUE_METRIC = "0" * VALUE_CHARS
 
 # 标签列宽度，按汉字计：两个汉字（24px）—— 行标签一律只写两个字，列宽正好装下。
 # 参数页首行的算法下拉框也钉在这个宽度上（框里只剩省略号，全名在 tooltip 与展开
@@ -45,8 +49,26 @@ def form_grid(owner: QWidget) -> QGridLayout:
     g.setColumnStretch(0, 0)
     g.setColumnStretch(1, 1)
     g.setColumnStretch(2, 0)
-    g.setColumnMinimumWidth(2, VALUE_WIDTH)
+    g.setColumnMinimumWidth(2, value_width())
     return g
+
+
+def value_width() -> int:
+    """尾部数值列的定宽（px）—— 7 个数字字符。
+
+    与 `create_slider_row` 的值标签、`RangeSlider` 行的值标签、工具页比例标签、
+    特征器下拉框共用，四页的右边缘因此落在同一条竖线上。
+    """
+    return QLabel().fontMetrics().horizontalAdvance(_VALUE_METRIC)
+
+
+def value_text(text: str) -> str:
+    """数值标签的文本 —— 补空格到 7 个字符（补在前面），标签本身仍居中。
+
+    补在前面而不是后面：位数不同的值右端对齐，滑条从「5」拖到「100」时末位不左右横跳。
+    空格是真实字符：QLabel 按纯文本渲染会保留它们，截图与无障碍读出的也是等长文本。
+    """
+    return text.rjust(VALUE_CHARS)
 
 
 def label_width() -> int:

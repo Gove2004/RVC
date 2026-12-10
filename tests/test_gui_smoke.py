@@ -819,21 +819,21 @@ class TestThreeColumnRhythm(unittest.TestCase):
     def test_form_tabs_use_the_shared_grid(self):
         from PySide6.QtWidgets import QGridLayout
 
-        from gui.view.widgets import VALUE_WIDTH
+        from gui.view.widgets import value_width
 
         for tab in ("设备", "音色", "参数", "工具"):
             with self.subTest(tab=tab):
                 g = self.pages[tab].layout()
                 self.assertIsInstance(g, QGridLayout)
                 self.assertEqual(g.columnCount(), 3, f"「{tab}」页签不是三列版式")
-                self.assertEqual(g.columnMinimumWidth(2), VALUE_WIDTH,
+                self.assertEqual(g.columnMinimumWidth(2), value_width(),
                                  f"「{tab}」页签尾部列宽度与数值标签不一致")
 
     def test_value_labels_fill_the_tail_column(self):
-        """尾部列的数值标签定宽 80：宽度随文本变化的标签会把整列挤宽。"""
+        """尾部列的数值标签定宽 7 个数字字符：宽度随文本变化的标签会把整列挤宽。"""
         from PySide6.QtWidgets import QPushButton
 
-        from gui.view.widgets import VALUE_WIDTH
+        from gui.view.widgets import value_width
 
         for tab in ("设备", "音色", "参数", "工具"):
             g = self.pages[tab].layout()
@@ -845,7 +845,35 @@ class TestThreeColumnRhythm(unittest.TestCase):
                 if col != 2 or cspan != 1:
                     continue   # 跨列的整体元素（提示文本）不参与尾部列对齐
                 with self.subTest(tab=tab, widget=type(w).__name__):
-                    self.assertEqual(w.minimumWidth(), VALUE_WIDTH)
+                    self.assertEqual(w.minimumWidth(), value_width())
+
+    def test_value_labels_carry_no_unit_and_fill_seven_chars(self):
+        """数值标签不带单位、补空格到 7 个字符：单位是标签里最贵的几 px。
+
+        7 个字符是最长的那条数值（音域区间的「100-500」）。单位不进标签、只进
+        tooltip：滑条旁边永远只有一个量，读的人不需要每个值都重申「Hz」。
+        """
+        from PySide6.QtWidgets import QLabel
+
+        from gui.view.widgets import VALUE_CHARS, value_width
+
+        checked = 0
+        for tab, page in self.pages.items():
+            for lbl in page.findChildren(QLabel):
+                if lbl.width() != value_width() or not lbl.text():
+                    continue
+                with self.subTest(tab=tab, text=lbl.text()):
+                    self.assertEqual(len(lbl.text()), VALUE_CHARS,
+                                     f"「{tab}」的值标签 {lbl.text()!r} 没补到 "
+                                     f"{VALUE_CHARS} 个字符")
+                    self.assertNotIn("Hz", lbl.text(), "值标签里不该带单位")
+                checked += 1
+        self.assertGreater(checked, 8, "一个数值标签都没扫到，选择条件失效了")
+
+    def test_range_tooltips_keep_the_unit(self):
+        """单位从值标签挪进 tooltip，tooltip 一旦丢了单位就再也读不到量纲。"""
+        self.assertIn("Hz", self.host.pitch_map_src_range.toolTip())
+        self.assertIn("Hz", self.host.pitch_map_dst_range.toolTip())
 
     def test_params_first_row_combo_is_label_wide(self):
         """首行的算法下拉框按标签列宽钉死，不按算法名撑开。

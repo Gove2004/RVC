@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QLabel, QSizePolicy, QSlider, QWidget
 
 from gui.styles import Layout
 from gui.styles.colors import Colors
+from gui.view.widgets.grid import value_text, value_width
 
 
 class DoubleSlider(QSlider):
@@ -20,7 +21,7 @@ class DoubleSlider(QSlider):
     def __init__(self, min_val: float, max_val: float, step: float,
                  parent: QWidget | None = None,
                  value_label: QLabel | None = None,
-                 label_fmt: str = ".2f", label_unit: str = "") -> None:
+                 label_fmt: str = ".2f") -> None:
         super().__init__(Qt.Orientation.Horizontal, parent)
         self._step = float(step)
         self._int_min = round(min_val / self._step)
@@ -31,7 +32,6 @@ class DoubleSlider(QSlider):
         # 值标签与格式化参数
         self._value_label = value_label
         self._label_fmt = label_fmt
-        self._label_unit = label_unit
 
     def value(self) -> float:  # 刻意放宽：对外是物理值(float)
         """返回物理值（float）。"""
@@ -42,7 +42,7 @@ class DoubleSlider(QSlider):
         super().setValue(round(float(value) / self._step))
 
     def _fmt(self, v: float) -> str:
-        return f"{v:{self._label_fmt}}{self._label_unit}"
+        return f"{v:{self._label_fmt}}"
 
     def set_range(self, min_val: float, max_val: float) -> None:
         """改量程（物理值），内部整数编码按 step 重算。
@@ -62,22 +62,21 @@ class DoubleSlider(QSlider):
         """刷新值标签：拖动经 valueChanged 自动触发；程序化 setValue 不触发
         valueChanged 时（如控件未显示）由调用方手动调用。"""
         if self._value_label is not None:
-            self._value_label.setText(self._fmt(self.value()))
+            self._value_label.setText(value_text(self._fmt(self.value())))
 
 
 def create_slider_row(mn: float, mx: float, st: float, dv: float,
-                       fmt: str = ".2f", unit: str = "",
-                       label_w: int = 80) -> tuple[DoubleSlider, QLabel]:
+                       fmt: str = ".2f") -> tuple[DoubleSlider, QLabel]:
     """创建「滑杆 + 自动格式化值标签」，返回 (slider, label)。
 
     基于 DoubleSlider，对外直接暴露物理值（float），拖动最小变化量 = step。
-    fmt/unit 控制标签显示，label_w 控制标签宽度（默认 80px 定宽）。
+    fmt 控制数值格式；标签定宽 `value_width()`（7 个数字字符），文本不带单位。
     控件由调用点具名挂载，helper 不做 setattr 动态挂窗口。
     """
     lbl = QLabel()
-    lbl.setFixedWidth(label_w)
+    lbl.setFixedWidth(value_width())
     lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    s = DoubleSlider(mn, mx, st, value_label=lbl, label_fmt=fmt, label_unit=unit)
+    s = DoubleSlider(mn, mx, st, value_label=lbl, label_fmt=fmt)
     s.setFixedHeight(Layout.SLIDER_HEIGHT)
     s.setValue(dv)
     s.update_label()
@@ -142,6 +141,7 @@ class RangeSlider(QWidget):
         return self._high
 
     def _update_tooltip(self) -> None:
+        # unit 只在这里用：值标签不带单位，但 tooltip 里要能读到「100-500Hz」。
         self.setToolTip(f"{self._low:{self._fmt}}{self._unit} - "
                         f"{self._high:{self._fmt}}{self._unit}")
 

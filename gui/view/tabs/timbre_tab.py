@@ -17,28 +17,28 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QWidget
 
 from gui.view.widgets import (
-    VALUE_WIDTH, ComboBox, RangeSlider, PathPickerButton, add_row,
-    create_slider_row, form_grid, row_label,
+    ComboBox, PathPickerButton, RangeSlider, add_row, create_slider_row,
+    form_grid, row_label, value_text, value_width,
 )
 
 if TYPE_CHECKING:
     from gui.view.contracts import InferWindowHost
 
-# 特征器下拉框宽度 = 尾部列宽（VALUE_WIDTH）：与数值标签共用一条竖线。
-# 代价是 "chinese" 会被省略成 "chines…"，全名与说明在 tooltip 上。
-HUBERT_WIDTH = VALUE_WIDTH
-
 
 def _range_row(min_val, max_val, step, low_val, high_val,
-               fmt=".0f", unit="Hz", label_w=VALUE_WIDTH):
-    """创建「双滑块范围 + 自动格式化值标签」，返回 (range_slider, label)。"""
+               fmt=".0f", unit="Hz"):
+    """创建「双滑块范围 + 自动格式化值标签」，返回 (range_slider, label)。
+
+    值标签只写两个端点（「100-500」），单位交给 RangeSlider 的 tooltip；宽度用
+    `value_width()`（7 个数字字符），正好是「100-500」的长度。
+    """
     rs = RangeSlider(min_val, max_val, step, low_val, high_val, fmt=fmt, unit=unit)
     lbl = QLabel()
-    lbl.setFixedWidth(label_w)
+    lbl.setFixedWidth(value_width())
     lbl.setAlignment(Qt.AlignCenter)
 
     def _fmt(low, high):
-        return f"{low:{fmt}}-{high:{fmt}}{unit}"
+        return value_text(f"{low:{fmt}}-{high:{fmt}}")
 
     lbl.setText(_fmt(rs.low(), rs.high()))
     rs.rangeChanged.connect(lambda low, high: lbl.setText(_fmt(low, high)))
@@ -69,7 +69,9 @@ def build_timbre_tab(win: "InferWindowHost"):
         "base = 原版 hubert_base\n"
         "chinese = 腾讯中文 hubert\n"
         "ktum = KtUltraMorph 自训练版")
-    win.hubert_combo.setFixedWidth(HUBERT_WIDTH)
+    # 宽度 = 尾部列宽：与四行数值标签共用一条竖线。代价是 "chinese" 只剩
+    # "chi…"，全名与说明在 tooltip 上。
+    win.hubert_combo.setFixedWidth(value_width())
     r = add_row(g, r, row_label("模型"), win.model_path_btn, win.hubert_combo)
 
     # ── 原声（输入音域）──
@@ -79,7 +81,7 @@ def build_timbre_tab(win: "InferWindowHost"):
         fmt=".0f", unit="Hz",
     )
     win.pitch_map_src_range.setToolTip(
-        "原声（输入）音域。低于下限的帧按清音处理，高于上限的帧走上尾饱和。"
+        "原声（输入）音域（Hz）。低于下限的帧按清音处理，高于上限的帧走上尾饱和。"
         "设窄了会把正常音高判成越界。")
     r = add_row(g, r, row_label("原声"),
                 win.pitch_map_src_range, pitch_map_src_label)
@@ -91,7 +93,7 @@ def build_timbre_tab(win: "InferWindowHost"):
         fmt=".0f", unit="Hz",
     )
     win.pitch_map_dst_range.setToolTip(
-        "目标（模型）音域。上限即模型能力边界，输出永不越过它；"
+        "目标（模型）音域（Hz）。上限即模型能力边界，输出永不越过它；"
         "下限决定变声后整体音高。")
     r = add_row(g, r, row_label("目标"),
                 win.pitch_map_dst_range, pitch_map_dst_label)
@@ -101,10 +103,10 @@ def build_timbre_tab(win: "InferWindowHost"):
     # 主体段没有宽度。滑条贴着这两个边界，用户不用记 720 这个数。
     win.pitch_map_top_slider, pitch_map_top_label = create_slider_row(
         params.voice.pitch_map_dst_min, params.voice.pitch_map_dst_max, 10.0,
-        params.voice.pitch_map_top_hz, fmt=".0f", unit=" Hz",
+        params.voice.pitch_map_top_hz, fmt=".0f",
     )
     win.pitch_map_top_slider.setToolTip(
-        "拐点：主体线性段的最高音高（绝对值）。再高的帧走指数饱和，"
+        "拐点：主体线性段的最高音高（绝对值，Hz）。再高的帧走指数饱和，"
         "音高继续上升但被压在模型上限以下，所以输出永远不会超限。\n"
         "量程跟着上面的模型音域走。贴着上限 = 到顶就停（听感接近钳制）；"
         "往下调则过渡更平缓，但整体音高会被压低。")

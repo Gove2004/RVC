@@ -193,7 +193,7 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         # 多余空间取决于分配顺序，状态行会时宽时窄。
         # 宽度不参与窗口最小宽 —— 它是 `Ignored` 水平策略的 ElidedLabel，
         # 窄窗口下按中间省略号截断、全文进 tooltip；显式 setMinimumWidth
-        # 会让窗口最小宽跟着文本走（一条长提示就能把它从 252px 顶到 412px）。
+        # 会让窗口最小宽跟着文本走（一条长提示就能把它从 256px 顶到 412px）。
         self.status_line = StatusLine()
         btn_group.addWidget(self.status_line, 1)
 

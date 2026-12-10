@@ -158,7 +158,7 @@ class TestStatusLineLayout(unittest.TestCase):
 
     它是 `Ignored` 水平策略的 `ElidedLabel` —— 布局忽略它的 sizeHint / 最小宽，
     剩余空间靠 stretch 吃。一旦给它 `setMinimumWidth` 或换掉策略，窗口最小宽
-    就会跟着文本长度走（一条长提示就能把 252px 顶到 412px，窄窗口下还会顶出屏幕）。
+    就会跟着文本长度走（一条长提示就能把 256px 顶到 412px，窄窗口下还会顶出屏幕）。
     """
 
     def test_horizontal_policy_is_ignored(self):
