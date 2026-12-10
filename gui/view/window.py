@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout,
-    QHBoxLayout, QLabel, QMessageBox,
+    QHBoxLayout, QMessageBox,
     QTabWidget, QSpacerItem, QSizePolicy,
 )
 
@@ -49,9 +49,8 @@ from gui.controller.offline_controller import OfflineConversion
 from gui.controller.tool_controller import ModelToolController
 
 from gui.styles import Layout
-from gui.styles.colors import Colors
 
-from gui.view.widgets import ModeToggle
+from gui.view.widgets import ModeToggle, StatusLine
 
 if TYPE_CHECKING:
     # 类型注解用的 rvc 类型：仅 TYPE_CHECKING，本文件运行时不 import。
@@ -104,12 +103,9 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         # 当前运行中引擎已生效的 formant 值（_on_loaded 成功启动后记录）。
         # 滑条提交时与它比对：值没变不停流（单纯点击滑条也会发 sliderReleased）。
         self._applied_formant = None
-        self._last_delay_tooltip = None
-        # 遥测文本缓存：内容未变时跳过 setText/show/hide（定时器每 tick 都会跑）
-        self._last_pitch_text = None
-        self._last_error_count = 0
         # 遥测定时器。音高/延迟都由音频线程算好成 Python 数值
-        # （见 VoiceEngine.input_pitch），GUI 只读缓存 + 改文本，文本未变不重绘。
+        # （见 VoiceEngine.input_pitch），GUI 只读缓存并交给状态行；
+        # 文本未变不重绘的判重在 StatusLine 内部做。
         # 周期取值见 _TELEMETRY_INTERVAL_MS。
         self._timer = QTimer()
         self._timer.setInterval(_TELEMETRY_INTERVAL_MS)
@@ -194,26 +190,16 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         spacer1 = QSpacerItem(40, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         btn_group.addSpacerItem(spacer1)
 
-        # 右侧：输入音高 + 延迟显示
-        self.pitch_lbl = QLabel("音高: -")
-        self.pitch_lbl.setMinimumWidth(78)
-        self.pitch_lbl.setToolTip("当前输入音高（Hz，实时检测）：辅助调节高级功能中的音域映射参数")
-        btn_group.addWidget(self.pitch_lbl)
-
-        self.delay_lbl = QLabel("延迟: -")
-        self.delay_lbl.setMinimumWidth(88)
-        self.delay_lbl.setToolTip("端到端延迟（含输入/输出驱动缓冲）。鼠标悬停查看分解。想降延迟调小「采样长度」，或换用低延迟音频驱动")
-        btn_group.addWidget(self.delay_lbl)
-
-        # 错误计数：实时链路吞错（清零输出继续跑）的唯一可见信号，>0 才显示
-        self.error_lbl = QLabel("")
-        self.error_lbl.setMinimumWidth(56)
-        self.error_lbl.setStyleSheet(f"color: {Colors.ERROR};")
-        self.error_lbl.hide()
-        btn_group.addWidget(self.error_lbl)
-
         ctrl.addLayout(btn_group)
         root.addLayout(ctrl)
+
+        # ── 底部状态行（窗口最底一行，横跨整宽）──
+        # 实时音高/延迟、离线进度、融合结果、加载态共用这一处（优先级见
+        # gui/view/widgets/status.py）。不塞进上面的控制栏：音高与延迟合起来
+        # 比原来两个窄标签相加更宽，同排会把窗口最小宽从 292px 顶到 412px；
+        # 独占一行时宽度由窗口给，最小宽仍由页签内容决定。
+        self.status_line = StatusLine()
+        root.addWidget(self.status_line)
 
     # ── 信号绑定 ──
 
@@ -421,29 +407,27 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         else:
             mode = "stop"
         self.mode_toggle.set_mode(mode)
+        # 直通档遥测定时器不跑（没有音高/延迟可测），状态行靠这里同步
+        self.status_line.set_passthrough(self.controller.passthrough_running)
         # 性别因子不随运行状态禁用：运行中拖动只改配置值，松开滑条（提交）
         # 停止转换，新值下次启动生效（见 _on_formant_committed）。
 
     def _reset_runtime_ui(self):
         self._timer.stop()
-        # 文本与「上次写过的文本」必须一起复位：_update_timer 的变更守卫会
-        # 比较这两个值，只改文本不清缓存的话，停止→再启动后首个 tick 若算出
-        # 与停止前相同的值就会被判「没变」而跳过写盘，界面永久停在「-」。
-        self._last_delay_tooltip = None
-        self._last_pitch_text = "音高: -"
-        self._last_error_count = 0
-        self.delay_lbl.setText("延迟: -")
-        self.pitch_lbl.setText("音高: -")
-        self.error_lbl.hide()
+        # 状态行回到就绪；显示判重缓存由 StatusLine 自己复位
+        self.status_line.reset()
         self._refresh_mode()
 
     def _mark_loading(self):
         """加载中：三档 toggle 落到加载态；遥测定时器停掉（流还没起）。"""
         self._timer.stop()
+        self.status_line.set_loading(True)
         self._refresh_mode()
 
     def _mark_running(self):
         self._timer.start()
+        self.status_line.set_loading(False)
+        self.status_line.set_running(True)
         self._refresh_mode()
 
     def collect_gui_state(self) -> "InferenceParams":

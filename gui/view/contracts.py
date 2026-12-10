@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from gui.view.tray import SystemTray
     from gui.view.widgets import (
         ClickableTextView, DoubleSlider, LoadThread, ModeToggle, PathPickerButton,
-        RangeSlider,
+        RangeSlider, StatusLine,
     )
     from rvc.core.config import InferenceParams
 
@@ -55,10 +55,6 @@ class InferWindowHost(Protocol):
     # 当前运行中引擎已生效的 formant 值（_on_loaded 记录；滑条提交时比对，
     # 值未变不停流）。None = 尚未成功启动过。
     _applied_formant: float | None
-    # 遥测 tooltip 变更缓存（内容不变不重写，避免每 tick 触发重绘）
-    _last_delay_tooltip: str | None
-    _last_pitch_text: str | None
-    _last_error_count: int
 
     # ── 离线转换（生命周期与启动互斥都会碰它）──
     offline_conversion: "OfflineConversion"
@@ -97,7 +93,6 @@ class InferWindowHost(Protocol):
     merge_label: "QLabel"
     merge_name: "QLineEdit"
     btn_merge: "QPushButton"
-    merge_status: "QLabel"
 
     # ── 详情控件（details_tab）──
     inspect_view: "ClickableTextView"
@@ -108,15 +103,12 @@ class InferWindowHost(Protocol):
     offline_button: "QPushButton"
     offline_preview_btn: "QPushButton"
     offline_delete_btn: "QPushButton"
-    offline_status: "QLabel"
 
     # ── 底部控制栏 ──
     mode_toggle: "ModeToggle"
 
-    # ── 底部状态栏控件 ──
-    delay_lbl: "QLabel"
-    pitch_lbl: "QLabel"
-    error_lbl: "QLabel"
+    # ── 底部统一状态行（实时遥测 / 离线进度 / 融合结果 / 加载态共用）──
+    status_line: "StatusLine"
 
     # ── 信号（音频回调线程 → 主线程错误转发）──
     runtime_error: "Signal"

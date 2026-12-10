@@ -167,10 +167,15 @@ class WindowLifecycle:
     def _update_timer(self):
         snap = self.controller.snapshot()
 
+        # 底部状态行统一收口：音高/延迟/错误计数/直通态都走同一处，
+        # 显示什么由 StatusLine 按来源优先级决定（见 widgets/status.py）。
+        self.status_line.set_running(snap.running)
+        self.status_line.set_passthrough(self.controller.passthrough_running)
+        self.status_line.set_errors(snap.error_count)
+
         if snap.running and snap.measure_ms > 0:
-            self.delay_lbl.setText(f"延迟: {snap.measure_ms:.0f}ms")
-            # 动态 tooltip：显示延迟分解（内容未变不重写——定时器每 tick 都会
-            # 走到这里，重写 tooltip 会触发一次无效的 Qt 属性变更/重绘）
+            # 悬停分解：只在状态行正显示遥测时才生效。文本与 tooltip 的重写
+            # 判重都在 StatusLine 内部（这里是每 tick 重建一次字符串）。
             tooltip = (
                 f"端到端延迟 = 2×采样长度 + 推理 + 驱动补偿\n"
                 f"  输入侧: {snap.driver_in_ms:.0f}ms（块收集 + 补偿×0.4）\n"
@@ -180,26 +185,11 @@ class WindowLifecycle:
                 f"注：驱动补偿是实测校准值，覆盖虚拟线/系统混音器这类 PortAudio 测不"
                 f"到的缓冲，换输出设备需重新标定。"
             )
-            if tooltip != self._last_delay_tooltip:
-                self._last_delay_tooltip = tooltip
-                self.delay_lbl.setToolTip(tooltip)
-
-            # 显示当前输入音高（音域映射之前的原始值）。文本未变不重写——
-            # QLabel.setText 即使内容相同也会触发一次 repaint，按 tick 重写无谓。
-            pitch_text = f"音高: {snap.input_pitch:.0f}Hz" if snap.input_pitch > 0 else "音高: -"
-            if pitch_text != self._last_pitch_text:
-                self._last_pitch_text = pitch_text
-                self.pitch_lbl.setText(pitch_text)
-
-        # 错误计数：音频回调吞错（输出清零但引擎继续跑）的唯一可见信号
-        if snap.error_count > 0:
-            if snap.error_count != self._last_error_count:
-                self._last_error_count = snap.error_count
-                self.error_lbl.setText(f"错误: {snap.error_count}")
-                self.error_lbl.show()
-        elif self._last_error_count != 0:
-            self._last_error_count = 0
-            self.error_lbl.hide()
+            self.status_line.set_delay(snap.measure_ms, tooltip)
+            self.status_line.set_pitch(snap.input_pitch)
+        elif snap.running:
+            self.status_line.set_delay(0.0)
+            self.status_line.set_pitch(snap.input_pitch)
 
         # 主循环已持有快照，传给托盘复用，避免同 tick 内二次 snapshot()
         if self.tray is not None:

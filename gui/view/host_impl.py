@@ -4,7 +4,7 @@ controller 层禁止触碰控件；本模块把「语义」归结为「控件机
 独立成 mixin 只为文件组织：window.py 保留装配 / 信号连接 / 模式切换，
 全部宿主契约方法集中在这里。按钮文案恒 2 字（换长度会撑动整列宽度，刻意设计）。
 
-工具页的离线提示只有一条文本，进度不再单占一条进度条：这里把「状态文案」和
+离线提示只有底部状态行这一处，进度不单占一条进度条：这里把「状态文案」和
 「百分比」拼成同一行（`状态  45%`），两者各自被 controller 独立更新，所以
 必须分别缓存再合成，不能谁后到谁覆盖。
 """
@@ -104,12 +104,16 @@ class HostContractMixin:
             self._refresh_offline_text()
 
     def _refresh_offline_text(self) -> None:
-        """把缓存的状态文案与百分比合成一行（进度条已取消，进度就是这几个字）。"""
+        """把缓存的状态文案与百分比合成一行，写进窗口底部状态行。
+
+        进度条已取消，进度就是这几个字；状态行与音高/延迟共用一处，
+        显示优先级由 StatusLine 决定（离线态优先于遥测）。
+        """
         pct = self._offline_pct
         text = self._offline_status_text or ""
         if pct is not None:
             text = f"{text}  {pct}%" if text else f"{pct}%"
-        self.offline_status.setText(text)
+        self.status_line.set_offline(text)
 
     # ── 设备下拉框 DeviceViewHost ──
 

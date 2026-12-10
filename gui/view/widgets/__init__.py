@@ -7,6 +7,7 @@
 - sliders：浮点滑杆、滑杆行辅助、双滑块范围选择器
 - mode_toggle：三档运行态切换
 - loading：模型加载后台线程
+- status：窗口底部统一状态行（遥测 / 离线进度 / 融合进度共用一行）
 """
 from gui.view.widgets.combos import ComboBox, elide_contents
 from gui.view.widgets.grid import (
@@ -16,10 +17,11 @@ from gui.view.widgets.pickers import ClickableTextView, ElidedLabel, PathPickerB
 from gui.view.widgets.sliders import DoubleSlider, RangeSlider, create_slider_row
 from gui.view.widgets.mode_toggle import ModeToggle
 from gui.view.widgets.loading import LoadThread
+from gui.view.widgets.status import StatusLine
 
 __all__ = [
     "LoadThread", "create_slider_row", "DoubleSlider", "RangeSlider",
     "PathPickerButton", "ElidedLabel", "ClickableTextView", "ModeToggle",
-    "VALUE_WIDTH", "form_grid", "row_label", "label_width", "pair", "add_row",
-    "elide_contents", "ComboBox",
+    "StatusLine", "VALUE_WIDTH", "form_grid", "row_label", "label_width",
+    "pair", "add_row", "elide_contents", "ComboBox",
 ]

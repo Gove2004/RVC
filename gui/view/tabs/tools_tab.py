@@ -7,10 +7,13 @@
     融合模型   [模型 A]            [模型 B]
     融合比例   [滑条]              百分比
     融合输出   [输出名]            [开始]
-    提示区（离线进度一行、融合结果一行，没内容的那个不占高度）
+
+两件工具的进度与结果**不占页内空间**：离线进度、融合结果都写到窗口底部那条
+统一状态行（`gui/view/widgets/status.py`），与实时音高/延迟同一处。页内不再有
+提示文本行，页面按内容自然收口。
 
 两件工具都不参与实时链路，也不改运行参数，所以按「工具」而不是按「离线/融合」
-分页：分两页时每页都只有两三行，中间还各留一条提示文本，加起来比一页还高。
+分页：分两页时每页都只有两三行，反而不如一页。
 
 输出文件是可选的第二个路径选择器：选输入时自动填一条派生路径
 （同目录 `<原名>_converted.wav`），想换地方就直接点它另存。派生值只覆盖
@@ -21,8 +24,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QSizePolicy,
-    QSlider, QVBoxLayout, QWidget,
+    QLabel, QLineEdit, QMessageBox, QPushButton, QSizePolicy, QSlider, QWidget,
 )
 
 from gui.controller.offline_controller import AUDIO_FILTER, default_output_path
@@ -157,26 +159,9 @@ def build_tools_tab(win):
     win.btn_merge.clicked.connect(lambda: _run_merge(win))
     r = add_row(g, r, row_label("融合输出"), win.merge_name, win.btn_merge)
 
-    # ── 提示区：两件工具各一条，空的那条不占高度 ──
-    # 共用一个网格行而不是各占一行：两页合并后每多一行就多 34px，而这两条
-    # 提示永远不会同时有内容（离线转换和融合都在等引擎空闲）。
-    win.offline_status = QLabel("")
-    win.offline_status.setWordWrap(True)
-    # 只占一行文字的高度：内容长了靠 wordWrap 自己往下撑，不用固定预留两行
-    win.offline_status.setMinimumHeight(20)
-
-    win.merge_status = QLabel("")
-    win.merge_status.setWordWrap(True)
-    win.merge_status.setVisible(False)
-
-    status_box = QWidget()
-    status_v = QVBoxLayout(status_box)
-    status_v.setContentsMargins(0, 0, 0, 0)
-    status_v.setSpacing(2)
-    status_v.addWidget(win.offline_status)
-    status_v.addWidget(win.merge_status)
-    g.addWidget(status_box, r, 0, 1, 3)
-    r += 1
+    # ── 进度与结果都进底部状态行，页内不占行 ──
+    # 离线进度要跟实时音高/延迟抢同一处显示，所以工具页不再持有任何提示控件：
+    # 谁的状态谁写进 `win.status_line`，合成与优先级由那个组件负责。
 
     _update_merge_label(win, win.merge_slider.value())
 
@@ -198,10 +183,8 @@ def _update_merge_label(win, value: int):
 
 
 def _set_merge_status(win, text: str, color: str = "") -> None:
-    win.merge_status.setStyleSheet(f"color: {color};" if color else "")
-    win.merge_status.setText(text)
-    # 空文本时收起这一行：提示区是按行分配的，常驻空标签会白占一条高度
-    win.merge_status.setVisible(bool(text))
+    """融合状态写到窗口底部状态行（与实时遥测、离线进度共用一处）。"""
+    win.status_line.set_merge(text, color)
 
 
 def _run_merge(win):

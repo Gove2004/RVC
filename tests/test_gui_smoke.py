@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
 
 from types import SimpleNamespace
 
+from gui.view.widgets import StatusLine
 from rvc.core.config import InferenceParams
 
 app = QApplication.instance() or QApplication([])
@@ -42,6 +43,10 @@ class _FullHost(QWidget):
             pass
 
     offline_conversion = _Offline()
+
+    def __init__(self):
+        super().__init__()
+        self.status_line = StatusLine()
 
     def _ha_changed(self, *_a):
         pass
@@ -147,6 +152,7 @@ class TestTimbreTabFormant(unittest.TestCase):
         win._loading = False
         win.controller = SimpleNamespace(is_running=True, passthrough_running=False)
         win.mode_toggle = SimpleNamespace(set_mode=lambda _m: None)
+        win.status_line = SimpleNamespace(set_passthrough=lambda _v: None)
 
         def _boom(_v):
             raise AssertionError("变声运行中不许禁用性别因子滑条")
@@ -601,6 +607,7 @@ class TestOfflineProgressAsText(unittest.TestCase):
                 pass
 
         host = _OfflineHost()
+        host.status_line = StatusLine()
         host._page = build_tools_tab(host)   # 真实控件：复位路径也要能跑
         return host
 
@@ -608,31 +615,31 @@ class TestOfflineProgressAsText(unittest.TestCase):
         host = self._host()
         host.offline_set_status("转换中")
         host.offline_set_progress(45, 100)
-        self.assertEqual(host.offline_status.text(), "转换中  45%")
+        self.assertEqual(host.status_line.text(), "转换中  45%")
 
     def test_percent_survives_later_status_update(self):
         host = self._host()
         host.offline_set_progress(30, 100)
         host.offline_set_status("正在取消...")
-        self.assertEqual(host.offline_status.text(), "正在取消...  30%")
+        self.assertEqual(host.status_line.text(), "正在取消...  30%")
 
     def test_progress_without_status_shows_percent_only(self):
         host = self._host()
         host.offline_set_progress(7, 10)
-        self.assertEqual(host.offline_status.text(), "70%")
+        self.assertEqual(host.status_line.text(), "70%")
 
     def test_reset_clears_percent(self):
         host = self._host()
         host.offline_set_progress(100, 100)
         host.offline_reset("完成: out.wav")
-        self.assertEqual(host.offline_status.text(), "完成: out.wav")
+        self.assertEqual(host.status_line.text(), "完成: out.wav")
 
     def test_zero_total_is_ignored(self):
         """total=0 时不能除零，也不该把上一条百分比冲成 0%。"""
         host = self._host()
         host.offline_set_progress(50, 100)
         host.offline_set_progress(0, 0)
-        self.assertEqual(host.offline_status.text(), "50%")
+        self.assertEqual(host.status_line.text(), "50%")
 
 
 class TestOfflineOutputPicker(unittest.TestCase):
@@ -861,11 +868,11 @@ class TestThreeColumnRhythm(unittest.TestCase):
 
 
 class TestToolsTab(unittest.TestCase):
-    """离线与融合合并成「工具」一页：五行控件 + 一行共用提示区。
+    """离线与融合合并成「工具」一页：正好五行控件，页内不挂提示区。
 
     合并的理由是高度：分两页时每页都只有两三行，还各带一条提示文本，页签容器
-    按最高的那页撑开——合起来反而比一页矮。所以钉住「控件正好五行」，别哪天
-    又拆回去或者悄悄加一行。
+    按最高的那页撑开——合起来反而比一页矮。进度与结果统一写到窗口底部状态行，
+    所以页内不该再出现第六行；钉住这条，别哪天又加回一条提示文本。
     """
 
     @classmethod
@@ -886,23 +893,21 @@ class TestToolsTab(unittest.TestCase):
                 labels.append(item.widget().text())
         self.assertEqual(labels, ["离线文件", "离线操作", "融合模型", "融合比例", "融合输出"])
 
-    def test_both_tools_share_one_status_row(self):
-        """两条提示落在同一行：各占一行会白花 30px 页高。"""
-        item = self._grid().itemAtPosition(5, 0)
-        self.assertIsNotNone(item, "提示区应该在第六行（第 5 行索引）")
-        box = item.widget()
-        self.assertTrue(box.isAncestorOf(self.host.offline_status))
-        self.assertTrue(box.isAncestorOf(self.host.merge_status))
+    def test_page_has_no_status_row(self):
+        """提示区已移到窗口底部：页内第六行必须是空的（只有 stretch）。"""
+        g = self._grid()
+        item = g.itemAtPosition(5, 0)
+        self.assertIsNone(item, "工具页不该再有页内提示行")
 
-    def test_merge_status_hidden_until_used(self):
-        """融合提示默认收起：常驻空标签会白占一条高度。"""
+    def test_merge_status_writes_to_status_line(self):
+        """融合状态进底部状态行，且清除后回落到就绪。"""
         from gui.view.tabs.tools_tab import _set_merge_status
 
-        self.assertTrue(self.host.merge_status.isHidden())
+        self.assertEqual(self.host.status_line.text(), "就绪")
         _set_merge_status(self.host, "融合中...")
-        self.assertFalse(self.host.merge_status.isHidden())
+        self.assertEqual(self.host.status_line.text(), "融合中...")
         _set_merge_status(self.host, "")
-        self.assertTrue(self.host.merge_status.isHidden())
+        self.assertEqual(self.host.status_line.text(), "就绪")
 
 
 class TestTabSet(unittest.TestCase):
