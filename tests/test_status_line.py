@@ -37,18 +37,39 @@ class TestStatusLinePriority(unittest.TestCase):
         self.line.set_delay(0.0)
         self.assertEqual(self.line.text(), "音高: -    延迟: -")
 
-    def test_offline_beats_telemetry(self):
-        """离线进度优先：转换时用户等的是进度，不是音高。"""
+    def test_telemetry_beats_offline(self):
+        """实时优先：正在变声时用户盯的是音高与延迟，不是上次任务的进度。
+
+        离线与融合此时本来也开不了（要引擎空闲），真正被压住的是上一次任务
+        留下的终态文本——那属于历史。
+        """
+        self.line.set_offline("转换中  45%")
         self.line.set_running(True)
         self.line.set_pitch(220.0)
         self.line.set_delay(68.0)
-        self.line.set_offline("转换中  45%")
-        self.assertEqual(self.line.text(), "转换中  45%")
+        self.assertEqual(self.line.text(), "音高: 220Hz    延迟: 68ms")
+
+    def test_offline_final_text_comes_back_after_stream_stops(self):
+        """停流后终态文本重新浮现：只是被实时压住，不是被丢弃。"""
+        self.line.set_offline("完成: out.wav")
+        self.line.set_running(True)
+        self.line.set_pitch(220.0)
+        self.line.set_delay(68.0)
+        self.line.reset()
+        self.assertEqual(self.line.text(), "完成: out.wav")
 
     def test_offline_final_text_persists_after_reset(self):
         """终态文本（完成/已取消）在停止实时后仍可读，不会被 reset 清掉。"""
         self.line.set_offline("完成: out.wav")
         self.line.reset()
+        self.assertEqual(self.line.text(), "完成: out.wav")
+
+    def test_passthrough_beats_offline(self):
+        """直通与变声同属三档运行态，一起压过上一次任务留下的终态文本。"""
+        self.line.set_offline("完成: out.wav")
+        self.line.set_passthrough(True)
+        self.assertEqual(self.line.text(), "原声直通")
+        self.line.set_passthrough(False)
         self.assertEqual(self.line.text(), "完成: out.wav")
 
     def test_merge_is_below_offline(self):
@@ -97,6 +118,17 @@ class TestStatusLinePriority(unittest.TestCase):
         self.line.set_offline("转换中  50%")
         self.assertNotIn(Colors.ERROR, self.line.styleSheet())
         self.line.set_offline("")
+        self.assertIn(Colors.ERROR, self.line.styleSheet())
+
+    def test_merge_color_yields_to_realtime_states(self):
+        """实时链路在跑时融合不显示，配色也不能跟过来。"""
+        self.line.set_merge("失败：读不出模型", Colors.ERROR)
+        self.line.set_running(True)
+        self.assertNotIn(Colors.ERROR, self.line.styleSheet())
+        self.line.set_running(False)
+        self.line.set_passthrough(True)
+        self.assertNotIn(Colors.ERROR, self.line.styleSheet())
+        self.line.set_passthrough(False)
         self.assertIn(Colors.ERROR, self.line.styleSheet())
 
     def test_errors_turn_the_line_error_colored(self):

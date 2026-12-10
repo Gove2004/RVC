@@ -2,13 +2,18 @@
 
 窗口底部只有这一处在说话，按来源优先级选一个显示：
 
-    离线转换 / 结果  >  模型融合 / 结果  >  加载中  >  实时遥测  >  就绪
+    实时遥测  >  原声直通  >  离线转换 / 结果  >  模型融合 / 结果  >  加载中  >  就绪
 
-优先级不是随意排的：离线与融合都是用户显式发起、且与实时互斥的操作，用户
-正等它的结果，不能被遥测顶掉；遥测只在流起来之后才有值，所以它排在最后。
+实时优先：正在变声（或直通）时，用户此刻盯的是这一行的实时状态；此时离线与
+融合本来也开不了（它们要引擎空闲），真正被压住的是上一次任务留下的终态文本
+（完成 / 已取消 / 失败）——那属于历史，不该盖住正在跑的流。停流之后终态
+自动回到可见，不需要重新触发操作。
 
-同一来源内部分成「进行中」与「终态」两种文本，终态（完成/已取消/失败）会
-一直留着直到下一次操作——用户需要能读到结果，而不是看着它自己消失。
+直通与变声同属三档运行态，所以排在同一级：直通时没有可测的音高与延迟，
+只报「原声直通」。
+
+同一来源内部分成「进行中」与「终态」两种文本，终态会一直留着直到下一次
+操作——用户需要能读到结果，而不是看着它自己消失。
 """
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QWidget
@@ -124,26 +129,32 @@ class StatusLine(ElidedLabel):
 
     def _compose(self) -> tuple[str, str]:
         """返回 (要显示的文本, 悬停详情)。"""
+        if self._running:
+            pitch = f"音高: {self._pitch_hz:.0f}Hz" if self._pitch_hz > 0 else "音高: -"
+            delay = f"延迟: {self._delay_ms:.0f}ms" if self._delay_ms > 0 else "延迟: -"
+            return self._with_errors(f"{pitch}    {delay}", self._delay_detail)
+        if self._passthrough:
+            return self._with_errors("原声直通", "麦克风原样转发到输出，不经模型")
         if self._text[_OFFLINE]:
             return self._text[_OFFLINE], self._text[_OFFLINE]
         if self._text[_MERGE]:
             return self._text[_MERGE], self._text[_MERGE]
         if self._loading:
             return "加载模型...", "正在读入模型并构建推理缓存，首次加载耗时较长"
-        if self._running:
-            pitch = f"音高: {self._pitch_hz:.0f}Hz" if self._pitch_hz > 0 else "音高: -"
-            delay = f"延迟: {self._delay_ms:.0f}ms" if self._delay_ms > 0 else "延迟: -"
-            text = f"{pitch}    {delay}"
-            detail = self._delay_detail
-        elif self._passthrough:
-            text, detail = "原声直通", "麦克风原样转发到输出，不经模型"
-        else:
-            text, detail = "就绪", ""
-        if self._errors:
-            text += f"    错误: {self._errors}"
-            detail = (detail + "\n\n" if detail else "") + (
-                f"音频回调累计 {self._errors} 次错误：输出已清零但引擎仍在跑，"
-                f"检查设备与缓冲参数")
+        return self._with_errors("就绪", "")
+
+    def _with_errors(self, text: str, detail: str) -> tuple[str, str]:
+        """给实时链路自身的状态附加错误计数，并补充悬停说明。
+
+        只挂在遥测 / 直通 / 就绪上：错误计数属于实时链路，离线与融合是一次性
+        任务，在它们的文本后面缀一个实时错误数是串味。
+        """
+        if not self._errors:
+            return text, detail
+        text += f"    错误: {self._errors}"
+        detail = (detail + "\n\n" if detail else "") + (
+            f"音频回调累计 {self._errors} 次错误：输出已清零但引擎仍在跑，"
+            f"检查设备与缓冲参数")
         return text, detail
 
     def _refresh(self) -> None:
@@ -157,7 +168,12 @@ class StatusLine(ElidedLabel):
         # 配色：融合状态自带颜色；有错误计数时整行转错误色（音频回调整段
         # 吞错是静默故障，只有这里会说出来，值得整行变色）；其余用默认色。
         # 不做富文本局部着色——那会让 ElidedLabel 的按宽度截断失效。
-        showing_merge = (not self._text[_OFFLINE]) and bool(self._text[_MERGE])
+        # 融合的颜色只在该来源真正显示时生效，避免污染遥测/直通/离线态。
+        # 判据与 _compose 的优先级一致：实时链路（变声/直通）在跑时轮不到融合。
+        showing_merge = (
+            not self._running and not self._passthrough
+            and not self._text[_OFFLINE] and bool(self._text[_MERGE])
+        )
         if showing_merge:
             color = self._merge_color
         elif self._errors:
