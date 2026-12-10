@@ -2,14 +2,14 @@
 
 版式（三列：标签 | 控件 | 尾部，见 `gui/view/widgets/grid.py`）：
 
-    文件  [输入文件]          [输出文件]
-    ——    [开始]      [监听]      [删除]
-    模型  [模型 A]            [模型 B]
+    文件    [输入文件]        [输出文件]
+    [开始]      [监听]      [删除]        ← 无标签，铺满整行
+    模型    [模型 A]          [模型 B]
     比例  [滑条]              百分比
     输出  [输出名]            [开始]
 
-操作那行没有标签：标签列留空，三个按钮仍从控件列起、跨到尾部列，左边界与
-上下两行（文件 / 模型）的控件逐像素对齐。
+操作那行没有标签：三个按钮铺满整行（`add_full_row`，从标签列起跨满三列），
+左边界与页面左边距对齐、右边缘与尾部列的数值标签对齐。
 
 两件工具的进度与结果**不占页内空间**：离线进度、融合结果都写到窗口底部那条
 统一状态行（`gui/view/widgets/status.py`），与实时音高/延迟同一处。页内不再有
@@ -35,8 +35,8 @@ from gui.controller.tool_controller import run_tool_async
 from gui.styles import ButtonStyles, Layout
 from gui.styles.colors import Colors
 from gui.view.widgets import (
-    PathPickerButton, add_row, form_grid, pair, row_label, value_text,
-    value_width,
+    PathPickerButton, add_full_row, add_row, form_grid, pair, row_label,
+    value_text, value_width,
 )
 
 # 未选输入文件时输出按钮的占位文案（按钮很窄，只留最短的可辨文本）
@@ -119,10 +119,9 @@ def build_tools_tab(win):
     win.offline_delete_btn.clicked.connect(win.offline_conversion.delete_output)
     _pin_button_width(win.offline_delete_btn)
 
-    r = add_row(
-        g, r, None,
-        pair(win.offline_button, win.offline_preview_btn, win.offline_delete_btn),
-        span=2)
+    r = add_full_row(
+        g, r,
+        pair(win.offline_button, win.offline_preview_btn, win.offline_delete_btn))
 
     # ── 模型 A / B（融合用；并排在控件列内，等宽）──
     win.merge_a = PathPickerButton(

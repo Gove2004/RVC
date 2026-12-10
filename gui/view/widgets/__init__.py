@@ -11,8 +11,8 @@
 """
 from gui.view.widgets.combos import ComboBox, elide_contents
 from gui.view.widgets.grid import (
-    VALUE_CHARS, add_row, form_grid, label_width, pair, row_label, value_text,
-    value_width,
+    VALUE_CHARS, add_full_row, add_row, form_grid, label_width, pair,
+    row_label, value_text, value_width,
 )
 from gui.view.widgets.pickers import ClickableTextView, ElidedLabel, PathPickerButton
 from gui.view.widgets.sliders import DoubleSlider, RangeSlider, create_slider_row
@@ -24,5 +24,6 @@ __all__ = [
     "LoadThread", "create_slider_row", "DoubleSlider", "RangeSlider",
     "PathPickerButton", "ElidedLabel", "ClickableTextView", "ModeToggle",
     "StatusLine", "VALUE_CHARS", "value_width", "value_text", "form_grid",
-    "row_label", "label_width", "pair", "add_row", "elide_contents", "ComboBox",
+    "row_label", "label_width", "pair", "add_row", "add_full_row",
+    "elide_contents", "ComboBox",
 ]

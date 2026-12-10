@@ -114,22 +114,35 @@ def pair(*widgets: QWidget, ratios=None) -> QWidget:
 def add_row(g: QGridLayout, r: int, head, control, tail=None, span: int = 1) -> int:
     """按三列节奏加一行，返回下一行的行号。
 
-    head 是 `row_label(...)`（或一行里有多个控件时，`pair(...)` 里的第一个）。
-    head 为 None 表示这一行没有标签：标签列空着，控件仍从控件列开始，左边界与
-    其余行对齐。工具页那行操作按钮就是这么摆的（三个按钮地位对等，没有标题）。
-    tail 为 None 时尾部列留空。
+    head 是 `row_label(...)`。tail 为 None 时尾部列留空。
+
+    没有标签的行不归这里——`head` 是必需参数。整行只有一个无标题控件组时用
+    `add_full_row`（它从标签列起跨满三列）。
 
     `span=2` 让控件吃掉控件列 + 尾部列（一行里两个对等控件、且该行没有数值时用）：
     否则右侧会空出一条与数值标签同宽的空白，看起来像控件没铺满。
 
     head 按右对齐摆放，与 `row_label` 的对齐方式一致。
     """
-    if head is not None:
-        g.addWidget(head, r, 0, Qt.AlignRight | Qt.AlignVCenter)
+    g.addWidget(head, r, 0, Qt.AlignRight | Qt.AlignVCenter)
     if span > 1:
         g.addWidget(control, r, 1, 1, span)
     else:
         g.addWidget(control, r, 1)
     if tail is not None:
         g.addWidget(tail, r, 2)
+    return r + 1
+
+
+def add_full_row(g: QGridLayout, r: int, control) -> int:
+    """无标签、铺满整行的一组控件，返回下一行的行号。
+
+    工具页那行操作按钮：三个按钮地位对等、也没有标题，铺满整行（从标签列起跨到
+    尾部列），左边界落在页面左边距、右边缘与尾部列的数值标签对齐。
+
+    **别改成 `add_row(g, r, None, ..., span=2)`**：那样按钮会从控件列起，左边界比
+    上下两行（文件 / 模型）的控件右移一个标签列，看着像一行没对齐的东西；也别把
+    标签列留给它空着——既然没有标题，那一格就该被按钮吃掉。
+    """
+    g.addWidget(control, r, 0, 1, 3)
     return r + 1

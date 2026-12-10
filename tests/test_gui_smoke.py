@@ -923,16 +923,21 @@ class TestToolsTab(unittest.TestCase):
                 labels.append(item.widget().text())
         self.assertEqual(labels, ["文件", "模型", "比例", "输出"])
 
-    def test_action_row_has_no_label_and_spans_the_tail(self):
-        """操作行：标签列留空，按钮仍从控件列起跨到尾部列，左边界与上下两行对齐。"""
+    def test_action_row_fills_the_whole_width(self):
+        """操作行没有标签，三个按钮铺满整行（标签列起、跨满三列）。
+
+        铺满而不是从控件列起：这行没有标题，标签列空着就成了一条无主的空白，
+        而其余行的控件都从控件列起——两种都对不齐，铺满是唯一自洽的摆法。
+        """
         g = self._grid()
-        self.assertIsNone(g.itemAtPosition(1, 0), "操作行不该再有标签")
-        cell = g.itemAtPosition(1, 1)
-        self.assertIsNotNone(cell)
+        cell = g.itemAtPosition(1, 0)
+        self.assertIsNotNone(cell, "操作行不该把标签列空着")
         self.assertTrue(cell.widget().isAncestorOf(self.host.offline_button))
         _r, col, _rs, cspan = g.getItemPosition(g.indexOf(cell.widget()))
-        self.assertEqual((col, cspan), (1, 2),
-                         "按钮行从控件列起跨到尾部列，左边界才与路径选择器对齐")
+        self.assertEqual((col, cspan), (0, 3),
+                         "按钮行应铺满整行（从标签列起跨满三列）")
+        self.assertIs(g.itemAtPosition(1, 1), cell,
+                      "按钮组应整行跨列，不拆到三列里")
 
     def test_page_has_no_status_row(self):
         """提示区已移到窗口底部：页内第六行必须是空的（只有 stretch）。"""
@@ -974,6 +979,48 @@ class TestTabSet(unittest.TestCase):
             and isinstance(node.args[1].value, str)
         ]
         self.assertEqual(names, ["设备", "音色", "参数", "工具", "详情"])
+
+    def test_tab_bar_does_not_collapse(self):
+        """页签栏必须关掉滚动按钮：开着时窄窗口会把五个页签压进 « » 折叠列表。
+
+        关掉之后 QTabBar 的 minimumSizeHint 等于全部页签的宽度，窗口最小宽因此
+        自动长到刚好放下五个；开着时它只报两个页签宽，其余被折进箭头后面。
+        """
+        import ast
+        from pathlib import Path
+
+        from PySide6.QtWidgets import QTabWidget
+
+        src = (Path(__file__).resolve().parents[1] / "gui/view/window.py").read_text(
+            encoding="utf-8")
+        flags = [
+            node.args[0].value
+            for node in ast.walk(ast.parse(src))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "setUsesScrollButtons"
+            and len(node.args) == 1 and isinstance(node.args[0], ast.Constant)
+        ]
+        self.assertEqual(flags, [False],
+                         "window.py 必须显式 setUsesScrollButtons(False)，否则页签会折叠")
+
+        def bar(scrollable: bool) -> tuple[int, int]:
+            box = QTabWidget()
+            box.setUsesScrollButtons(scrollable)
+            for name in ("设备", "音色", "参数", "工具", "详情"):
+                box.addTab(QWidget(), name)
+            box.show()
+            app.processEvents()
+            result = (box.tabBar().minimumSizeHint().width(),
+                      box.tabBar().sizeHint().width())
+            box.deleteLater()
+            return result
+
+        collapsed_min, _ = bar(True)
+        kept_min, full = bar(False)
+        self.assertLess(collapsed_min, full,
+                        "滚动按钮开着时最小宽应小于全部页签宽（折叠正是从这里来的）")
+        self.assertEqual(kept_min, full,
+                         "关掉滚动按钮后最小宽必须等于全部页签宽")
 
 
 class TestCompactWindow(unittest.TestCase):
@@ -1087,7 +1134,7 @@ class TestRowAlignmentDetails(unittest.TestCase):
         from PySide6.QtWidgets import QWidget
 
         cases = (("设备", self.host.input_combo), ("设备", self.host.output_combo),
-                 ("工具", self.host.merge_a), ("工具", self.host.offline_button))
+                 ("工具", self.host.merge_a))
         for tab, child in cases:
             g = self.pages[tab].layout()
             row = None

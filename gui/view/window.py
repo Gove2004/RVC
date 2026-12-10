@@ -86,9 +86,10 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("RVC")
+        self.setWindowTitle("v26.12.10")
         # 初始尺寸交给布局：给一个小于最小尺寸的数，Qt 会把它顶到最小尺寸，
-        # 于是窗口开在最紧凑的一档（实测 292×236，由最高的设备页五行决定）。
+        # 于是窗口开在最紧凑的一档（离屏实测 290×252）。宽度地板是页签栏——
+        # 五个页签关掉滚动按钮后要 270px，比任何一页的内容都宽（见 _build_ui）。
         # 写死一个「看起来合理」的数值反而会平白多留一圈空白——那个数值一旦
         # 大于最小尺寸就生效，而最小尺寸本来就已经是能用的下限。
         # 想要更大的画面用户自己拉：所有控件都允许压缩，拉宽只会让滑条行程变长。
@@ -167,6 +168,11 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         root.setContentsMargins(8, 8, 8, 8)
 
         tabs = QTabWidget()
+        # 页签栏不折叠：默认允许 Qt 把五个页签压缩成 « » 滚动列表，于是窗口一窄
+        # 就只剩两三个页签可见、其余藏在箭头后面。关掉之后 QTabBar 的
+        # minimumSizeHint 等于全部页签的宽度，窗口最小宽自动长到刚好放下五个页签。
+        # 代价是窗口不能再拉得比页签栏更窄——这正是要的，页签永远全部可见。
+        tabs.setUsesScrollButtons(False)
 
         tabs.addTab(build_device_tab(self), "设备")
         tabs.addTab(build_timbre_tab(self), "音色")
