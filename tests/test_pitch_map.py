@@ -1,4 +1,4 @@
-"""rvc.pipeline.pitch.postprocess — 音域映射与清音插值的核心语义。
+"""rvc.pipeline.pitch.postprocess — 音域映射、中值滤波与清音插值的核心语义。
 
 关键契约（用户裁定，勿动）：
 - 半音尺度映射，主体段按常数斜率 k 缩放（k<1 时压缩——刻意的变声效果）
@@ -9,6 +9,7 @@
   12 半音跳变（跑调）。饱和保留「音还在往上走但走不动了」，且恒不越过
   dst_max，所以永远不会给模型喂超限音高
 - 清音帧插值后同时服务离散 bin 与连续 pitchf，与上游 `np.interp` 同口径
+- 因果中值滤波跑在插值之前（之后就没有 0 可判断清浊边界）
 """
 import math
 import unittest
@@ -20,6 +21,7 @@ from rvc.pipeline.pitch.postprocess import (
     PITCH_MAP_TOP_HZ,
     apply_pitch_map,
     interpolate_unvoiced,
+    median_filter_f0,
 )
 
 
@@ -206,6 +208,44 @@ class TestPitchMapKnee(unittest.TestCase):
         self.assertTrue(bool((out[1] > out[0])),
                         "余量没被收缩，主体段斜率变成 0 或负数")
         self.assertTrue(bool((out <= 130.0 + 1e-2).all()))
+
+
+class TestMedianFilterF0(unittest.TestCase):
+    """因果中值滤波：只动孤立误判帧，清音帧恒为 0。
+
+    清音帧是 `SineGen` 的噪声激励开关，滤波**不能**把 0 填成有声——否则每个
+    擦音都会带一条正弦。训练侧提取也调用同一函数。
+    """
+
+    def test_uv_frames_stay_zero(self):
+        raw = torch.tensor([0.0, 0.0, 200.0, 0.0, 300.0, 0.0])
+        got = median_filter_f0(raw)
+        self.assertTrue(bool((got[raw <= 0] == 0).all()),
+                        "清音帧被滤波填成有声了——擦音会变正弦")
+
+    def test_isolated_spike_is_removed(self):
+        raw = torch.tensor([200.0, 200.0, 900.0, 200.0, 200.0])
+        got = median_filter_f0(raw)
+        self.assertEqual(float(got[2]), 200.0, "孤立误判帧必须被中值滤掉")
+
+    def test_sustained_pitch_is_untouched(self):
+        raw = torch.full((8,), 220.0)
+        self.assertTrue(torch.equal(median_filter_f0(raw), raw))
+
+    def test_causal_no_future_lookahead(self):
+        """输出第 i 帧只能依赖 <= i 的输入：改未来帧不该影响过去。"""
+        base = torch.tensor([200.0, 220.0, 240.0, 260.0])
+        perturbed = torch.tensor([200.0, 220.0, 240.0, 900.0])
+        self.assertTrue(torch.equal(median_filter_f0(base)[:3],
+                                    median_filter_f0(perturbed)[:3]))
+
+    def test_short_sequence_is_noop(self):
+        raw = torch.tensor([200.0, 0.0])
+        self.assertTrue(torch.equal(median_filter_f0(raw), raw))
+
+    def test_rejects_non_1d(self):
+        with self.assertRaises(TypeError):
+            median_filter_f0(torch.zeros(2, 2))
 
 
 class TestInterpolateUnvoiced(unittest.TestCase):

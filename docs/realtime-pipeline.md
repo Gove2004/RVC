@@ -6,7 +6,7 @@
 麦克风 → AudioStream(固定块回调) → Runner.process_block
   ├─ stage_preprocess   work 缓冲滚动 + work_sr→16k 重采样（只写当前块）
   ├─ stage_features     HuBERT 全窗特征（50fps）；F0 原始提取在 side stream 异步启动
-  ├─ stage_f0           F0 同步/截断 + 清音插值/音域映射/离散化 + 特征 ×2 上采样(100fps)
+  ├─ stage_f0           F0 同步/截断 + 音域映射/中值滤波/清音插值/离散化 + 特征 ×2 上采样(100fps)
   ├─ stage_synthesis    合成器推理（确定性噪声场）→ 模型率→work_sr 重采样 → formant → 长度对齐
   └─ stage_output       RMS 响度混合 → SOLA 拼接 → 音量钳制 → 硬件输出（主 + 可选副）
 ```
@@ -197,7 +197,10 @@ skip_head=250、return_length=11：
     场已被推进）。
   - 契约锁在 `tests/test_noise_field_roll.py`（滚动语义/步长/乒乓/轴）与
     `tests/test_noise_z_shape.py`（形状推导）。`upp = prod(upsample_rates)`。
-- **F0 后处理产出两个量，共用插值后的一条轨道**（映射 → 清音插值 → 离散化）：
+- **F0 后处理产出两个量，共用插值后的一条轨道**（映射 → 因果中值滤波 → 清音插值 → 离散化）：
+  滤波在插值之前：插值会把清音帧填成邻帧音高，之后就没有 0 供它判断清浊边界了。
+  它去的是浊音段内的单帧离群值，代价是浊音段内整体滞后一帧、UV→V 起点复位
+  （见 `median_filter_f0` 的 docstring）。
   - **离散 `pitch`（喂 `enc_p`）**：模型训练时连续 F0 是插值过的，它见过的 bin
     里没有 1（bin1 = f0<=0），插值后的 bin 才是分布内条件。
   - **连续 `pitchf`（喂 `SineGen`）**：同样是插值后的值。`SineGen` 以 `f0>0` 判浊，

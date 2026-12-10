@@ -60,8 +60,10 @@
   跑 1200 频点逐值比对（`tests/test_pitch_map.py::TestCoarseF0MatchesUpstream`）。
   bin 错位不会明显跑调，只会让 `enc_p` 收到训练时没见过的条件 ⇒ 咬字/音色发闷、
   极难归因。
-- **F0 后处理两侧同规则：清音帧先插值，两个产物共用这条轨道**。训练侧
-  `train/extract_f0.py` 与推理侧 `postprocess_f0` 共用 `interpolate_unvoiced`：
+- **F0 后处理两侧同规则：先因果中值滤波，再清音插值，两个产物共用这条轨道**。
+  训练侧 `train/extract_f0.py` 与推理侧 `postprocess_f0` 共用 `median_filter_f0` 与
+  `interpolate_unvoiced`（顺序固定：滤波在前，否则插值先抹掉 0，滤波就失去了
+  清浊边界的判据）：
   - `2b-f0nsf`（连续，喂 `SineGen`）：插值后的值，清音帧是正数；
   - `2a_f0`（离散，喂 `enc_p`）：同一轨道离散化，模型见过的 bin 里没有 1
     （bin1 = f0<=0）。

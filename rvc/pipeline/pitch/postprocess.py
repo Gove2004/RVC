@@ -236,6 +236,44 @@ def _f0_to_mel(f0, xp):
     return hz_to_mel_htk(f0, xp)
 
 
+def median_filter_f0(f0, kernel=3):
+    """因果一维中值滤波，去除 F0 孤立误判帧，减少气声和抖动。
+
+    因果实现：只看当前和过去帧，不引入未来延迟。窗口是 `[i-kernel+1, i]`，
+    kernel=3 时即 `[i-2, i-1, i]`，中心落在 `i-1`——在浊音段内它等价于把 F0
+    整体推迟一帧，到下一次 UV→V 起点又被复位对齐，所以不是固定延迟，而是
+    交界处的一段非均匀时间拉伸。这个代价是有意接受的：换来的是单帧离群
+    （例如 200Hz 中间冒出一帧 260Hz）被吃掉。
+
+    清音帧（f0=0）始终保持 0；浊音帧（f0>0）如果被滤波成 0（窗口中零值占多数，
+    如浊音帧紧邻清音边界），恢复原值避免误清。
+
+    必须跑在清音插值**之前**：插值会把清音帧填成邻帧音高，之后就没有 0 可供
+    判断清浊边界了。推理与训练提取共用此函数，两侧口径只有一份。
+
+    Args:
+        f0: 连续 F0（1D torch.Tensor，Hz），0=清音/UV
+        kernel: 中值滤波窗口大小（奇数，默认3）
+
+    Returns:
+        滤波后的 F0（形状/设备/类型不变）
+    """
+    # 调用链保证 1-D；别的形状是编程错误，直接报错而不是悄悄透传
+    if not torch.is_tensor(f0) or f0.dim() != 1:
+        raise TypeError(f"median_filter_f0 只接受 1-D torch.Tensor，得到 {type(f0).__name__}")
+    # 比窗口还短的序列没有中值可言：原样返回（数学上等于不滤波）
+    if f0.numel() < kernel or kernel < 3:
+        return f0
+    # 因果 padding：只在左边补 kernel-1 个首帧值（不看未来）
+    f0_padded = torch.nn.functional.pad(
+        f0.unsqueeze(0).unsqueeze(0), (kernel - 1, 0), mode="replicate"
+    ).squeeze()
+    windows = f0_padded.unfold(0, kernel, 1)
+    median_vals = windows.median(dim=-1).values
+    # 清音保持0；浊音被滤波成0时恢复原值
+    return torch.where(f0 > 0, torch.where(median_vals > 0, median_vals, f0), f0)
+
+
 def interpolate_unvoiced(f0):
     """把清音帧（f0 <= 0）用两侧最近浊音帧线性插值补上；两端常数外推。
 
