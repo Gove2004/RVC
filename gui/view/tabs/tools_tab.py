@@ -2,11 +2,11 @@
 
 版式（三列：标签 | 控件 | 尾部，见 `gui/view/widgets/grid.py`）：
 
-    离线文件   [输入文件]          [输出文件]
-    离线操作   [开始] [监听] [删除]
-    融合模型   [模型 A]            [模型 B]
-    融合比例   [滑条]              百分比
-    融合输出   [输出名]            [开始]
+    文件  [输入文件]          [输出文件]
+    操作  [开始] [监听] [删除]
+    模型  [模型 A]            [模型 B]
+    比例  [滑条]              百分比
+    输出  [输出名]            [开始]
 
 两件工具的进度与结果**不占页内空间**：离线进度、融合结果都写到窗口底部那条
 统一状态行（`gui/view/widgets/status.py`），与实时音高/延迟同一处。页内不再有
@@ -70,12 +70,12 @@ def _pin_button_width(btn) -> None:
 # ── 页签装配 ──
 
 def build_tools_tab(win):
-    """五行控件：离线文件 / 离线操作 / 融合模型 / 融合比例 / 融合输出。"""
+    """五行控件：文件 / 操作 / 模型（融合 A+B）/ 比例 / 输出（融合结果）。"""
     w = QWidget()
     g = form_grid(w)
     r = 0
 
-    # ── 离线文件：输入 + 输出（两个路径选择器，地位对等）──
+    # ── 文件：输入 + 输出（两个路径选择器，地位对等）──
     win.offline_input_btn = PathPickerButton(
         win, title="选择输入文件", filter_str=AUDIO_FILTER,
         placeholder="输入文件",
@@ -91,10 +91,10 @@ def build_tools_tab(win):
     )
     win.offline_output_btn.pathChanged.connect(lambda p: _on_output_picked(win, p))
 
-    r = add_row(g, r, row_label("离线文件"),
+    r = add_row(g, r, row_label("文件"),
                 pair(win.offline_input_btn, win.offline_output_btn), span=2)
 
-    # ── 离线操作：开始 / 监听 / 删除（等宽，文案恒 2 字）──
+    # ── 操作：开始 / 监听 / 删除（等宽，文案恒 2 字）──
     win.offline_button = QPushButton("开始")
     win.offline_button.setMinimumHeight(28)
     win.offline_button.setToolTip("开始离线转换（转换中点击取消）")
@@ -115,11 +115,11 @@ def build_tools_tab(win):
     win.offline_delete_btn.clicked.connect(win.offline_conversion.delete_output)
     _pin_button_width(win.offline_delete_btn)
 
-    r = add_row(g, r, row_label("离线操作"),
+    r = add_row(g, r, row_label("操作"),
                 pair(win.offline_button, win.offline_preview_btn, win.offline_delete_btn),
                 span=2)
 
-    # ── 融合模型 A / B（并排在控件列内，等宽）──
+    # ── 模型 A / B（融合用；并排在控件列内，等宽）──
     win.merge_a = PathPickerButton(
         win, title="选择模型 A", placeholder="模型 A...",
         base_dir=lambda: win.controller.models_dir,
@@ -130,9 +130,9 @@ def build_tools_tab(win):
         base_dir=lambda: win.controller.models_dir,
     )
     win.merge_b.pathChanged.connect(lambda _: _update_merge_label(win, win.merge_slider.value()))
-    r = add_row(g, r, row_label("融合模型"), pair(win.merge_a, win.merge_b), span=2)
+    r = add_row(g, r, row_label("模型"), pair(win.merge_a, win.merge_b), span=2)
 
-    # ── 融合比例（A 的占比；B = 100 - A）──
+    # ── 比例（融合时 A 的占比；B = 100 - A）──
     # 比例值必须是定宽标签（同 create_slider_row 的 80px）：宽度随文本变化的裸
     # QLabel 会以整段文本作为最小宽，把尾部列挤宽、滑块与别的页签对不齐。
     win.merge_slider = QSlider(Qt.Orientation.Horizontal)
@@ -144,9 +144,9 @@ def build_tools_tab(win):
     win.merge_label = QLabel()
     win.merge_label.setFixedWidth(VALUE_WIDTH)
     win.merge_label.setAlignment(Qt.AlignCenter)
-    r = add_row(g, r, row_label("融合比例"), win.merge_slider, win.merge_label)
+    r = add_row(g, r, row_label("比例"), win.merge_slider, win.merge_label)
 
-    # ── 融合输出名（落 assets/models/<名>.pth）+ 开始按钮 ──
+    # ── 输出（融合出的模型名，落 assets/models/<名>.pth）+ 开始按钮 ──
     win.merge_name = QLineEdit("merged")
     win.merge_name.setPlaceholderText("输出模型名（不含 .pth）")
     win.merge_name.setMinimumHeight(28)
@@ -157,7 +157,7 @@ def build_tools_tab(win):
     win.btn_merge.setToolTip("按当前比例融合 A 与 B，保存到 assets/models/<名称>.pth")
     win.btn_merge.setStyleSheet(ButtonStyles.primary())
     win.btn_merge.clicked.connect(lambda: _run_merge(win))
-    r = add_row(g, r, row_label("融合输出"), win.merge_name, win.btn_merge)
+    r = add_row(g, r, row_label("输出"), win.merge_name, win.btn_merge)
 
     # ── 进度与结果都进底部状态行，页内不占行 ──
     # 离线进度要跟实时音高/延迟抢同一处显示，所以工具页不再持有任何提示控件：

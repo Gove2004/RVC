@@ -1,11 +1,11 @@
-"""参数 Tab — 音高算法（+阈值）/ 块时长 / 上下文 / 淡化 / 响度因子。
+"""参数 Tab — 音高算法（+阈值）/ 块长 / 窗口 / 淡化 / 响度。
 
 版式（三列：标签 | 控件 | 尾部，见 `gui/view/widgets/grid.py`）：
     [RMVPE ▾]  [阈值滑条]   数值
-    块时长     [滑条]       数值
-    上下文     [滑条]       数值
+    块长       [滑条]       数值
+    窗口       [滑条]       数值
     淡化       [滑条]       数值
-    响度因子   [滑条]       数值
+    响度       [滑条]       数值
 
 首行没有文字标签：算法下拉框就是那一行的标题，占标签列。所以它的宽度必须钉在
 四字标签宽（`label_width()`）——这一列宽就是整页的左列宽，下拉框按文字撑开
@@ -57,21 +57,21 @@ def build_params_tab(win: "InferWindowHost"):
     win.f0_threshold_slider.setToolTip(bindings.f0_threshold_tooltip(params.f0.method))
     r = add_row(g, r, win.f0_combo, win.f0_threshold_slider, f0_threshold_label)
 
-    # ── 采样长度（block_time）──
+    # ── 块长（block_time）──
     win.block_time_slider, block_time_label = create_slider_row(0.01, 0.20, 0.01, params.buffer.block_time)
-    r = add_row(g, r, row_label("块时长"), win.block_time_slider, block_time_label)
+    r = add_row(g, r, row_label("块长"), win.block_time_slider, block_time_label)
 
-    # ── 上下文长度（extra_time）──
+    # ── 窗口（extra_time：上下文长度）──
     win.extra_time_slider, extra_time_label = create_slider_row(0.10, 5.0, 0.10, params.buffer.extra_time)
-    r = add_row(g, r, row_label("上下文"), win.extra_time_slider, extra_time_label)
+    r = add_row(g, r, row_label("窗口"), win.extra_time_slider, extra_time_label)
 
-    # ── 交叉淡化（crossfade_time；上限 0.10 = SOLA 实际生效的 100ms）──
+    # ── 淡化（crossfade_time；上限 0.10 = SOLA 实际生效的 100ms）──
     win.crossfade_slider, crossfade_label = create_slider_row(0.01, 0.10, 0.01, params.buffer.crossfade_time)
     r = add_row(g, r, row_label("淡化"), win.crossfade_slider, crossfade_label)
 
-    # ── 响度因子（rms_mix；0=全用模型自身响度，1=全贴合原声包络）──
+    # ── 响度（rms_mix；0=全用模型自身响度，1=全贴合原声包络）──
     win.rms_mix_slider, rms_mix_label = create_slider_row(0.0, 1.0, 0.05, params.rms_mix)
     win.rms_mix_slider.setToolTip("输出响度贴合原声的程度：1 = 完全跟随原声包络，0 = 全用模型自身响度。")
-    add_row(g, r, row_label("响度因子"), win.rms_mix_slider, rms_mix_label)
+    add_row(g, r, row_label("响度"), win.rms_mix_slider, rms_mix_label)
 
     return w

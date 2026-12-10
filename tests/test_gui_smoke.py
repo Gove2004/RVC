@@ -848,10 +848,11 @@ class TestThreeColumnRhythm(unittest.TestCase):
                     self.assertEqual(w.minimumWidth(), VALUE_WIDTH)
 
     def test_params_first_row_combo_is_label_wide(self):
-        """首行的算法下拉框按四字标签宽钉死，不按算法名撑开。
+        """首行的算法下拉框按标签列宽钉死，不按算法名撑开。
 
         它占的是标签列，那一列的宽度就是整页所有行的控件左边界。按文字取宽会到
-        90px（RMVPE + 箭头），比另外四页的四字标签宽 42px，切页签时看得见跳。
+        76px（RMVPE），比 48px 的标签列宽出 28px，切页签时看得见跳。列宽留四字正是
+        为了这个下拉框——两字宽（24px）时「RMVPE」只能显示一个省略号。
         """
         from PySide6.QtWidgets import QComboBox
 
@@ -891,7 +892,7 @@ class TestToolsTab(unittest.TestCase):
             item = g.itemAtPosition(r, 0)
             if item is not None and isinstance(item.widget(), QLabel):
                 labels.append(item.widget().text())
-        self.assertEqual(labels, ["离线文件", "离线操作", "融合模型", "融合比例", "融合输出"])
+        self.assertEqual(labels, ["文件", "操作", "模型", "比例", "输出"])
 
     def test_page_has_no_status_row(self):
         """提示区已移到窗口底部：页内第六行必须是空的（只有 stretch）。"""
@@ -1006,17 +1007,23 @@ class TestCompactWindow(unittest.TestCase):
 class TestRowAlignmentDetails(unittest.TestCase):
     """行内对齐的几条硬约束——它们只能靠「量」来保证，肉眼很难发现偏一两像素。
 
-    - 所有行标签定宽四个汉字（不足补全角空格），五个页签的控件列从同一条竖线开始
+    - 行标签一律两字，列宽定死（四字宽），五个页签的控件列从同一条竖线开始
     - 「一对并排控件 + 没有数值」的行必须跨到尾部列，否则右侧留一条空白
     - 音色页的路径按钮占控件列、特征器占尾部列（与四行滑条/数值对齐）
-    - 参数页首行的算法下拉框占标签列，宽度钉成四字标签宽
+    - 参数页首行的算法下拉框占标签列，宽度钉成标签列宽
     """
 
     @classmethod
     def setUpClass(cls):
         cls.host, cls.pages = _build_all_pages()
 
-    def test_row_labels_are_four_chars_wide(self):
+    def test_row_labels_are_two_chars_wide(self):
+        """行标签一律两个字，列宽固定（四字宽），五个页签的控件列从同一条竖线开始。
+
+        字数不是审美偏好：标签列宽度是被参数页首行的算法下拉框一起共用的，标签
+        长短一变，控件列的左边界就跟着挪。字数多了还会被定宽的 QLabel 直接切掉，
+        不会报错。
+        """
         from PySide6.QtWidgets import QGridLayout, QLabel
 
         widths = set()
@@ -1030,8 +1037,8 @@ class TestRowAlignmentDetails(unittest.TestCase):
                 # 空文本的 QLabel 是跨列放的提示区（工具页状态行），不是行标签
                 if col == 0 and isinstance(w, QLabel) and w.text():
                     widths.add(w.width())
-                    self.assertEqual(len(w.text()), 4,
-                                     f"「{tab}」的标签 {w.text()!r} 没补到四字")
+                    self.assertEqual(len(w.text()), 2,
+                                     f"「{tab}」的标签 {w.text()!r} 不是两字")
         self.assertEqual(len(widths), 1, f"标签列宽度不统一：{widths}")
 
     def test_side_by_side_rows_span_the_tail_column(self):
