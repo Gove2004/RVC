@@ -939,6 +939,25 @@ class TestToolsTab(unittest.TestCase):
         self.assertIs(g.itemAtPosition(1, 1), cell,
                       "按钮组应整行跨列，不拆到三列里")
 
+    def test_merge_ratio_label_shows_both_ends(self):
+        """比例标签写 A:B（「50:50」），两端都是百分比、不带单位。
+
+        带「%」就变成「50% / 50%」9 个字符，7 字符的列宽装不下、右端会被裁掉；
+        省掉单位用冒号分隔正好 5 个字符，两端一比一的比例还能同时看见。
+        """
+        from gui.view.widgets import VALUE_CHARS
+
+        lbl = self.host.merge_label
+        slider = self.host.merge_slider
+        for value in (0, 30, 50, 100):
+            with self.subTest(value=value):
+                slider.setValue(value)
+                self.assertEqual(lbl.text(), f"{value}:{100 - value}".rjust(VALUE_CHARS))
+                self.assertNotIn("%", lbl.text(), "标签里不该再出现百分号")
+                a, b = (int(x) for x in lbl.text().split(":"))
+                self.assertEqual(a + b, 100)
+        slider.setValue(50)
+
     def test_page_has_no_status_row(self):
         """提示区已移到窗口底部：页内第六行必须是空的（只有 stretch）。"""
         g = self._grid()

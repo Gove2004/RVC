@@ -139,8 +139,7 @@ def build_tools_tab(win):
     # ── 比例（融合时 A 的占比；B = 100 - A）──
     # 比例值必须是定宽标签（同 create_slider_row 的 7 字符）：宽度随文本变化的裸
     # QLabel 会以整段文本作为最小宽，把尾部列挤宽、滑块与别的页签对不齐。
-    # 标签只写 A 的百分比：B 是 100 - A 的补数，两个都写就得 9 个字符，7 个字符
-    # 的列宽装不下（会被裁掉右端）。两个模型各自的占比在 tooltip 里。
+    # 文本形如「50:50」（A:B），5 个字符，7 字符的列宽装得下。
     win.merge_slider = QSlider(Qt.Orientation.Horizontal)
     win.merge_slider.setRange(0, 100)
     win.merge_slider.setValue(50)
@@ -178,14 +177,14 @@ def build_tools_tab(win):
 # ── 融合：比例标签与执行 ──
 
 def _update_merge_label(win, value: int):
-    """刷新比例值标签 — 只显示 A 的百分比（7 字符宽），完整信息放 tooltip。
+    """刷新比例值标签 — 写 A:B（如「50:50」，7 字符宽），模型名放 tooltip。
 
-    B 的占比是 100 - value 的补数，写进标签就得多占 4 个字符（「50% / 50%」），
-    而尾部列只留得下 7 个数字字符。模型名在上面两个路径按钮上已经可见。
+    两端都是百分比，省掉「%」用冒号分隔：带上单位就是「50% / 50%」9 个字符，
+    7 字符的列宽装不下、会被裁掉右端。模型名在上面两个路径按钮上已经可见。
     """
     a = Path(win.merge_a.path()).stem or "A"
     b = Path(win.merge_b.path()).stem or "B"
-    win.merge_label.setText(value_text(f"{value}%"))
+    win.merge_label.setText(value_text(f"{value}:{100 - value}"))
     win.merge_label.setToolTip(f"{a}: {value}%    {b}: {100 - value}%")
 
 
