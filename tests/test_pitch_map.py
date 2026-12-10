@@ -8,7 +8,7 @@
   变成噪声激励（整段嘶哑），钳制让整段恒定在一个频率（机械单音），折八度是
   12 半音跳变（跑调）。饱和保留「音还在往上走但走不动了」，且恒不越过
   dst_max，所以永远不会给模型喂超限音高
-- 清音帧插值后同时服务离散 bin 与连续 pitchf，与上游 `np.interp` 同口径
+- 清音帧不插值：pitchf 保持 0（SineGen 走噪声激励），离散 bin 落 1
 """
 import math
 import unittest
@@ -19,7 +19,6 @@ from rvc.dsp.hz_midi import hz_to_midi, midi_to_hz
 from rvc.pipeline.pitch.postprocess import (
     PITCH_MAP_TOP_HZ,
     apply_pitch_map,
-    interpolate_unvoiced,
 )
 
 
@@ -208,68 +207,23 @@ class TestPitchMapKnee(unittest.TestCase):
         self.assertTrue(bool((out <= 130.0 + 1e-2).all()))
 
 
-class TestInterpolateUnvoiced(unittest.TestCase):
-    """清音帧插值 —— 连续 F0 与离散 bin 共用这一条轨道。
-
-    与上游 `f0[uv] = np.interp(...)` 逐值等价：内部线性插值、两端常数外推。
-    """
-
-    RAW = [0.0, 0.0, 200.0, 0.0, 0.0, 300.0, 0.0]
-
-    def test_matches_upstream_np_interp(self):
-        import numpy as np
-
-        raw = np.array(self.RAW, dtype=np.float32)
-        idx = np.arange(raw.size)
-        uv = raw == 0
-        expect = raw.copy()
-        expect[uv] = np.interp(idx[uv], idx[~uv], raw[~uv])
-        np.testing.assert_allclose(interpolate_unvoiced(raw), expect, rtol=0)
-        got = interpolate_unvoiced(torch.from_numpy(raw)).numpy()
-        np.testing.assert_allclose(got, expect, rtol=0, atol=1e-5)
-
-    def test_voiced_frames_untouched(self):
-        raw = torch.tensor(self.RAW)
-        got = interpolate_unvoiced(raw)
-        self.assertTrue(torch.equal(got[2], raw[2]))
-        self.assertTrue(torch.equal(got[5], raw[5]))
-
-    def test_edges_extrapolate_constant(self):
-        got = interpolate_unvoiced(torch.tensor([0.0, 0.0, 200.0, 250.0, 0.0]))
-        self.assertEqual(float(got[0]), 200.0)
-        self.assertEqual(float(got[4]), 250.0)
-
-    def test_all_voiced_is_identity(self):
-        raw = torch.tensor([100.0, 200.0, 300.0])
-        self.assertTrue(torch.equal(interpolate_unvoiced(raw), raw))
-
-    def test_all_unvoiced_stays_zero(self):
-        raw = torch.zeros(4)
-        self.assertTrue(torch.equal(interpolate_unvoiced(raw), raw))
-
-    def test_single_voiced_fills_everything(self):
-        got = interpolate_unvoiced(torch.tensor([0.0, 0.0, 220.0, 0.0]))
-        self.assertTrue(torch.equal(got, torch.full((4,), 220.0)))
-
-
 class TestPostprocessTwoOutputs(unittest.TestCase):
-    """后处理两个输出共用插值后的轨道：清音帧的 bin 与 pitchf 都来自邻帧。"""
+    """后处理两个输出取自同一条轨道：清音帧不插值，两路都保持「无音高」。"""
 
-    def test_pitchf_and_bins_both_interpolated(self):
+    def test_unvoiced_frames_stay_silent_in_both_outputs(self):
         from rvc.pipeline.pitch.extractor import postprocess_f0
 
         f0 = torch.tensor([0.0, 0.0, 220.0, 0.0], dtype=torch.float32)
         # 五元组而非 config：实时路径整体快照后传入，避免逐字段活读撕裂
         pitch, pitchf = postprocess_f0(f0, "cpu", (100.0, 500.0, 200.0, 800.0, 1.5))
-        # 清音帧必须是正数：SineGen 以 f0>0 判浊，0 会切到噪声激励
-        self.assertGreater(float(pitchf[0]), 0.0)
-        self.assertGreater(float(pitchf[3]), 0.0)
-        self.assertEqual(float(pitchf[0]), float(pitchf[3]),
-                         "两端常数外推：全窗只有一个浊音帧时，清音帧取它的值")
-        # bin 同样不能用 1（训练时插值过，bin1 = f0<=0 从未出现）
-        self.assertGreater(int(pitch[0]), 1)
-        self.assertGreater(int(pitch[3]), 1)
-        self.assertEqual(int(pitch[0]), int(pitch[2]), "清音帧的 bin 应等于邻帧插值结果")
+        # 清音帧 pitchf 必须是 0：SineGen 以 f0>0 判浊，0 才切到噪声激励
+        self.assertEqual(float(pitchf[0]), 0.0)
+        self.assertEqual(float(pitchf[3]), 0.0)
+        self.assertGreater(float(pitchf[2]), 0.0)
+        # 同一批帧在离散侧落 bin 1（bin1 = f0<=0）
+        self.assertEqual(int(pitch[0]), 1)
+        self.assertEqual(int(pitch[3]), 1)
+        self.assertGreater(int(pitch[2]), 1)
 
 
 class TestPitchMapSnapshot(unittest.TestCase):

@@ -6,7 +6,7 @@
 麦克风 → AudioStream(固定块回调) → Runner.process_block
   ├─ stage_preprocess   work 缓冲滚动 + work_sr→16k 重采样（只写当前块）
   ├─ stage_features     HuBERT 全窗特征（50fps）；F0 原始提取在 side stream 异步启动
-  ├─ stage_f0           F0 同步/截断 + 音域映射/清音插值/离散化 + 特征 ×2 上采样(100fps)
+  ├─ stage_f0           F0 同步/截断 + 音域映射/离散化 + 特征 ×2 上采样(100fps)
   ├─ stage_synthesis    合成器推理（确定性噪声场）→ 模型率→work_sr 重采样 → formant → 长度对齐
   └─ stage_output       RMS 响度混合 → SOLA 拼接 → 音量钳制 → 硬件输出（主 + 可选副）
 ```
@@ -197,14 +197,15 @@ skip_head=250、return_length=11：
     场已被推进）。
   - 契约锁在 `tests/test_noise_field_roll.py`（滚动语义/步长/乒乓/轴）与
     `tests/test_noise_z_shape.py`（形状推导）。`upp = prod(upsample_rates)`。
-- **F0 后处理产出两个量，共用插值后的一条轨道**（映射 → 清音插值 → 离散化）。
-  - **离散 `pitch`（喂 `enc_p`）**：模型训练时连续 F0 是插值过的，它见过的 bin
-    里没有 1（bin1 = f0<=0），插值后的 bin 才是分布内条件。
-  - **连续 `pitchf`（喂 `SineGen`）**：同样是插值后的值。`SineGen` 以 `f0>0` 判浊，
-    清音帧保留 0 会切到幅度 1/3 于正弦的白噪声（`noise_amp = uv·0.003 +
-    (1-uv)·0.1/3`），而上游权重是在「清音帧也有正弦激励」的条件下训出来的，
-    喂噪声属于分布外。代价见 [measurements.md](measurements.md)：擦音段
-    200–900Hz 能量占比 13.9 → 19.7，句中清音会多出一条被抹平的低频音。
+- **F0 后处理产出两个量，取自同一条轨道**（映射 → 离散化），**清音帧不插值**。
+  - **连续 `pitchf`（喂 `SineGen`）**：清音帧是 0。`SineGen` 以 `f0>0` 判浊，于是
+    这些帧走噪声激励分支（`noise_amp = uv·0.003 + (1-uv)·0.1/3`，清音是浊音的
+    11 倍），而不是正弦分支——擦音段本来就只有噪声，补一个邻帧音高会让它多叠
+    一条被抹平的基频。
+  - **离散 `pitch`（喂 `enc_p`）**：同一轨道离散化，清音帧落 bin 1（bin1 = f0<=0）。
+    底模训练数据里 bin 1 是插值掉的（`compute_f0` 里 `f0[uv] = np.interp(...)` 之后
+    才存 `2b-f0nsf`），**这里是刻意保留的分布外条件**：代价是擦音段多一条低频音，
+    换来的是清音段不被强行填成有声。
   训练侧提取落盘的正是这两个量，规则一致（`F0_PIPELINE_VERSION` 管重算）。
 - **音域映射对两端越界的处理不对称**（`apply_pitch_map`）：映射是半音尺度的，
   `ratio ∈ [0,1]` 恰好等价于 `f0 ∈ [src_min, src_max]`，所以"撞目标边界"与

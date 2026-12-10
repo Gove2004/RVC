@@ -60,15 +60,14 @@
   跑 1200 频点逐值比对（`tests/test_pitch_map.py::TestCoarseF0MatchesUpstream`）。
   bin 错位不会明显跑调，只会让 `enc_p` 收到训练时没见过的条件 ⇒ 咬字/音色发闷、
   极难归因。
-- **F0 后处理两侧同规则：清音插值，两个产物共用这条轨道**。
-  训练侧 `train/extract_f0.py` 与推理侧 `postprocess_f0` 共用 `interpolate_unvoiced`：
-  - `2b-f0nsf`（连续，喂 `SineGen`）：插值后的值，清音帧是正数；
-  - `2a_f0`（离散，喂 `enc_p`）：同一轨道离散化，模型见过的 bin 里没有 1
-    （bin1 = f0<=0）。
-  上游训练也是插值后再存 `2b-f0nsf`（`compute_f0` 里 `f0[uv] = np.interp(...)`），
-  所以本仓库训出的模型与上游权重在激励口径上一致；反过来，若只把连续侧留 0，
-  `SineGen` 会在清音帧切到白噪声，微调过的模型与上游底模都会遇到训练中没见过的
-  激励。代价是擦音段低频谐波能量变高（见 [measurements.md](measurements.md)）。
+- **F0 后处理两侧同规则：清音帧不插值，两个产物取自同一条轨道**。
+  训练侧 `train/extract_f0.py` 与推理侧 `postprocess_f0` 走同一条链路：
+  - `2b-f0nsf`（连续，喂 `SineGen`）：清音帧保持 0，`SineGen` 据此切到噪声激励；
+  - `2a_f0`（离散，喂 `enc_p`）：同一轨道离散化，清音帧落 bin 1。
+  上游训练是插值后再存 `2b-f0nsf` 的（`compute_f0` 里 `f0[uv] = np.interp(...)`），
+  所以 bin 1 与 pitchf 的 0 都属于底模没见过的条件——这是刻意偏离，为的是让清音段
+  保持噪声而不是被填成邻帧音高的正弦（代价见 [measurements.md](measurements.md)）。
+  本仓库自己训出的模型则在这个口径下训练，两侧自洽。
   改口径必须同步 `F0_PIPELINE_VERSION`，旧 npy 会整体重算。
 - **训练侧 mel/损失口径必须与上游逐字一致**：`train/mel_processing.py` 的 STFT
   epsilon 用 `2e-7`、log 下限 `2e-6`（上游常数），mel 基用 **librosa 默认的 Slaney

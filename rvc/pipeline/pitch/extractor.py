@@ -1,11 +1,10 @@
 """F0 提取器抽象层 — 统一 RMVPE 和 FCPE 的接口。
 
-后处理流程：原始 F0 → 音域映射（半音尺度）→ 清音帧插值 → 离散化。
+后处理流程：原始 F0 → 音域映射（半音尺度）→ 离散化，两个输出取自同一条轨道。
 
-插值对两个输出**都生效**，与上游 `f0[uv] = np.interp(...)` 同口径：连续 F0
-（`2b-f0nsf`，喂 `SineGen`）与离散 bin（`2a_f0`，喂 `enc_p`）来自同一条已插值
-的轨道。于是清音帧拿到的是「邻帧音高的正弦激励」，而不是 `SineGen` 的噪声
-激励分支（`uv = f0 > 0`）——上游权重就是在这种条件下训出来的。
+清音帧保持 0：连续 pitchf 的 0 让 `SineGen` 走噪声激励分支（`uv = f0 > 0`），
+离散 bin 落 1。**不插值**——清音段本该只有噪声，补一个邻帧音高会让擦音叠出一条
+基频谐波（实测擦音段 200–900Hz 能量占比 +42%，见 docs/measurements.md）。
 
 训练侧提取走同一套后处理，两侧口径只有一份。
 """
@@ -23,7 +22,6 @@ from rvc.core.errors import F0ExtractionError
 from rvc.pipeline.pitch.fcpe_mel import FCPEMelExtractor
 from rvc.pipeline.pitch.postprocess import (
     apply_pitch_map,
-    interpolate_unvoiced,
     normalize_f0_to_coarse,
 )
 from rvc.runtime.graph import clear_cuda_graph_cache, cuda_graph_enabled, run_cuda_graph
@@ -88,15 +86,16 @@ def _suppress_torchfcpe_output():
 def postprocess_f0(f0, device, pitch_map) -> tuple[torch.Tensor, torch.Tensor]:
     """把提取器原始 F0 统一后处理为 (pitch_coarse, pitchf)。
 
-    流程：音域映射（半音尺度）→ 清音帧插值 → 离散化。两个输出
-    共用同一条插值后的轨道，与上游逐值同口径：
+    流程：音域映射（半音尺度）→ 离散化。两个输出取自同一条轨道，清音帧两路
+    都保持「无音高」：
 
-    - **离散 pitch**（喂 `enc_p`）：模型训练时连续 F0 是插值过的，它见过的 bin
-      里没有 1（bin1 = f0<=0），插值后的 bin 才是分布内条件。
-    - **连续 pitchf**（喂 `SineGen`）：同样取插值后的值。清音帧保留正数是有意
-      的——`SineGen` 以 `f0 > 0` 判浊，插值后这些帧走正弦激励，而 0 会让它切到
-      幅度 1/3 于正弦的白噪声。上游权重是在「清音帧也有正弦激励」的条件下训的，
-      喂噪声属于分布外。
+    - **连续 pitchf**（喂 `SineGen`）：清音帧是 0。`SineGen` 以 `f0 > 0` 判浊，
+      于是这些帧走噪声激励分支（`noise_amp = 0.1/3`），而不是正弦分支。擦音段
+      因此是噪声而不是叠了基频谐波的正弦。
+    - **离散 pitch**（喂 `enc_p`）：同一轨道离散化，清音帧落 bin 1。
+
+    **不要在这里补插值**：把清音帧填成邻帧音高会让擦音段多出一条被抹平的基频，
+    实测低频谐波能量涨 42%（见 docs/measurements.md）。
 
     训练侧提取保存的正是这两个量，规则一致。
 
@@ -110,7 +109,7 @@ def postprocess_f0(f0, device, pitch_map) -> tuple[torch.Tensor, torch.Tensor]:
             调用方必须整体取好再传进来（实时路径见 InferenceContext.reset）。
 
     Returns:
-        (pitch_coarse, pitchf): 离散 pitch、连续 pitch（映射+插值后）
+        (pitch_coarse, pitchf): 离散 pitch、连续 pitch（均为映射后的原始轨道）
     """
     if not torch.is_tensor(f0):
         f0 = torch.from_numpy(f0)
@@ -119,9 +118,7 @@ def postprocess_f0(f0, device, pitch_map) -> tuple[torch.Tensor, torch.Tensor]:
     # 音域映射（半音尺度，始终生效）；低端越界帧在这里归 0
     f0 = apply_pitch_map(f0, *pitch_map)
 
-    # 清音帧插值：两条输出共用，避免 enc_p 与 SineGen 看到互相矛盾的条件
-    f0 = interpolate_unvoiced(f0)
-
+    # 清音帧保持 0：SineGen 据此走噪声激励，离散 bin 落 1
     return normalize_f0_to_coarse(f0), f0
 
 
