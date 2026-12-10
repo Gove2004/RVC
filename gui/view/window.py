@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout,
     QHBoxLayout, QMessageBox,
-    QTabWidget, QSpacerItem, QSizePolicy,
+    QTabWidget,
 )
 
 from PySide6.QtCore import QTimer, Signal
@@ -187,19 +187,18 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         self.mode_toggle.modeChanged.connect(self._on_mode_changed)
         btn_group.addWidget(self.mode_toggle)
 
-        spacer1 = QSpacerItem(40, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        btn_group.addSpacerItem(spacer1)
+        # 右侧：统一状态行 —— 实时音高/延迟、离线进度、融合结果、加载态
+        # 共用这一处（优先级见 gui/view/widgets/status.py）。用 stretch 吃满
+        # 按钮右侧的剩余宽度，不再额外放 Expanding 空项：两者并存时谁分到
+        # 多余空间取决于分配顺序，状态行会时宽时窄。
+        # 宽度不参与窗口最小宽 —— 它是 `Ignored` 水平策略的 ElidedLabel，
+        # 窄窗口下按中间省略号截断、全文进 tooltip；显式 setMinimumWidth
+        # 会让窗口最小宽跟着文本走（曾经把 276px 顶到 412px）。
+        self.status_line = StatusLine()
+        btn_group.addWidget(self.status_line, 1)
 
         ctrl.addLayout(btn_group)
         root.addLayout(ctrl)
-
-        # ── 底部状态行（窗口最底一行，横跨整宽）──
-        # 实时音高/延迟、离线进度、融合结果、加载态共用这一处（优先级见
-        # gui/view/widgets/status.py）。不塞进上面的控制栏：音高与延迟合起来
-        # 比原来两个窄标签相加更宽，同排会把窗口最小宽从 292px 顶到 412px；
-        # 独占一行时宽度由窗口给，最小宽仍由页签内容决定。
-        self.status_line = StatusLine()
-        root.addWidget(self.status_line)
 
     # ── 信号绑定 ──
 

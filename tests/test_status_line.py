@@ -121,5 +121,38 @@ class TestStatusLinePriority(unittest.TestCase):
         self.assertEqual(self.line.text(), "就绪")
 
 
+class TestStatusLineLayout(unittest.TestCase):
+    """状态行与三档按钮同排：宽度必须完全由布局给。
+
+    它是 `Ignored` 水平策略的 `ElidedLabel` —— 布局忽略它的 sizeHint / 最小宽，
+    剩余空间靠 stretch 吃。一旦给它 `setMinimumWidth` 或换掉策略，窗口最小宽
+    就会跟着文本长度走（曾经把 276px 顶到 412px，窄窗口下还会顶出屏幕）。
+    """
+
+    def test_horizontal_policy_is_ignored(self):
+        from PySide6.QtWidgets import QSizePolicy
+
+        line = StatusLine()
+        self.assertEqual(
+            line.sizePolicy().horizontalPolicy(), QSizePolicy.Policy.Ignored)
+
+    def test_no_explicit_minimum_width(self):
+        """显式最小宽会重新参与窗口最小尺寸计算，这里必须保持 0。"""
+        self.assertEqual(StatusLine().minimumWidth(), 0)
+
+    def test_long_text_does_not_raise_container_minimum_width(self):
+        """同排时容器最小宽不随状态文本变化——这是「不撑窗」的直接保证。"""
+        from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
+
+        host = QWidget()
+        lay = QHBoxLayout(host)
+        lay.addWidget(QPushButton("停止"))
+        line = StatusLine()
+        lay.addWidget(line, 1)
+        before = host.minimumSizeHint().width()
+        line.set_offline("完成: " + "x" * 300)
+        self.assertEqual(host.minimumSizeHint().width(), before)
+
+
 if __name__ == "__main__":
     unittest.main()
