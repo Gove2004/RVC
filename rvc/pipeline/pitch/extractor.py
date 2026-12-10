@@ -1,9 +1,6 @@
 """F0 提取器抽象层 — 统一 RMVPE 和 FCPE 的接口。
 
-后处理流程：原始 F0 → 音域映射（半音尺度）→ 因果中值滤波 → 清音帧插值 → 离散化。
-
-中值滤波去的是单帧离群（例如 200Hz 中间冒出一帧 260Hz）；代价是浊音段内等价
-延迟一帧、UV→V 起点复位，交界处是一段非均匀时间拉伸（见 `median_filter_f0`）。
+后处理流程：原始 F0 → 音域映射（半音尺度）→ 清音帧插值 → 离散化。
 
 插值对两个输出**都生效**，与上游 `f0[uv] = np.interp(...)` 同口径：连续 F0
 （`2b-f0nsf`，喂 `SineGen`）与离散 bin（`2a_f0`，喂 `enc_p`）来自同一条已插值
@@ -27,7 +24,6 @@ from rvc.pipeline.pitch.fcpe_mel import FCPEMelExtractor
 from rvc.pipeline.pitch.postprocess import (
     apply_pitch_map,
     interpolate_unvoiced,
-    median_filter_f0,
     normalize_f0_to_coarse,
 )
 from rvc.runtime.graph import clear_cuda_graph_cache, cuda_graph_enabled, run_cuda_graph
@@ -92,7 +88,7 @@ def _suppress_torchfcpe_output():
 def postprocess_f0(f0, device, pitch_map) -> tuple[torch.Tensor, torch.Tensor]:
     """把提取器原始 F0 统一后处理为 (pitch_coarse, pitchf)。
 
-    流程：音域映射（半音尺度）→ 因果中值滤波 → 清音帧插值 → 离散化。两个输出
+    流程：音域映射（半音尺度）→ 清音帧插值 → 离散化。两个输出
     共用同一条插值后的轨道，与上游逐值同口径：
 
     - **离散 pitch**（喂 `enc_p`）：模型训练时连续 F0 是插值过的，它见过的 bin
@@ -114,7 +110,7 @@ def postprocess_f0(f0, device, pitch_map) -> tuple[torch.Tensor, torch.Tensor]:
             调用方必须整体取好再传进来（实时路径见 InferenceContext.reset）。
 
     Returns:
-        (pitch_coarse, pitchf): 离散 pitch、连续 pitch（映射+滤波+插值后）
+        (pitch_coarse, pitchf): 离散 pitch、连续 pitch（映射+插值后）
     """
     if not torch.is_tensor(f0):
         f0 = torch.from_numpy(f0)
@@ -122,10 +118,6 @@ def postprocess_f0(f0, device, pitch_map) -> tuple[torch.Tensor, torch.Tensor]:
 
     # 音域映射（半音尺度，始终生效）；低端越界帧在这里归 0
     f0 = apply_pitch_map(f0, *pitch_map)
-
-    # 因果中值滤波：去孤立误判帧。必须在插值之前——插值会把清音帧填成邻帧
-    # 音高，之后就没有 0 供它判断清浊边界了。
-    f0 = median_filter_f0(f0, kernel=3)
 
     # 清音帧插值：两条输出共用，避免 enc_p 与 SineGen 看到互相矛盾的条件
     f0 = interpolate_unvoiced(f0)
