@@ -851,8 +851,8 @@ class TestThreeColumnRhythm(unittest.TestCase):
         """首行的算法下拉框按标签列宽钉死，不按算法名撑开。
 
         它占的是标签列，那一列的宽度就是整页所有行的控件左边界。按文字取宽会到
-        76px（RMVPE），比 48px 的标签列宽出 28px，切页签时看得见跳。列宽留四字正是
-        为了这个下拉框——两字宽（24px）时「RMVPE」只能显示一个省略号。
+        76px（RMVPE），比标签列宽三倍，切页签时控件左边界看得见地跳。框里的算法
+        名因此是省略号——全名在 tooltip 上，点开列表按最长条目加宽。
         """
         from PySide6.QtWidgets import QComboBox
 
@@ -863,9 +863,9 @@ class TestThreeColumnRhythm(unittest.TestCase):
         self.assertIsInstance(head, QComboBox)
         self.assertIs(head, self.host.f0_combo)
         self.assertEqual(head.width(), label_width(),
-                         "下拉框没按标签宽钉住，左列会被算法名撑开")
-        self.assertLess(label_width(), head.sizeHint().width(),
-                        "下拉框比标签列窄才需要省略；sizeHint 应大于锁定宽度")
+                         "下拉框没按列宽钉住，左列会被算法名撑开")
+        self.assertGreater(head.sizeHint().width(), label_width(),
+                           "下拉框的 sizeHint 应大于锁定宽度，否则说明它本来就装得下")
 
 
 class TestToolsTab(unittest.TestCase):
@@ -883,7 +883,8 @@ class TestToolsTab(unittest.TestCase):
     def _grid(self):
         return self.pages["工具"].layout()
 
-    def test_exactly_five_labelled_rows(self):
+    def test_labelled_rows(self):
+        """五行里只有四行有标签：操作那行是三个按钮，不需要标题。"""
         from PySide6.QtWidgets import QLabel
 
         g = self._grid()
@@ -892,7 +893,18 @@ class TestToolsTab(unittest.TestCase):
             item = g.itemAtPosition(r, 0)
             if item is not None and isinstance(item.widget(), QLabel):
                 labels.append(item.widget().text())
-        self.assertEqual(labels, ["文件", "操作", "模型", "比例", "输出"])
+        self.assertEqual(labels, ["文件", "模型", "比例", "输出"])
+
+    def test_action_row_has_no_label_and_spans_the_tail(self):
+        """操作行：标签列留空，按钮仍从控件列起跨到尾部列，左边界与上下两行对齐。"""
+        g = self._grid()
+        self.assertIsNone(g.itemAtPosition(1, 0), "操作行不该再有标签")
+        cell = g.itemAtPosition(1, 1)
+        self.assertIsNotNone(cell)
+        self.assertTrue(cell.widget().isAncestorOf(self.host.offline_button))
+        _r, col, _rs, cspan = g.getItemPosition(g.indexOf(cell.widget()))
+        self.assertEqual((col, cspan), (1, 2),
+                         "按钮行从控件列起跨到尾部列，左边界才与路径选择器对齐")
 
     def test_page_has_no_status_row(self):
         """提示区已移到窗口底部：页内第六行必须是空的（只有 stretch）。"""
@@ -1007,10 +1019,10 @@ class TestCompactWindow(unittest.TestCase):
 class TestRowAlignmentDetails(unittest.TestCase):
     """行内对齐的几条硬约束——它们只能靠「量」来保证，肉眼很难发现偏一两像素。
 
-    - 行标签一律两字，列宽定死（四字宽），五个页签的控件列从同一条竖线开始
+    - 行标签一律两字，列宽定死（= 两字宽），四个页签的控件列从同一条竖线开始
     - 「一对并排控件 + 没有数值」的行必须跨到尾部列，否则右侧留一条空白
     - 音色页的路径按钮占控件列、特征器占尾部列（与四行滑条/数值对齐）
-    - 参数页首行的算法下拉框占标签列，宽度钉成标签列宽
+    - 参数页首行的算法下拉框占标签列，宽度钉成标签列宽（算法名只剩省略号）
     """
 
     @classmethod
@@ -1018,13 +1030,14 @@ class TestRowAlignmentDetails(unittest.TestCase):
         cls.host, cls.pages = _build_all_pages()
 
     def test_row_labels_are_two_chars_wide(self):
-        """行标签一律两个字，列宽固定（四字宽），五个页签的控件列从同一条竖线开始。
+        """行标签一律两个字，列宽就是两字宽，四个页签的控件列从同一条竖线开始。
 
-        字数不是审美偏好：标签列宽度是被参数页首行的算法下拉框一起共用的，标签
-        长短一变，控件列的左边界就跟着挪。字数多了还会被定宽的 QLabel 直接切掉，
-        不会报错。
+        字数不是审美偏好：标签列宽度是四页共用的，长短一变，其余行的控件列左边界
+        就跟着挪；字数多了还会被定宽的 QLabel 直接切掉，不报错。
         """
         from PySide6.QtWidgets import QGridLayout, QLabel
+
+        from gui.view.widgets import label_width
 
         widths = set()
         for tab, page in self.pages.items():
@@ -1034,19 +1047,19 @@ class TestRowAlignmentDetails(unittest.TestCase):
             for i in range(g.count()):
                 _r, col, _rs, _cs = g.getItemPosition(i)
                 w = g.itemAt(i).widget()
-                # 空文本的 QLabel 是跨列放的提示区（工具页状态行），不是行标签
                 if col == 0 and isinstance(w, QLabel) and w.text():
                     widths.add(w.width())
                     self.assertEqual(len(w.text()), 2,
                                      f"「{tab}」的标签 {w.text()!r} 不是两字")
-        self.assertEqual(len(widths), 1, f"标签列宽度不统一：{widths}")
+        self.assertEqual(widths, {label_width()},
+                         f"标签列宽度与 label_width() 不一致：{widths}")
 
     def test_side_by_side_rows_span_the_tail_column(self):
         """设备的两组设备行、工具的 A/B 行：控件要吃满控件列 + 尾部列。"""
         from PySide6.QtWidgets import QWidget
 
         cases = (("设备", self.host.input_combo), ("设备", self.host.output_combo),
-                 ("工具", self.host.merge_a))
+                 ("工具", self.host.merge_a), ("工具", self.host.offline_button))
         for tab, child in cases:
             g = self.pages[tab].layout()
             row = None

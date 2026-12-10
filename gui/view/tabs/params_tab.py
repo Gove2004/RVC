@@ -1,16 +1,16 @@
 """参数 Tab — 音高算法（+阈值）/ 块长 / 窗口 / 淡化 / 响度。
 
 版式（三列：标签 | 控件 | 尾部，见 `gui/view/widgets/grid.py`）：
-    [RMVPE ▾]  [阈值滑条]   数值
-    块长       [滑条]       数值
-    窗口       [滑条]       数值
-    淡化       [滑条]       数值
-    响度       [滑条]       数值
+    [RMVPE ▾] [阈值滑条]   数值
+    块长      [滑条]       数值
+    窗口      [滑条]       数值
+    淡化      [滑条]       数值
+    响度      [滑条]       数值
 
-首行没有文字标签：算法下拉框就是那一行的标题，占标签列。所以它的宽度必须钉在
-四字标签宽（`label_width()`）——这一列宽就是整页的左列宽，下拉框按文字撑开
-（RMVPE + 箭头约 90px）会把下面四行的控件左边界一起推右，切页签时看得见跳。
-宽度不够时 Qt 会把算法名省略成「RM…」，全名与说明在 tooltip 上。
+首行没有文字标签：算法下拉框就是那一行的标题，占标签列——列宽（两字，24px）装
+不下算法名，框里只显示省略号，全名在 tooltip 上、展开列表按最长算法名加宽。
+它按列宽钉死而不是按文字撑开：否则 76px 的「RMVPE」会把整页左列推开，切页签时
+下面四行的控件左边界跟着跳。
 
 阈值不单独占一行：它只对左面选中的那个算法有意义，所以和下拉框并排——
 「选哪个算法、调哪个阈值」在视觉上就是一句话。
@@ -40,9 +40,9 @@ def build_params_tab(win: "InferWindowHost"):
     win.f0_combo.addItem("RMVPE", "rmvpe")
     win.f0_combo.addItem("FCPE", "fcpe")
     win.f0_combo.setMinimumHeight(28)
-    # 宽度 = 四字标签宽：与另外四页共用同一条左列线。按文字取宽会到 90px，
-    # 那 42px 会平摊到整页左列上。放不下的算法名由 ComboBox 用省略号收尾，
-    # 展开列表按最长算法名加宽，所以点开就能看到全名。
+    # 宽度 = 标签列宽（两字，24px）：它占的是标签列，不与其余行共用就会被算法名
+    # 撑到 76px，整页左列跟着变宽、控件左边界也跟着跳。框里的算法名因此只剩
+    # 省略号——全名在 tooltip 上，点开列表按最长算法名加宽。
     win.f0_combo.setFixedWidth(label_width())
     win.f0_combo.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
     win.f0_combo.setCurrentIndex(0 if params.f0.method == "rmvpe" else 1)

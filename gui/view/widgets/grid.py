@@ -4,9 +4,8 @@
 
     标签 | 控件 | 值
 
-- **标签列**：定宽四个汉字（`row_label`）。行标签本身只用两个字，列宽仍按四字
-  留（见下面的常量注释）；后台异步填充的列表（显卡、音频驱动）不会把它撑宽，
-  各页签的控件列因此从同一条竖线上开始。
+- **标签列**：定宽两个汉字（`row_label`），就是标签本身的宽。后台异步填充的列表
+  （显卡、音频驱动）不会把它撑宽，各页签的控件列因此从同一条竖线上开始。
 - **控件列**：吃掉全部富余宽度，各页签的滑条因此拿到同样宽的行程。
 - **尾部列**：恒定 80px（与 `create_slider_row` 的值标签同宽）。有数值的行放
   数值标签，有按钮的行放按钮（刷新 / 开始），两类行的右边缘逐像素对齐，切页签
@@ -27,10 +26,10 @@ from PySide6.QtWidgets import (
 # 尾部列宽度，单位 px —— 与 create_slider_row / RangeSlider 的值标签同源
 VALUE_WIDTH = 80
 
-# 标签列宽度，按汉字计：四个汉字（48px）。行标签本身只写两个字，列宽留四字是
-# 因为参数页首行的算法下拉框占这一列——它要放下「RMVPE」，两字宽（24px）只够
-# 显示一个省略号，选中了哪个算法就看不出来了。
-LABEL_CHARS = 4
+# 标签列宽度，按汉字计：两个汉字（24px）—— 行标签一律只写两个字，列宽正好装下。
+# 参数页首行的算法下拉框也钉在这个宽度上（框里只剩省略号，全名在 tooltip 与展开
+# 列表里）：它要是按算法名撑开，整页左列跟着变宽，切页签时控件左边界会跳。
+LABEL_CHARS = 2
 _FILL = "\u3000"   # 全角空格：一个字符正好一个汉字宽
 
 
@@ -51,25 +50,20 @@ def form_grid(owner: QWidget) -> QGridLayout:
 
 
 def label_width() -> int:
-    """行标签列的定宽（px）——四个汉字。
+    """行标签列的定宽（px）——两个汉字。
 
-    也是「左列」的宽度：往标签列里放非文字控件时（参数页的算法下拉框），
-    宽度取这个值才能和各行标签共用同一条列宽，否则整页左列会被它撑开。
-
-    行标签本身是两字；这个宽度不是「最长标签的量法」，而是列宽（见常量注释）。
+    也是「左列」的宽度：往标签列里放非文字控件时（参数页的算法下拉框），宽度取这
+    个值才能和各行标签共用同一条列宽，否则整页左列会被它撑开——那个下拉框要按文字
+    取宽就得 76px，是这一列的三倍。
     """
     return QLabel().fontMetrics().horizontalAdvance(_FILL * LABEL_CHARS)
 
 
 def row_label(text: str) -> QLabel:
-    """行标签 — 两字，占四字宽的列，**靠右对齐**。
+    """行标签 — 两个字，定宽，**靠右对齐**。
 
-    定宽而不是按自身文字宽：标签列一旦被最长的标签撑开，其余行的控件列左边界
-    就会跟着偏移。
-
-    靠右对齐：列比标签宽出的那两字留在**左边**，标签于是紧贴自己那一行的控件；
-    换成靠左对齐会在标签与控件之间空出一段，看着像两列不相关的东西，而且每行
-    左侧的空白会跑到视觉重心上。
+    定宽而不是按自身文字宽：标签列一旦被某个长标签撑开，其余行的控件列左边界
+    就会跟着偏移。列宽正好是两字，靠右对齐让标签紧贴自己那一行的控件。
     """
     lbl = QLabel(text)
     lbl.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
@@ -99,6 +93,8 @@ def add_row(g: QGridLayout, r: int, head, control, tail=None, span: int = 1) -> 
     """按三列节奏加一行，返回下一行的行号。
 
     head 是 `row_label(...)`（或一行里有多个控件时，`pair(...)` 里的第一个）。
+    head 为 None 表示这一行没有标签：标签列空着，控件仍从控件列开始，左边界与
+    其余行对齐。工具页那行操作按钮就是这么摆的（三个按钮地位对等，没有标题）。
     tail 为 None 时尾部列留空。
 
     `span=2` 让控件吃掉控件列 + 尾部列（一行里两个对等控件、且该行没有数值时用）：
@@ -106,7 +102,8 @@ def add_row(g: QGridLayout, r: int, head, control, tail=None, span: int = 1) -> 
 
     head 按右对齐摆放，与 `row_label` 的对齐方式一致。
     """
-    g.addWidget(head, r, 0, Qt.AlignRight | Qt.AlignVCenter)
+    if head is not None:
+        g.addWidget(head, r, 0, Qt.AlignRight | Qt.AlignVCenter)
     if span > 1:
         g.addWidget(control, r, 1, 1, span)
     else:
