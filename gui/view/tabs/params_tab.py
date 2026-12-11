@@ -2,15 +2,15 @@
 
 版式（三列：标签 | 控件 | 尾部，见 `gui/view/widgets/grid.py`）：
     [RMVPE ▾] [阈值滑条]   数值
-    窗口      [滑条]       2500ms
-    块长      [滑条]       100ms
-    淡化      [滑条]       100ms
+    窗口      [滑条]       2500
+    块长      [滑条]       100
+    淡化      [滑条]       100
     响度      [滑条]       0.85
 
 窗口 / 块长 / 淡化三个时间量的存档单位是**秒**（`rvc.core.config.BufferParams`），
-标签按**毫秒**显示（`create_slider_row(factor=1000, suffix="ms")`）：秒值 0.10
-读不出量级，毫秒数值才一眼分得清 10 / 100 / 1000。换算只在显示层，物理值、
-存档与引擎参数一律保持秒。
+标签按**毫秒**显示（`create_slider_row(factor=1000)`）：秒值 0.10 读不出量级，
+毫秒数值才一眼分得清 10 / 100 / 1000。标签不带单位（与 Hz 类的处理一致），
+量纲只写在 tooltip 上；换算只在显示层，物理值、存档与引擎参数一律保持秒。
 
 首行没有文字标签：算法下拉框就是那一行的标题，占标签列——列宽（两字，24px）装
 不下算法名，框里只显示省略号，全名在 tooltip 上、展开列表按最长算法名加宽。
@@ -64,7 +64,7 @@ def build_params_tab(win: "InferWindowHost"):
 
     # ── 窗口（extra_time：上下文长度；存档单位秒，标签显示毫秒）──
     win.extra_time_slider, extra_time_label = create_slider_row(
-        0.10, 5.0, 0.10, params.buffer.extra_time, fmt=".0f", factor=1000, suffix="ms",
+        0.10, 5.0, 0.10, params.buffer.extra_time, fmt=".0f", factor=1000,
     )
     win.extra_time_slider.setToolTip(
         "额外上下文长度（毫秒）：模型每次能看到的历史音频。越长越稳、延迟越高；"
@@ -73,7 +73,7 @@ def build_params_tab(win: "InferWindowHost"):
 
     # ── 块长（block_time；存档单位秒，标签显示毫秒）──
     win.block_time_slider, block_time_label = create_slider_row(
-        0.01, 0.20, 0.01, params.buffer.block_time, fmt=".0f", factor=1000, suffix="ms",
+        0.01, 0.20, 0.01, params.buffer.block_time, fmt=".0f", factor=1000,
     )
     win.block_time_slider.setToolTip(
         "每块送入模型的音频时长（毫秒）。越短延迟越低、显存与算力占用越高；"
@@ -82,7 +82,7 @@ def build_params_tab(win: "InferWindowHost"):
 
     # ── 淡化（crossfade_time；上限 0.10 = SOLA 实际生效的 100ms）──
     win.crossfade_slider, crossfade_label = create_slider_row(
-        0.01, 0.10, 0.01, params.buffer.crossfade_time, fmt=".0f", factor=1000, suffix="ms",
+        0.01, 0.10, 0.01, params.buffer.crossfade_time, fmt=".0f", factor=1000,
     )
     win.crossfade_slider.setToolTip(
         "块间交叉淡化时长（毫秒），上限 100ms——再长 SOLA 也不再吃，"

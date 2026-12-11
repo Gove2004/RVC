@@ -869,17 +869,17 @@ class TestThreeColumnRhythm(unittest.TestCase):
                 checked += 1
         self.assertGreater(checked, 8, "一个数值标签都没扫到，选择条件失效了")
 
-    def test_time_rows_label_ms_while_params_stay_seconds(self):
-        """块长/窗口/淡化的标签是整数毫秒，物理值仍是秒。
+    def test_time_rows_show_ms_values_while_params_stay_seconds(self):
+        """块长/窗口/淡化的标签是整数毫秒数值（不带单位），物理值仍是秒。
 
         存档单位是秒（`BufferParams` 三个字段），秒值 0.10 读不出量级，显示层
-        乘 1000 并带「ms」。换算一旦渗进物理值，存档、引擎参数与配置回填全会
-        差 1000 倍——所以这里同时钉住两侧。
+        乘 1000。标签不带单位、量纲只在 tooltip（与 Hz 类同一套处理）。换算一旦
+        渗进物理值，存档、引擎参数与配置回填全会差 1000 倍——两侧都钉住。
         """
         cases = (
-            ("block_time_slider", 0.10, 0.01, "100ms"),
-            ("extra_time_slider", 2.50, 0.10, "2500ms"),
-            ("crossfade_slider", 0.10, 0.01, "100ms"),
+            ("block_time_slider", 0.10, 0.01, "100"),
+            ("extra_time_slider", 2.50, 0.10, "2500"),
+            ("crossfade_slider", 0.10, 0.01, "100"),
         )
         for name, phys, step, expected in cases:
             slider = getattr(self.host, name)
@@ -888,6 +888,8 @@ class TestThreeColumnRhythm(unittest.TestCase):
                 self.assertAlmostEqual(slider._step, step, places=6)
                 self.assertIsNotNone(slider._value_label)
                 self.assertEqual(slider._value_label.text().strip(), expected)
+                self.assertNotIn("ms", slider._value_label.text(),
+                                 "标签不带单位，量纲只写在 tooltip 上")
                 # 上限也必须装得进 7 字符的尾部列（窗口 5000ms 是最长的一条）
                 top = slider.maximum() * slider._step
                 self.assertLessEqual(len(slider._fmt(top)), 7,

@@ -22,8 +22,7 @@ class DoubleSlider(QSlider):
                  parent: QWidget | None = None,
                  value_label: QLabel | None = None,
                  label_fmt: str = ".2f",
-                 label_factor: float = 1.0,
-                 label_suffix: str = "") -> None:
+                 label_factor: float = 1.0) -> None:
         super().__init__(Qt.Orientation.Horizontal, parent)
         self._step = float(step)
         self._int_min = round(min_val / self._step)
@@ -31,12 +30,11 @@ class DoubleSlider(QSlider):
         super().setMinimum(self._int_min)
         super().setMaximum(self._int_max)
         super().setSingleStep(1)
-        # 值标签与格式化参数。factor/suffix 只改**显示**，物理值仍是 step 编码的
-        # 那一套：单位换算是显示层的事，不能渗进存档与引擎参数。
+        # 值标签与格式化参数。factor 只改**显示**（换显示单位，如秒→毫秒），物理值
+        # 仍是 step 编码的那一套：单位换算不能渗进存档与引擎参数。
         self._value_label = value_label
         self._label_fmt = label_fmt
         self._label_factor = float(label_factor)
-        self._label_suffix = label_suffix
 
     def value(self) -> float:  # 刻意放宽：对外是物理值(float)
         """返回物理值（float）。"""
@@ -47,7 +45,7 @@ class DoubleSlider(QSlider):
         super().setValue(round(float(value) / self._step))
 
     def _fmt(self, v: float) -> str:
-        return f"{v * self._label_factor:{self._label_fmt}}{self._label_suffix}"
+        return f"{v * self._label_factor:{self._label_fmt}}"
 
     def set_range(self, min_val: float, max_val: float) -> None:
         """改量程（物理值），内部整数编码按 step 重算。
@@ -72,20 +70,19 @@ class DoubleSlider(QSlider):
 
 def create_slider_row(mn: float, mx: float, st: float, dv: float,
                        fmt: str = ".2f",
-                       factor: float = 1.0,
-                       suffix: str = "") -> tuple[DoubleSlider, QLabel]:
+                       factor: float = 1.0) -> tuple[DoubleSlider, QLabel]:
     """创建「滑杆 + 自动格式化值标签」，返回 (slider, label)。
 
     基于 DoubleSlider，对外直接暴露物理值（float），拖动最小变化量 = step。
-    fmt/factor/suffix 只影响标签文本（`factor` 换显示单位，如秒→毫秒），物理值
-    与存档格式不变。标签定宽 `value_width()`（7 个数字字符）。
+    fmt/factor 只影响标签文本（`factor` 换显示单位，如秒→毫秒），物理值与存档
+    格式不变。标签定宽 `value_width()`（7 个数字字符），不带单位。
     控件由调用点具名挂载，helper 不做 setattr 动态挂窗口。
     """
     lbl = QLabel()
     lbl.setFixedWidth(value_width())
     lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
     s = DoubleSlider(mn, mx, st, value_label=lbl, label_fmt=fmt,
-                     label_factor=factor, label_suffix=suffix)
+                     label_factor=factor)
     s.setFixedHeight(Layout.SLIDER_HEIGHT)
     s.setValue(dv)
     s.update_label()
