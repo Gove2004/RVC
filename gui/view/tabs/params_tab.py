@@ -1,11 +1,16 @@
-"""参数 Tab — 音高算法（+阈值）/ 块长 / 窗口 / 淡化 / 响度。
+"""参数 Tab — 音高算法（+阈值）/ 窗口 / 块长 / 淡化 / 响度。
 
 版式（三列：标签 | 控件 | 尾部，见 `gui/view/widgets/grid.py`）：
     [RMVPE ▾] [阈值滑条]   数值
-    块长      [滑条]       数值
-    窗口      [滑条]       数值
-    淡化      [滑条]       数值
-    响度      [滑条]       数值
+    窗口      [滑条]       2500ms
+    块长      [滑条]       100ms
+    淡化      [滑条]       100ms
+    响度      [滑条]       0.85
+
+窗口 / 块长 / 淡化三个时间量的存档单位是**秒**（`rvc.core.config.BufferParams`），
+标签按**毫秒**显示（`create_slider_row(factor=1000, suffix="ms")`）：秒值 0.10
+读不出量级，毫秒数值才一眼分得清 10 / 100 / 1000。换算只在显示层，物理值、
+存档与引擎参数一律保持秒。
 
 首行没有文字标签：算法下拉框就是那一行的标题，占标签列——列宽（两字，24px）装
 不下算法名，框里只显示省略号，全名在 tooltip 上、展开列表按最长算法名加宽。
@@ -57,16 +62,31 @@ def build_params_tab(win: "InferWindowHost"):
     win.f0_threshold_slider.setToolTip(bindings.f0_threshold_tooltip(params.f0.method))
     r = add_row(g, r, win.f0_combo, win.f0_threshold_slider, f0_threshold_label)
 
-    # ── 块长（block_time）──
-    win.block_time_slider, block_time_label = create_slider_row(0.01, 0.20, 0.01, params.buffer.block_time)
-    r = add_row(g, r, row_label("块长"), win.block_time_slider, block_time_label)
-
-    # ── 窗口（extra_time：上下文长度）──
-    win.extra_time_slider, extra_time_label = create_slider_row(0.10, 5.0, 0.10, params.buffer.extra_time)
+    # ── 窗口（extra_time：上下文长度；存档单位秒，标签显示毫秒）──
+    win.extra_time_slider, extra_time_label = create_slider_row(
+        0.10, 5.0, 0.10, params.buffer.extra_time, fmt=".0f", factor=1000, suffix="ms",
+    )
+    win.extra_time_slider.setToolTip(
+        "额外上下文长度（毫秒）：模型每次能看到的历史音频。越长越稳、延迟越高；"
+        "运行中改动会停止转换，新值下次启动生效。")
     r = add_row(g, r, row_label("窗口"), win.extra_time_slider, extra_time_label)
 
+    # ── 块长（block_time；存档单位秒，标签显示毫秒）──
+    win.block_time_slider, block_time_label = create_slider_row(
+        0.01, 0.20, 0.01, params.buffer.block_time, fmt=".0f", factor=1000, suffix="ms",
+    )
+    win.block_time_slider.setToolTip(
+        "每块送入模型的音频时长（毫秒）。越短延迟越低、显存与算力占用越高；"
+        "运行中改动会停止转换，新值下次启动生效。")
+    r = add_row(g, r, row_label("块长"), win.block_time_slider, block_time_label)
+
     # ── 淡化（crossfade_time；上限 0.10 = SOLA 实际生效的 100ms）──
-    win.crossfade_slider, crossfade_label = create_slider_row(0.01, 0.10, 0.01, params.buffer.crossfade_time)
+    win.crossfade_slider, crossfade_label = create_slider_row(
+        0.01, 0.10, 0.01, params.buffer.crossfade_time, fmt=".0f", factor=1000, suffix="ms",
+    )
+    win.crossfade_slider.setToolTip(
+        "块间交叉淡化时长（毫秒），上限 100ms——再长 SOLA 也不再吃，"
+        "多出的部分会退化成块内淡化。运行中改动会停止转换，新值下次启动生效。")
     r = add_row(g, r, row_label("淡化"), win.crossfade_slider, crossfade_label)
 
     # ── 响度（rms_mix；0=全用模型自身响度，1=全贴合原声包络）──

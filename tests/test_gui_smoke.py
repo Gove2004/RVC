@@ -847,11 +847,10 @@ class TestThreeColumnRhythm(unittest.TestCase):
                 with self.subTest(tab=tab, widget=type(w).__name__):
                     self.assertEqual(w.minimumWidth(), value_width())
 
-    def test_value_labels_carry_no_unit_and_fill_seven_chars(self):
-        """数值标签不带单位、补空格到 7 个字符：单位是标签里最贵的几 px。
+    def test_value_labels_fill_seven_chars(self):
+        """值标签一律补到 7 个字符，Hz 只留在 tooltip（时间量另按 ms 显示）。
 
-        7 个字符是最长的那条数值（音域区间的「100-500」）。单位不进标签、只进
-        tooltip：滑条旁边永远只有一个量，读的人不需要每个值都重申「Hz」。
+        7 个字符是最长的两条：音域区间的「100-500」与窗口上限的「5000ms」。
         """
         from PySide6.QtWidgets import QLabel
 
@@ -866,9 +865,36 @@ class TestThreeColumnRhythm(unittest.TestCase):
                     self.assertEqual(len(lbl.text()), VALUE_CHARS,
                                      f"「{tab}」的值标签 {lbl.text()!r} 没补到 "
                                      f"{VALUE_CHARS} 个字符")
-                    self.assertNotIn("Hz", lbl.text(), "值标签里不该带单位")
+                    self.assertNotIn("Hz", lbl.text(), "Hz 只留在 tooltip 上")
                 checked += 1
         self.assertGreater(checked, 8, "一个数值标签都没扫到，选择条件失效了")
+
+    def test_time_rows_label_ms_while_params_stay_seconds(self):
+        """块长/窗口/淡化的标签是整数毫秒，物理值仍是秒。
+
+        存档单位是秒（`BufferParams` 三个字段），秒值 0.10 读不出量级，显示层
+        乘 1000 并带「ms」。换算一旦渗进物理值，存档、引擎参数与配置回填全会
+        差 1000 倍——所以这里同时钉住两侧。
+        """
+        cases = (
+            ("block_time_slider", 0.10, 0.01, "100ms"),
+            ("extra_time_slider", 2.50, 0.10, "2500ms"),
+            ("crossfade_slider", 0.10, 0.01, "100ms"),
+        )
+        for name, phys, step, expected in cases:
+            slider = getattr(self.host, name)
+            with self.subTest(slider=name):
+                self.assertAlmostEqual(slider.value(), phys, places=6)
+                self.assertAlmostEqual(slider._step, step, places=6)
+                self.assertIsNotNone(slider._value_label)
+                self.assertEqual(slider._value_label.text().strip(), expected)
+                # 上限也必须装得进 7 字符的尾部列（窗口 5000ms 是最长的一条）
+                top = slider.maximum() * slider._step
+                self.assertLessEqual(len(slider._fmt(top)), 7,
+                                     f"「{name}」上限 {slider._fmt(top)!r} 超出列宽")
+                tip = slider.toolTip()
+                self.assertTrue("ms" in tip or "毫秒" in tip,
+                                "tooltip 要说明量纲")
 
     def test_range_tooltips_keep_the_unit(self):
         """单位从值标签挪进 tooltip，tooltip 一旦丢了单位就再也读不到量纲。"""
