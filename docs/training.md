@@ -12,7 +12,7 @@
   在「配置确认」之前明确告警。
 - 续跑判据 = 文件存在即跳过 ⇒ **所有中间产物必须原子写**。`atomic_write` 对
   `os.replace` 的 `PermissionError` 退避重试 5 次（`.pth`/`.pt` 常被杀软/索引器短暂
-  占用），ENOSPC/EROFS 必须立刻抛；独占 tmp 防多 worker 并发写崩溃（5ba2b39）。
+  占用），ENOSPC/EROFS 必须立刻抛；独占 tmp 防多 worker 并发写崩溃。
   锁在 `tests/test_atomic.py`。
 - 特征器变体接线闭合：`step_feature` 写 `3_feature768/.variant` 标记，特征目录变体
   不匹配时**整目录重提并 WARN**，不会静默混用旧特征。变体必须与模型训练时一致，

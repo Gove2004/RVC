@@ -42,7 +42,7 @@
 |---|---|
 | pitch_map 五元组（src/dst 上下限 + 拐点）/ F0 阈值 / rms_mix / volume | 热生效（rms_mix/volume 块首快照、pitch_map 回调活读见 [realtime-pipeline.md](realtime-pipeline.md) 跨线程契约；F0 阈值活读与图键行为见其 CUDA Graph 契约节） |
 | `f0.method` | 热切换：GUI 只写 `runtime_params.f0.method`；每块推理经 `create_f0_extractor` 按当前方法取提取器，方法变化时释放旧方法模型（`switch_f0_method→release`），新模型首次加载发生在推理路径上，切换后首块可能顿一下 |
-| formant | 滑条提交（松开）即停止转换，**不自动重启**，下次启动生效（b02c2d9）；启动时全量程预捕获图 |
+| formant | 滑条提交（松开）即停止转换，**不自动重启**，下次启动生效；启动时全量程预捕获图 |
 | buffer 三参数（block/crossfade/extra） | 拖动即自动停止转换（几何变了图签名全变），下次启动生效 |
 | 设备 / GPU / 采样率模式 | 重启生效 |
 
@@ -51,7 +51,7 @@
 - **一切"当前实际用什么"以 `assets/configs/save_state.json` 为准，文档不存值**。
   需要用户实际路径/参数时直接读文件。
 - `save_state.json` 顶层**恒为 `{gui}`**：`lifecycle._save_gui_config` 保存时重建整份
-  dict、只写 `gui`（64349ff），旧架构遗留的 `models`/`train` 死块主动丢弃。
+  dict、只写 `gui`，旧架构遗留的 `models`/`train` 死块主动丢弃。
   **别再去里面找 `train.hubert`。**
 - 训练向导存档 `assets/configs/train_cli_defaults.json`（「上次答案」预填源）：
   删掉即恢复内置默认；命令行传入的数据集路径始终优先；越界/类型不符/本机不存在的
@@ -65,5 +65,5 @@
 - 两个存档文件都在 gitignore 里；路径单源 `rvc.runtime.paths.STATE_FILE` /
   `TRAIN_CLI_DEFAULTS_FILE`。
 - **已移除参数的残留键兼容**：`params_from_dict` 只按当前 dataclass 字段取值，多余键
-  天然忽略、再序列化时丢弃（如 `airflow`，a4fdfcb 移除）。守卫测试：
+  天然忽略、再序列化时丢弃（如已移除的 `airflow`）。守卫测试：
   `test_from_dict_ignores_removed_airflow_key`。新增/移除字段无需写迁移代码。

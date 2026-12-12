@@ -32,7 +32,7 @@
 ## 运行中改参数的交互契约
 
 - **缓冲三参数滑条拖动即自动停止转换**（几何变化使图签名全变）；不自动重启。
-- **formant 滑条提交（松开）时停止转换，不自动重启**（b02c2d9）；`_applied_formant`
+- **formant 滑条提交（松开）时停止转换，不自动重启**；`_applied_formant`
   记录已生效值，提交时比对，值未变不停流。新值下次启动生效（全量程预捕获，见
   [realtime-pipeline.md](realtime-pipeline.md)）。
 - 离线转换与实时启动互斥：`is_engine_loading()` 覆盖后台加载中（此时 is_running 仍

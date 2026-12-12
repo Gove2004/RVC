@@ -6,8 +6,8 @@
 - **stdlib unittest，不用 pytest，不写 conftest**。全部用例无需 GPU、无需模型权重。
 - 用例总数**不写死**，现场取：
   `.venv/Scripts/python.exe -c "import unittest; print(unittest.defaultTestLoader.discover('tests').countTestCases())"`
-  （全量耗时大头是真实 checkpoint 用例 `test_state_dict_keys`、
-  `test_train_pipeline_contracts`，纯函数契约部分秒级）。
+  （全量耗时大头是真实 checkpoint 用例 `test_state_dict_keys.py`、
+  `test_train_pipeline_contracts.py`，纯函数契约部分秒级）。
 - 单文件：`.venv/Scripts/python.exe -m unittest tests.test_xxx`；单例：`... tests.test_xxx.TestClass.test_method`。
 
 ## 静态质量门守卫（import 期无症状的缺陷靠它们撞见）
@@ -26,8 +26,8 @@
 
 | 契约 | 测试 |  owning 文档 |
 |---|---|---|
-| 16k 重采样只写当前块 | `test_streaming_buffers.py::test_16k_write_only_touches_current_block` | [realtime-pipeline.md](realtime-pipeline.md) |
-| 移除键存档兼容（airflow） | `test_config_roundtrip.py::test_from_dict_ignores_removed_airflow_key` | [parameters.md](parameters.md) |
+| 16k 重采样只写当前块 | `test_streaming_buffers.py::TestRollingBuffers::test_16k_write_only_touches_current_block` | [realtime-pipeline.md](realtime-pipeline.md) |
+| 移除键存档兼容（airflow） | `test_config_roundtrip.py::TestParamsCopy::test_from_dict_ignores_removed_airflow_key` | [parameters.md](parameters.md) |
 | 原子写 + 退避重试 | `test_atomic.py` | [training.md](training.md) |
 | 离散 pitch bin 对齐上游 | `test_pitch_map.py::TestCoarseF0MatchesUpstream`（1200 频点逐值） | [training.md](training.md) |
 | mel 刻度两套口径各自对齐 | `test_pipeline_units.py::TestMelScaleBranches`（与 librosa HTK / 默认逐值） | [training.md](training.md) |
@@ -49,7 +49,7 @@
 | SineGen 可训练 | `test_train_pipeline_contracts.py::TestSineGenStaysTrainable` | [training.md](training.md) |
 | 正弦相位 fp32 精度 | `test_train_pipeline_contracts.py::TestSineGenPhasePrecision` | [realtime-pipeline.md](realtime-pipeline.md) |
 | F0 阈值走图输入张量 | `test_train_pipeline_contracts.py::TestThresholdAsGraphInput` | [realtime-pipeline.md](realtime-pipeline.md) |
-| worker 恒 spawn | `test_train_dataset.py::test_workers_always_use_spawn` | [training.md](training.md) |
+| worker 恒 spawn | `test_train_dataset.py::TestTrainingDataLoaderOptions::test_workers_always_use_spawn` | [training.md](training.md) |
 | RMVPE 解码对齐上游 | `test_rmvpe_decode.py`（独立重写的 numpy 实现比对） | [measurements.md](measurements.md) |
 | HuBERT 复刻逐位等价 | `test_hubert_replica.py` | [assets.md](assets.md) |
 | 变体白名单/接线 | `test_hubert_variant.py` | [training.md](training.md) |

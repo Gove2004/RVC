@@ -17,7 +17,8 @@
   返回 `('base','chinese','ktum')`。变体白名单单源 `rvc.core.config.HUBERT_VARIANTS`。
 - **v2 特征取 `last_hidden_state`（第 12 层）**（`rvc/pipeline/features.py`），
   `final_proj` 不参与 v2 路径（上游 v1 用第 9 层 + final_proj）；层选择是上游设计。
-- 合成器模型：`assets/models/songyue/`（如 `xd80+ay20.pth`）。**现役用哪个以
+- 合成器模型：`assets/models/` 根目录放常用导出（`songyue40k.pth` 等），
+  `assets/models/{songyue,ktum,mix}/` 按来源分组。**现役用哪个以
   `assets/configs/save_state.json` 为准，文档不存值。**
 - **HuBERT 权重三变体都是 fp16 存盘**。推理侧没有精度开关（`is_half` 已删除），
   模型加载后一律 `.half()`，所以 **fp32 存盘只是假的精度**：加载瞬间降下来，
@@ -28,8 +29,8 @@
     不存在真实 fp32 精度。
   - HuBERT 纯 torch 复刻 `rvc/models/hubert_replica.py`（模块命名对齐 transformers 故
     权重直装）：三变体 × fp16/fp32 与 transformers 逐位等价（max|Δ|=0），图捕获 replay
-    一致。由此消除 `from transformers import HubertModel` 导入开销（2026-11-26 实测，
-    c4ccf2e：约 160MB USS、数秒热启乃至 70s 冷启，连带 sklearn/torch._dynamo；
+    一致。由此消除 `from transformers import HubertModel` 导入开销（2026-11-26 实测：
+    约 160MB USS、数秒热启乃至 70s 冷启，连带 sklearn/torch._dynamo；
     `load_model` 热启 6.67s→2.69s。换机器需重测）。
     transformers 仍装在 venv 但推理/训练路径已不导入。锁在 `test_hubert_replica.py`、
     `test_half_precision_only.py`。
@@ -58,7 +59,7 @@
 git ls-files tools/                      # 跟踪的 tools 文件
 for f in "/e/Download/audio/凤凰.wav" "/e/Download/audio/ah_sweep_step1.wav"; do
   [ -e "$f" ] && echo "EXIST $f" || echo "GONE $f"; done
-ls assets/hubert/ assets/models/songyue/  # 权重布局
+ls assets/models/ assets/models/songyue/  # 权重布局
 ```
 
 ## 存档文件位置（值不进文档）

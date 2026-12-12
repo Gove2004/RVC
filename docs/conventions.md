@@ -17,7 +17,7 @@
 - 恢复 tracked 文件用 `git show HEAD:<path> > <path>`（纯读 object、不碰 index、不触发
   工作区重建）。父目录整个消失时先 `mkdir`，重定向不会建目录。
 - 每次动工作区后必须跑完整性核对：
-  `git ls-files | ForEach-Object { if (-not (Test-Path -LiteralPath $_)) { "MISSING $_" } }`
+  `git ls-files | while read f; do [ ! -e "$f" ] && echo "MISSING $f"; done`
 - push 报 `schannel: failed to receive handshake` = 代理不通，不是仓库/凭据问题。
   用户机器 Clash 端口会变（7897 / 56375 都出现过通与不通），先探测再单条命令
   `-c http.proxy=...` 覆盖，**不动全局 config**。

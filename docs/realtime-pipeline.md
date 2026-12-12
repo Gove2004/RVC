@@ -27,7 +27,7 @@
 `return_length = (block_samples + sola_buffer_samples + sola_search_samples) // zc`；
 消费区 = `feats[:, skip_head : skip_head + return_length]`。
 16k 缓冲窗 = extra + crossfade + sola_search + block；work 缓冲 = crossfade +
-sola_search + block，**不含 extra 段**（无消费者，a1d3e03 去掉后每块少搬 95.8%）。
+sola_search + block，**不含 extra 段**（无消费者；去掉后每块少搬 95.8%）。
 work 缓冲比合成窗（`return_length × zc`）长出的那一段**必须**等于 `crossfade -
 sola_buffer`：RMS 参考取缓冲前 n 个样本，而消费窗末端比缓冲末端早 `C - need` 帧，
 这个差恒等于 `(crossfade - sola_buffer)/zc`。取少了参考整体后移（默认 50ms、
@@ -72,7 +72,8 @@ skip_head=250、return_length=11：
 
 另两条不变量：
 
-- `sola_buffer = min(crossfade, block, 10*zc)`（单源 `buffers.py:56`）：
+- `sola_buffer = min(crossfade, block, 10*zc)`（单源 `rvc/streaming/buffers.py`
+  的 `buffer_geometry`）：
   `10*zc` 只决定参数能调多长；**`block` 是硬上限**——`apply_sola` 原地改
   `infer[:sola_buffer]`，而存给下一块的尾巴是 `infer[block : block+sola_buffer]`，
   两者一重叠，被淡化过的采样就当作"干净尾巴"存下来，下一块再乘一次窗，
@@ -96,11 +97,11 @@ skip_head=250、return_length=11：
 ### 跨线程契约（GUI 线程写 ↔ 回调线程读）
 
 - **块首快照组 = 2 个 float 标量**：`runtime_params` 的 `rms_mix` / `volume`，在
-  `process_block` 块首一次性快照（`runner.py:265-266`，两者都在块尾才被消费）。CPython
+  `rvc/streaming/runner.py` 的 `process_block` 开头一次性快照（两者都在块尾才被消费）。CPython
   单次属性/`dict` 赋值是原子的，读到旧值或新值都安全——**"无锁"成立的前提是"只读单个
   标量"**。实测 2 秒高频并发读写零撕裂。
 - `voice.formant` **会话内固定**：启动时 runner 从配置取入 `state.formant_factor`
-  （`runner.py:91`），改值由 GUI 停流、下次启动生效，回调不读它。
+  （`runner.py` 的 `init_processing`），改值由 GUI 停流、下次启动生效，回调不读它。
 - **跨字段一致性不保证**：写两个字段（如 pitch_map 的 src_min/src_max）不是原子的，
   读者可能拿到"新 min + 旧 max"。**pitch_map 五元组因此纳入块首快照**：
   `InferenceContext.reset` 一次取完 5 个字段（含上尾拐点）并校验 `src_min < src_max` /
@@ -133,7 +134,7 @@ skip_head=250、return_length=11：
   同流同序）；F0 与 HuBERT 真并发实测挂死（见 pipeline.py 注释）。FCPE 的 mel 前端
   因此**刻意 eager**、不进图。
 - 同步点位置有讲究：`.item()` 放在同步 D2H 之后（队列已排空），GUI 侧一律读缓存。
-- **formant 图策略（f9bbc4e / b02c2d9）**：`formant_factor` 经 `return_length2` 决定
+- **formant 图策略**：`formant_factor` 经 `return_length2` 决定
   合成器图形状，一个整数帧数就是一张图，各持一份私有显存池。启动时
   `runner.prewarm_formant` 按量程（±2.5 半音）**全量程预捕获**，运行中只回放、
   无任何抓图路径；改 formant 由 GUI 在滑条提交（松开）时停止转换，**不自动重启**，
@@ -143,11 +144,11 @@ skip_head=250、return_length=11：
   **别做"后台线程异步补捕获"**（`_GraphCache.run` 在 `cache.lock` 内捕获、
   `_CapturedCall.replay` 全程持 `entry.lock`，后台捕获与音频回放串行化，卡顿只是
   换个地方发生）。
-- **后台预暖推理图（4a3c9e2）**：预热线程在 `preload_last_model` 后调
+- **后台预暖推理图**：预热线程在 `preload_last_model` 后调
   `VoiceEngine.prewarm_runner`，用当前配置 anticipated 几何造临时 runner 捕获
   HuBERT/F0/合成器图（不挂 `_runner`、不开流）。首次点击「变声」时 `setup` 命中同几何
   签名（`_runner_sig`）即把 warmup 退化为 2 次 replay，点击重活实测 2.55s→0.11s
-  （2026-11-26，4a3c9e2，预暖几何命中路径；换机器需重测）。
+  （2026-11-26，预暖几何命中路径；换机器需重测）。
   互斥：`_setup_lock` 串行 setup、预暖与离线的 runner 构建（三方都经 `_make_runner`
   重写同一份 `pipeline.state`），预暖另持 `_offline_lock`（非阻塞，离线在跑则跳过）。
   几何不匹配只是签名不命中、setup 照常现场捕获，无回归。预暖参数由 view 层
@@ -167,7 +168,7 @@ skip_head=250、return_length=11：
 - 新增 DSP 阶段必须提供 `setup(sr, block_samples, device)` / `reset()` / `process()`
   三件套，且 `setup` 在 `warmup()` 前、`reset()` 在 `warmup()` 后（预热静音会污染
   滤波器尾部状态）。
-- **16k 重采样只写当前块、不写修正帧**（70e5b4b）：写修正帧会每块改写上一块尾部
+- **16k 重采样只写当前块、不写修正帧**：写修正帧会每块改写上一块尾部
   10ms，HuBERT 历史逐块漂移。守卫测试：
   `test_16k_write_only_touches_current_block`。
   代价（实测，2026-12-07，48k→16k、block 50ms）：与「整段一次性重采样」相比，
@@ -251,6 +252,11 @@ skip_head=250、return_length=11：
   （`hubert_replica.py`），注意力**全窗非因果**：窗口内任何历史内容（含静音）都参与
   当前帧特征计算；卷积栈感受野仅 ~44ms（kernel/stride 推算 700 样本 @16k），跨秒级
   的历史影响只能来自注意力。窗口内容对音质的影响须用当前模型实测归因。
+- **被消费帧贴窗口右端，右侧没有未来内容**：`_PositionalConvEmbedding` 的 128 帧
+  卷积核在右端只能看到零填充，越贴右端退化越重（整段参照的音节判别力 0.544 →
+  现行窗口 0.37 → 末帧 0.009）。`extra` 只左移窗口起点、不改消费帧位置，所以加长
+  窗口对咬字无效；修复杠杆与实测见 [measurements.md](measurements.md) 的
+  「HuBERT 消费帧的右端退化」一节。
 - SOLA：sin² 交叉淡化窗（`fade_in + fade_out == 1` 精确成立）；互相关方向
   `F.conv1d`（`argmax` 即最相似起点）；NCC 归一化要除 `√BUF`；`dot/|seg|` ≡
   `|buf|·cos(θ)`（不改变 argmax）。RMS 参考取前部 `[:n]` 对齐转换块——这条依赖
