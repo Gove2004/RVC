@@ -252,11 +252,6 @@ skip_head=250、return_length=11：
   （`hubert_replica.py`），注意力**全窗非因果**：窗口内任何历史内容（含静音）都参与
   当前帧特征计算；卷积栈感受野仅 ~44ms（kernel/stride 推算 700 样本 @16k），跨秒级
   的历史影响只能来自注意力。窗口内容对音质的影响须用当前模型实测归因。
-- **被消费帧贴窗口右端，右侧没有未来内容**：`_PositionalConvEmbedding` 的 128 帧
-  卷积核在右端只能看到零填充，越贴右端退化越重（整段参照的音节判别力 0.544 →
-  现行窗口 0.37 → 末帧 0.009）。`extra` 只左移窗口起点、不改消费帧位置，所以加长
-  窗口对咬字无效；修复杠杆与实测见 [measurements.md](measurements.md) 的
-  「HuBERT 消费帧的右端退化」一节。
 - SOLA：sin² 交叉淡化窗（`fade_in + fade_out == 1` 精确成立）；互相关方向
   `F.conv1d`（`argmax` 即最相似起点）；NCC 归一化要除 `√BUF`；`dot/|seg|` ≡
   `|buf|·cos(θ)`（不改变 argmax）。RMS 参考取前部 `[:n]` 对齐转换块——这条依赖
