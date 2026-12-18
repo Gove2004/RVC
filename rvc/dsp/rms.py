@@ -49,6 +49,17 @@ def fast_rms(wav: torch.Tensor, frame_length: int, hop_length: int,
         squeeze = True
     else:
         squeeze = False
+    squared = _pad_for_rms(wav, frame_length, left_context)
+    # pad 结果是本函数私有张量，原地平方省一次 [B,1,N] 分配（数值与 **2 完全一致）
+    squared = squared.mul_(squared)
+    result = torch.sqrt(torch.clamp(F.avg_pool1d(squared, frame_length, hop_length).squeeze(1), min=1e-8))
+    return result.squeeze(0) if squeeze else result
+
+
+def _pad_for_rms(wav: torch.Tensor, frame_length: int,
+                 left_context: torch.Tensor | None) -> torch.Tensor:
+    """按帧栅格给 2D 输入补左右 padding；有历史时左端接真实过去。"""
+    padding = frame_length // 2
     if left_context is None:
         # reflect padding 要求 pad < 输入长度；过短输入给清晰报错而不是晦涩的 RuntimeError
         if wav.shape[-1] <= padding:
@@ -56,21 +67,16 @@ def fast_rms(wav: torch.Tensor, frame_length: int, hop_length: int,
                 f"fast_rms: 输入长度 {wav.shape[-1]} 必须 > 帧长一半 {padding}"
                 f"（frame_length={frame_length} 的 reflect padding 限制）"
             )
-        squared = F.pad(wav.unsqueeze(1), (padding, padding), mode="reflect")
-    else:
-        ctx = left_context.unsqueeze(0) if left_context.dim() == 1 else left_context
-        if ctx.shape[-1] != padding or ctx.shape[0] != wav.shape[0]:
-            raise ValueError(
-                f"fast_rms: left_context 形状 {tuple(ctx.shape)} 与 "
-                f"输入 {tuple(wav.shape)} 不匹配（要求 [{wav.shape[0]}, {padding}]）"
-            )
-        # 左端拼接真实历史后不再补 pad，帧中心仍在输入的第 i·hop 个样本上
-        squared = F.pad(torch.cat([ctx.to(wav.dtype), wav], dim=-1).unsqueeze(1),
-                        (0, padding), mode="reflect")
-    # pad 结果是本函数私有张量，原地平方省一次 [B,1,N] 分配（数值与 **2 完全一致）
-    squared = squared.mul_(squared)
-    result = torch.sqrt(torch.clamp(F.avg_pool1d(squared, frame_length, hop_length).squeeze(1), min=1e-8))
-    return result.squeeze(0) if squeeze else result
+        return F.pad(wav.unsqueeze(1), (padding, padding), mode="reflect")
+    ctx = left_context.unsqueeze(0) if left_context.dim() == 1 else left_context
+    if ctx.shape[-1] != padding or ctx.shape[0] != wav.shape[0]:
+        raise ValueError(
+            f"fast_rms: left_context 形状 {tuple(ctx.shape)} 与 "
+            f"输入 {tuple(wav.shape)} 不匹配（要求 [{wav.shape[0]}, {padding}]）"
+        )
+    # 左端拼接真实历史后不再补 pad，帧中心仍在输入的第 i·hop 个样本上
+    return F.pad(torch.cat([ctx.to(wav.dtype), wav], dim=-1).unsqueeze(1),
+                 (0, padding), mode="reflect")
 
 
 def apply_rms_mix(
