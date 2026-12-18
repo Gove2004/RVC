@@ -49,21 +49,23 @@ def _build_palette() -> QPalette:
     return pal
 
 
-def _build_global_stylesheet() -> str:
-    """构建全局 QSS 样式表（Windows 11 风格控件）。"""
-    r = Layout.RADIUS_NORMAL
-    return f"""
+def _qss_groupbox() -> str:
+    return """
         /* GroupBox */
-        QGroupBox {{
+        QGroupBox {
             font-weight: bold;
             margin-top: 6px;
-        }}
-        QGroupBox::title {{
+        }
+        QGroupBox::title {
             subcontrol-origin: margin;
             left: 8px;
             padding: 0 3px;
-        }}
+        }
+    """
 
+
+def _qss_slider() -> str:
+    return f"""
         /* Slider（高度与 widgets 的 setFixedHeight 单源 Layout.SLIDER_HEIGHT）*/
         QSlider {{
             height: {Layout.SLIDER_HEIGHT}px;
@@ -83,7 +85,12 @@ def _build_global_stylesheet() -> str:
             border: 1px solid {Colors.INPUT_BG};
             border-radius: 2px;
         }}
+    """
 
+
+def _qss_inputs() -> str:
+    r = Layout.RADIUS_NORMAL
+    return f"""
         /* 输入控件 */
         QLineEdit, QSpinBox, QDoubleSpinBox, QTextEdit {{
             border: 1px solid {Colors.BORDER};
@@ -123,7 +130,11 @@ def _build_global_stylesheet() -> str:
             selection-background-color: {Colors.PRIMARY};
             outline: none;
         }}
+    """
 
+
+def _qss_tabs() -> str:
+    return f"""
         /* TabWidget */
         QTabWidget::pane {{
             border: 1px solid {Colors.BORDER};
@@ -141,7 +152,11 @@ def _build_global_stylesheet() -> str:
         QTabBar::tab:hover:!selected {{
             background-color: {Colors.ALTERNATE_BG};
         }}
+    """
 
+
+def _qss_scrollbars() -> str:
+    return f"""
         /* ScrollBar */
         QScrollBar:vertical {{
             background: {Colors.WINDOW_BG};
@@ -175,7 +190,12 @@ def _build_global_stylesheet() -> str:
         QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
             width: 0;
         }}
+    """
 
+
+def _qss_menu() -> str:
+    r = Layout.RADIUS_NORMAL
+    return f"""
         /* Menu */
         QMenu {{
             background-color: {Colors.SECONDARY};
@@ -194,7 +214,11 @@ def _build_global_stylesheet() -> str:
             background: {Colors.BORDER};
             margin: 4px 8px;
         }}
+    """
 
+
+def _qss_checks() -> str:
+    return f"""
         /* CheckBox / RadioButton */
         QCheckBox::indicator, QRadioButton::indicator {{
             width: 14px;
@@ -207,7 +231,12 @@ def _build_global_stylesheet() -> str:
             background: {Colors.PRIMARY};
             border-color: {Colors.PRIMARY};
         }}
+    """
 
+
+def _qss_progress() -> str:
+    r = Layout.RADIUS_NORMAL
+    return f"""
         /* ProgressBar */
         QProgressBar {{
             border: 1px solid {Colors.BORDER};
@@ -220,6 +249,20 @@ def _build_global_stylesheet() -> str:
             border-radius: 3px;
         }}
     """
+
+
+def _build_global_stylesheet() -> str:
+    """构建全局 QSS 样式表（Windows 11 风格控件）。"""
+    return "\n".join(build() for build in (
+        _qss_groupbox,
+        _qss_slider,
+        _qss_inputs,
+        _qss_tabs,
+        _qss_scrollbars,
+        _qss_menu,
+        _qss_checks,
+        _qss_progress,
+    ))
 
 
 def apply_theme(app: QApplication) -> None:

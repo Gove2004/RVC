@@ -11,45 +11,35 @@ import logging
 import sys
 from typing import TYPE_CHECKING
 
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout,
-    QHBoxLayout, QMessageBox,
+    QHBoxLayout,
+    QMainWindow,
+    QMessageBox,
     QTabWidget,
+    QVBoxLayout,
+    QWidget,
 )
 
-from PySide6.QtCore import QTimer, Signal
-
+from gui.controller.device_controller import DeviceCatalog
 from gui.controller.engine_controller import InferController
-
+from gui.controller.offline_controller import OfflineConversion
+from gui.controller.tool_controller import ModelToolController
 from gui.state.bindings import (
-    collect_params,
     apply_params,
+    collect_params,
     f0_active_threshold,
     f0_store_threshold,
     f0_threshold_tooltip,
 )
-
-from gui.view.lifecycle import WindowLifecycle
-from gui.view.host_impl import HostContractMixin
-
-from gui.view.tabs.device_tab import build_device_tab
-
-from gui.view.tabs.timbre_tab import build_timbre_tab
-
-from gui.view.tabs.params_tab import build_params_tab
-
-from gui.view.tabs.tools_tab import build_tools_tab
-
-from gui.view.tabs.details_tab import build_details_tab
-
-from gui.controller.device_controller import DeviceCatalog
-
-from gui.controller.offline_controller import OfflineConversion
-
-from gui.controller.tool_controller import ModelToolController
-
 from gui.styles import Layout
-
+from gui.view.host_impl import HostContractMixin
+from gui.view.lifecycle import WindowLifecycle
+from gui.view.tabs.details_tab import build_details_tab
+from gui.view.tabs.device_tab import build_device_tab
+from gui.view.tabs.params_tab import build_params_tab
+from gui.view.tabs.timbre_tab import build_timbre_tab
+from gui.view.tabs.tools_tab import build_tools_tab
 from gui.view.widgets import ModeToggle, StatusLine
 
 if TYPE_CHECKING:
@@ -86,7 +76,7 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("v26.12.10")
+        self.setWindowTitle("v26.12.18")
         # 初始尺寸交给布局：给一个小于最小尺寸的数，Qt 会把它顶到最小尺寸，
         # 于是窗口开在最紧凑的一档（离屏实测 290×252）。宽度地板是页签栏——
         # 五个页签关掉滚动按钮后要 270px，比任何一页的内容都宽（见 _build_ui）。
@@ -209,21 +199,24 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
     # ── 信号绑定 ──
 
     def _connect_all_param_signals(self) -> None:
-        """统一连接所有参数控件的变化信号 → 实时更新 runtime_params。
+        """统一连接所有参数控件的变化信号 → 实时更新 runtime_params（只在 __init__ 调用一次）。"""
+        self._connect_binding_signals()
+        self._connect_pitch_map_signals()
+        self._connect_f0_threshold_signal()
+        self._connect_buffer_param_signals()
+        self._connect_aux_param_signals()
 
-        覆盖 BINDINGS 表中的所有控件类型（FLOAT/COMBO/COMBO_F0/COMBO_SR），
-        以及特殊控件（RangeSlider、f0_threshold_slider）。只在 __init__ 调用一次。
-        """
+    def _connect_binding_signals(self) -> None:
+        """连接 BINDINGS 表驱动的通用参数控件（FLOAT/COMBO/PATH/COMBO_F0/COMBO_SR）。"""
         from gui.state.bindings import (
             BINDINGS, FLOAT, COMBO, PATH, COMBO_F0, COMBO_SR, _set_nested,
         )
 
-        # 1. BINDINGS 表中的所有控件
         for path, widget, kind in BINDINGS:
             w = getattr(self, widget)
             if kind == FLOAT:
-                # 注意：DoubleSlider 的 valueChanged 发射内部编码整数值，
-                # 所以必须读取 w.value() 获取物理值，而不是用信号参数
+                # DoubleSlider 的 valueChanged 发射内部编码整数值，必须读取
+                # w.value() 拿物理值，不能用信号参数。
                 def _on_val(_v, p=path, slider=w):
                     _set_nested(self.runtime_params, p, slider.value())
                 w.valueChanged.connect(_on_val)
@@ -240,7 +233,8 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
             elif kind == COMBO_SR:
                 w.currentIndexChanged.connect(lambda _: self._on_sr_mode_changed())
 
-        # 2. RangeSlider（音域映射）— rangeChanged 信号
+    def _connect_pitch_map_signals(self) -> None:
+        """连接音域映射双端滑条（RangeSlider.rangeChanged）。"""
         def _on_src_range(low, high):
             self.runtime_params.voice.pitch_map_src_min = float(low)
             self.runtime_params.voice.pitch_map_src_max = float(high)
@@ -251,41 +245,39 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
             self.runtime_params.voice.pitch_map_dst_max = float(high)
         self.pitch_map_dst_range.rangeChanged.connect(_on_dst_range)
 
-        # 3. F0 阈值滑动条 — 根据当前 F0 方法更新对应字段
-        # 注意：DoubleSlider 的 valueChanged 发射内部编码整数值，必须读取 slider.value()
+    def _connect_f0_threshold_signal(self) -> None:
+        """连接 F0 阈值滑条：按当前 F0 方法更新对应字段（同样读 slider.value()）。"""
         def _on_f0_threshold(_v, slider=self.f0_threshold_slider):
             f0_store_threshold(self.runtime_params, slider.value())
         self.f0_threshold_slider.valueChanged.connect(_on_f0_threshold)
 
-        # 4. 缓冲区参数滑块（块时长/交叉淡化/额外上下文）— 运行中改动自动停止转换。
-        #    这三个值在启动时一次性决定缓冲区分配（runner.init_processing），
-        #    运行中改动对当前流不生效；为避免「改了没反应」的错觉，运行中拖动
-        #    即自动停止，新值在下次启动生效（_on_loaded → setup_engine 重读滑块）。
-        #    加载中不停止：_on_loaded 会重新 collect_gui_state，拖动的新值自然被采用。
-        #    配置加载/启动回填也会触发 valueChanged，靠 is_running 守卫过滤（此时为 False）。
-        for _slider_name in ("block_time_slider", "crossfade_slider", "extra_time_slider"):
-            _slider = getattr(self, _slider_name)
+    def _connect_buffer_param_signals(self) -> None:
+        """连接缓冲区参数滑块（块时长/交叉淡化/额外上下文）→ 运行中改动自动停止转换。
 
+        这三个值在启动时一次性决定缓冲区分配（runner.init_processing），运行中改动对
+        当前流不生效；为避免「改了没反应」的错觉，运行中拖动即自动停止，新值在下次启动
+        生效（_on_loaded → setup_engine 重读滑块）。加载中不停止：_on_loaded 会重新
+        collect_gui_state，拖动的新值自然被采用；配置加载/启动回填触发的 valueChanged
+        靠 is_running 守卫过滤（此时为 False）。
+        """
+        for slider_name in ("block_time_slider", "crossfade_slider", "extra_time_slider"):
             def _on_buffer_param_changed(_v):
                 if self.controller.is_running:
                     logger.info("缓冲区参数（块时长/交叉淡化/额外上下文）变更，自动停止转换（新值下次启动生效）")
                     self._stop()
+            getattr(self, slider_name).valueChanged.connect(_on_buffer_param_changed)
 
-            _slider.valueChanged.connect(_on_buffer_param_changed)
-
-        # 5. 副输出下拉框 — enable_out2 是 output2_device 的派生值，
-        #    BINDINGS 的通用处理器只写 output2_device，这里补上派生字段，
-        #    否则「选了副输出设备但没重启过」时 collect_params 之外的地方读到旧值。
+    def _connect_aux_param_signals(self) -> None:
+        """连接副输出派生字段、显卡下拉框与性别因子提交信号。"""
+        # enable_out2 是 output2_device 的派生值：BINDINGS 的通用处理器只写
+        # output2_device，这里补上派生字段，否则「选了副输出设备但没重启过」时
+        # collect_params 之外的地方读到旧值。
         self.output2_combo.currentTextChanged.connect(self._on_output2_changed)
-
-        # 6. 显卡下拉框 — 直接写 runtime_params.audio.device_index（无 BINDINGS 路径，
-        #    下拉项来自运行时探测的显卡列表）。
+        # 显卡下拉框无 BINDINGS 路径，直接写 runtime_params.audio.device_index。
         self.gpu_combo.currentIndexChanged.connect(self._on_gpu_changed)
-
-        # 7. 性别因子 — BINDINGS 的 valueChanged 只写 runtime_params（供持久化
-        #    与下次启动读）；滑条**提交**（松开鼠标/键盘调整结束）时若正在运行
-        #    则停止转换（与缓冲参数一致，不自动重启），新值下次启动生效。
-        #    拖动过程中不停流、不下发；运行中没有任何切档抓图路径。
+        # 性别因子：拖动中只写 runtime_params（供持久化与下次启动读）；滑条提交
+        # （松开鼠标/键盘调整结束）时若正在运行则停止转换（与缓冲参数一致，不自动
+        # 重启），新值下次启动生效；运行中没有切档抓图路径。
         self.formant_slider.sliderReleased.connect(self._on_formant_committed)
 
     def _on_output2_changed(self, text: str) -> None:

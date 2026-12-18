@@ -55,40 +55,46 @@ class OfflineConversion:
         """是否有离线转换在跑（供实时侧做互斥守卫）。"""
         return self._converting
 
-    def start_conversion(self) -> None:
-        """开始离线转换。"""
+    def _preflight_paths(self) -> tuple[str, str] | None:
+        """启动前守卫与路径读取；不满足条件时提示用户并返回 None。"""
         if self._converting:
             self.host.show_warning("已有转换任务正在运行")
-            return
+            return None
 
         # 实时推理运行时禁止离线转换（共享模型缓存，同时运行会互相干扰 CUDA Graph）。
         # 经 controller.is_running 判断：引擎未构造时短路返回 False，不会触发惰性加载。
         if self.host.controller.is_running:
             self.host.show_warning("实时推理正在运行，请先停止实时推理再进行离线转换")
-            return
+            return None
 
         # 模型加载中也要拒：实时/离线共用同一个 engine，离线 worker 会在
         # engine._load_lock 上静默阻塞整个加载时长，进度条停在「初始化」，
         # 用户没有任何反馈（加载线程本身没有结束，is_running 仍为 False）。
         if self.host.is_engine_loading():
             self.host.show_warning("模型正在加载中，请等待加载完成再开始离线转换")
-            return
+            return None
 
         inp = self.host.offline_input_path()
         if not inp:
             self.host.show_warning("请选择输入文件")
-            return
+            return None
         if not os.path.exists(inp):
             self.host.show_warning(f"文件不存在: {inp}")
-            return
+            return None
 
         # 输出路径来自界面上那个可改的「输出文件」；空着才回落到派生路径
         out = self._output_path()
-
-        pth = self.host.offline_model_path()
-        if not pth:
+        if not self.host.offline_model_path():
             self.host.show_warning("请先在「音色」中选择模型文件")
+            return None
+        return inp, out
+
+    def start_conversion(self) -> None:
+        """开始离线转换。"""
+        paths = self._preflight_paths()
+        if paths is None:
             return
+        inp, out = paths
 
         # 构建配置并启动转换（效果/音高参数统一从 GUI 状态读取，与实时一致）
         # from_inference 整体拷贝——逐字段手抄会漏新字段（protect 漏传事故）

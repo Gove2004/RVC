@@ -73,12 +73,8 @@ def _pin_button_width(btn) -> None:
 
 # ── 页签装配 ──
 
-def build_tools_tab(win):
-    """五行控件：文件 / 操作按钮（无标签）/ 模型（融合 A+B）/ 比例 / 输出。"""
-    w = QWidget()
-    g = form_grid(w)
-    r = 0
-
+def _build_offline_rows(win, g, r):
+    """离线转换区：输入/输出路径行 + 开始/监听/删除操作行。"""
     # ── 文件：输入 + 输出（两个路径选择器，地位对等）──
     win.offline_input_btn = PathPickerButton(
         win, title="选择输入文件", filter_str=AUDIO_FILTER,
@@ -119,10 +115,13 @@ def build_tools_tab(win):
     win.offline_delete_btn.clicked.connect(win.offline_conversion.delete_output)
     _pin_button_width(win.offline_delete_btn)
 
-    r = add_full_row(
+    return add_full_row(
         g, r,
         pair(win.offline_button, win.offline_preview_btn, win.offline_delete_btn))
 
+
+def _build_merge_rows(win, g, r):
+    """模型融合区：A/B 选择、比例滑条、输出名与开始按钮。"""
     # ── 模型 A / B（融合用；并排在控件列内，等宽）──
     win.merge_a = PathPickerButton(
         win, title="选择模型 A", placeholder="模型 A...",
@@ -162,7 +161,15 @@ def build_tools_tab(win):
     win.btn_merge.setToolTip("按当前比例融合 A 与 B，保存到 assets/models/<名称>.pth")
     win.btn_merge.setStyleSheet(ButtonStyles.primary())
     win.btn_merge.clicked.connect(lambda: _run_merge(win))
-    r = add_row(g, r, row_label("输出"), win.merge_name, win.btn_merge)
+    return add_row(g, r, row_label("输出"), win.merge_name, win.btn_merge)
+
+
+def build_tools_tab(win):
+    """五行控件：文件 / 操作按钮（无标签）/ 模型（融合 A+B）/ 比例 / 输出。"""
+    w = QWidget()
+    g = form_grid(w)
+    r = _build_offline_rows(win, g, 0)
+    r = _build_merge_rows(win, g, r)
 
     # ── 进度与结果都进底部状态行，页内不占行 ──
     # 离线进度要跟实时音高/延迟抢同一处显示，所以工具页不再持有任何提示控件：
