@@ -25,11 +25,11 @@ from rvc.train.cli import (
     REQUIRED_PACKAGES,
     EnvFatal,
 )
+from rvc.train.cli.logger import TrainLogger
+from rvc.train.cli.prompts import human_dur, human_size
 
 # HuBERT 变体目录的三件套（缺任何一件该变体不可用）
 _HUBERT_FILES = ("config.json", "preprocessor_config.json", "pytorch_model.bin")
-from rvc.train.cli.logger import TrainLogger
-from rvc.train.cli.prompts import human_dur, human_size
 
 
 def _system_memory_gb() -> float:
@@ -197,15 +197,18 @@ def _require_ffmpeg(log: TrainLogger, files: list[Path], ffmpeg_exe: str | None 
     )
 
 
+def _missing_hubert_files(variant: str) -> list[str]:
+    """返回变体目录缺少的三件套文件名（空列表 = 完整可用）。"""
+    variant_dir = HUBERT_ROOT / variant
+    return [f for f in _HUBERT_FILES if not (variant_dir / f).exists()]
+
+
 def available_hubert_variants() -> tuple[str, ...]:
     """assets/hubert 下三件套齐全的变体（训练向导只提供这些）。
 
     体检不要求所有变体都在：装哪个用哪个，但一个完整的都没有时无法训练。
     """
-    return tuple(
-        variant for variant in HUBERT_VARIANTS
-        if all((HUBERT_ROOT / variant / f).exists() for f in _HUBERT_FILES)
-    )
+    return tuple(v for v in HUBERT_VARIANTS if not _missing_hubert_files(v))
 
 
 def _probe_assets(log: TrainLogger) -> dict:
@@ -217,15 +220,14 @@ def _probe_assets(log: TrainLogger) -> dict:
         if not cfg.exists():
             fatal.append(f"训练配置缺失: assets/configs/{sr_k}ktrain_config.json（应随代码仓库一起上传）")
 
-    hubert_root = HUBERT_ROOT
     complete = available_hubert_variants()
     for variant in HUBERT_VARIANTS:
-        missing = [f for f in _HUBERT_FILES if not (hubert_root / variant / f).exists()]
+        missing = _missing_hubert_files(variant)
         if missing:
             warns.append(f"HuBERT 变体 {variant} 不完整（缺 {', '.join(missing)}）→ 训练向导不会提供该变体")
             continue
         for f in _HUBERT_FILES:
-            path = hubert_root / variant / f
+            path = HUBERT_ROOT / variant / f
             log.log(f"  HuBERT {variant:<7} {f:<24} {human_size(path.stat().st_size)}")
     if not complete:
         fatal.append(

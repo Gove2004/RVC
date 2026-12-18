@@ -44,6 +44,68 @@ from rvc.train.cli.steps import (
 from rvc.train.cli.wizard import print_summary, run_wizard
 
 
+def _collect_environment(log: TrainLogger):
+    """第 1、2 步：环境检查与预训练模型检查；依赖缺失返回 None。"""
+    log.section("第 1 步 / 环境检查")
+    _probe_platform(log)
+    if _probe_packages(log):
+        return None
+    device, fp16, vram_gb = _probe_gpu(log)
+    ffmpeg_exe = _probe_ffmpeg(log)
+    log.log(f"最终设备    : device={device}  fp16={fp16}")
+    log.section("第 2 步 / 预训练模型检查")
+    _probe_assets(log)
+    return device, fp16, vram_gb, ffmpeg_exe
+
+
+def _run_training_steps(log: TrainLogger, cfg: dict, reason: str) -> None:
+    """按预处理 → 特征 → 训练顺序执行各阶段（STOP 置位后跳过后续阶段）。"""
+    exp_dir = cfg["exp_dir"]
+    _install_signal_handlers(log)
+    exp_dir.mkdir(parents=True, exist_ok=True)
+
+    if reason:
+        log.log(f"需要重新预处理：{reason}")
+        step_preprocess(log, cfg)
+    else:
+        log.log(f"切片与素材一致，跳过预处理（要重建请删 {exp_dir / 'manifest.json'}）")
+
+    if not STOP.requested:
+        hubert = cfg.get("hubert", HUBERT_DEFAULT)
+        if _features_ready(exp_dir, hubert):
+            log.log("F0 与 HuBERT 特征已完整，跳过提取")
+        else:
+            # 特征目录存在但变体不符（或无记录）→ 整目录删除重提。
+            # 不删的话 extract 会跳过已存在文件，新旧特征静默混用。
+            # （_features_ready 为 False 的原因无从区分，故这里再判一次变体）
+            feat_dir = exp_dir / "3_feature768"
+            if feat_dir.is_dir() and not _variant_matches(exp_dir, hubert):
+                import shutil
+
+                shutil.rmtree(feat_dir)
+                log.log(f"3_feature768 由其他特征器提取（或无记录），与本次选择的 {hubert} 不符 → 已删除，将重新提取", "WARN")
+            step_f0(log, cfg)
+            if not STOP.requested:
+                step_feature(log, cfg)
+
+    if not STOP.requested:
+        step_train(log, cfg)
+
+
+def _log_artifacts(log: TrainLogger, cfg: dict, exp_dir) -> None:
+    """打印总耗时、导出模型与日志路径。"""
+    log.section("全部完成")
+    log.log(f"总耗时      : {log.elapsed()}")
+    models = sorted(cfg["model_dir"].glob("*.pth")) if cfg["model_dir"].is_dir() else []
+    if models:
+        log.log(f"导出模型目录: {cfg['model_dir']}")
+        for path in models:
+            log.log(f"  · {path.name}  {human_size(path.stat().st_size)}")
+    log.log(f"checkpoint  : {exp_dir / '4_checkpoints'}")
+    log.log(f"训练日志    : {exp_dir / 'train.log'}")
+    log.log(f"向导日志    : {log.log_file}")
+
+
 def main(argv: list[str] | None = None) -> int:
     """argv: 传给向导的参数（第一个非选项参数视为数据集路径）。
 
@@ -59,29 +121,17 @@ def main(argv: list[str] | None = None) -> int:
     # 之后才置 optimizer._opt_called，于是首个 scheduler.step() 会报一次「先于
     # optimizer.step」。这是动态标定的正常现象，不是用法错误，只在脚本侧静音
     warnings.filterwarnings("ignore", message=r".*lr_scheduler\.step\(\).*")
-
-    argv_dir = ""
-    for arg in args:
-        if not arg.startswith("-"):
-            argv_dir = arg
-            break  # 只取第一个非选项参数（与 docstring 口径一致）
+    argv_dir = next((arg for arg in args if not arg.startswith("-")), "")
 
     log = TrainLogger()
     try:
         log.attach(TRAIN_LOGS_ROOT / LOG_NAME)
         log.section("RVC 训练向导")
 
-        log.section("第 1 步 / 环境检查")
-        _probe_platform(log)
-        if _probe_packages(log):
+        env = _collect_environment(log)
+        if env is None:
             return EXIT_ENV
-        device, fp16, vram_gb = _probe_gpu(log)
-        ffmpeg_exe = _probe_ffmpeg(log)
-        log.log(f"最终设备    : device={device}  fp16={fp16}")
-
-        log.section("第 2 步 / 预训练模型检查")
-        _probe_assets(log)
-
+        device, fp16, vram_gb, ffmpeg_exe = env
         cfg = run_wizard(log, device, fp16, vram_gb, argv_dir, ffmpeg_exe=ffmpeg_exe)
 
         # 预处理指纹核对放在「配置确认」之前：重新预处理会连同 checkpoint 一起清掉，
@@ -100,47 +150,8 @@ def main(argv: list[str] | None = None) -> int:
             log.log("已取消，未开始训练", "WARN")
             return EXIT_OK
 
-        _install_signal_handlers(log)
-        exp_dir.mkdir(parents=True, exist_ok=True)
-
-        if reason:
-            log.log(f"需要重新预处理：{reason}")
-            step_preprocess(log, cfg)
-        else:
-            log.log(f"切片与素材一致，跳过预处理（要重建请删 {exp_dir / 'manifest.json'}）")
-
-        if not STOP.requested:
-            hubert = cfg.get("hubert", HUBERT_DEFAULT)
-            if _features_ready(exp_dir, hubert):
-                log.log("F0 与 HuBERT 特征已完整，跳过提取")
-            else:
-                # 特征目录存在但变体不符（或无记录）→ 整目录删除重提。
-                # 不删的话 extract 会跳过已存在文件，新旧特征静默混用。
-                # （_features_ready 为 False 的原因无从区分，故这里再判一次变体）
-                feat_dir = exp_dir / "3_feature768"
-                if feat_dir.is_dir() and not _variant_matches(exp_dir, hubert):
-                    import shutil
-
-                    shutil.rmtree(feat_dir)
-                    log.log(f"3_feature768 由其他特征器提取（或无记录），与本次选择的 {hubert} 不符 → 已删除，将重新提取", "WARN")
-                step_f0(log, cfg)
-                if not STOP.requested:
-                    step_feature(log, cfg)
-
-        if not STOP.requested:
-            step_train(log, cfg)
-
-        log.section("全部完成")
-        log.log(f"总耗时      : {log.elapsed()}")
-
-        models = sorted(cfg["model_dir"].glob("*.pth")) if cfg["model_dir"].is_dir() else []
-        if models:
-            log.log(f"导出模型目录: {cfg['model_dir']}")
-            for path in models:
-                log.log(f"  · {path.name}  {human_size(path.stat().st_size)}")
-        log.log(f"checkpoint  : {exp_dir / '4_checkpoints'}")
-        log.log(f"训练日志    : {exp_dir / 'train.log'}")
-        log.log(f"向导日志    : {log.log_file}")
+        _run_training_steps(log, cfg, reason)
+        _log_artifacts(log, cfg, exp_dir)
         return EXIT_OK
 
     except Cancelled:

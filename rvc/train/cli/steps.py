@@ -216,40 +216,22 @@ def _make_train_reporter(log: TrainLogger, cfg: dict):
     return on_epoch, on_trainer_log, on_loss, on_batch, state
 
 
-def step_train(log: TrainLogger, cfg: dict):
-    from rvc.train.checkpoint import prune_orphan_checkpoints
-    from rvc.train.preprocess import generate_filelist
-    from rvc.train.trainer import TrainConfig, Trainer
+def _remove_stale_exports(exp_dir: Path, model_dir: Path, log: TrainLogger) -> None:
+    """从头训练时清掉同名旧模型。"""
+    if _detect_ckpt_epoch(exp_dir) != 0:
+        return
+    stale = sorted(model_dir.glob(f"{exp_dir.name}_e*.pth"))
+    if not stale:
+        return
+    for path in stale:
+        path.unlink()
+    log.log(f"本次从头训练，已删除旧的导出模型 {len(stale)} 个（epoch 号会重新计数）", "WARN")
 
-    log.section("步骤 4/4 训练")
-    exp_dir = cfg["exp_dir"]
-    model_dir = cfg["model_dir"]
-    model_dir.mkdir(parents=True, exist_ok=True)
-    # 导出目录经显式参数传入 Trainer（不靠改模块全局）
-    log.log(f"导出模型目录: {model_dir}")
 
-    # 中断可能留下 G/D 单边孤儿文件（污染淘汰逻辑与续训起点），检测前先清理
-    prune_orphan_checkpoints(exp_dir)
+def _build_train_config(cfg: dict, exp_dir: Path):
+    from rvc.train.trainer import TrainConfig
 
-    # 从头训练时清掉同名旧模型
-    if _detect_ckpt_epoch(exp_dir) == 0:
-        stale = sorted(model_dir.glob(f"{exp_dir.name}_e*.pth"))
-        if stale:
-            for path in stale:
-                path.unlink()
-            log.log(f"本次从头训练，已删除旧的导出模型 {len(stale)} 个（epoch 号会重新计数）", "WARN")
-
-    _, count = generate_filelist(str(exp_dir))
-    log.log(f"训练样本数  : {count}")
-    if count == 0:
-        raise RuntimeError(f"没有可训练样本（特征或 F0 缺失），请删除 {exp_dir} 后重跑")
-
-    for name in ("pretrain_g", "pretrain_d"):
-        path = cfg[name]
-        if path and not Path(path).exists():
-            raise RuntimeError(f"预训练模型不存在: {path}")
-
-    train_config = TrainConfig(
+    return TrainConfig(
         exp_dir=str(exp_dir),
         sr=cfg["sr_hz"],
         epochs=cfg["epochs"],
@@ -264,6 +246,34 @@ def step_train(log: TrainLogger, cfg: dict):
         keep_models=cfg["keep_models"],
     )
 
+
+def step_train(log: TrainLogger, cfg: dict):
+    from rvc.train.checkpoint import prune_orphan_checkpoints
+    from rvc.train.preprocess import generate_filelist
+    from rvc.train.trainer import Trainer
+
+    log.section("步骤 4/4 训练")
+    exp_dir = cfg["exp_dir"]
+    model_dir = cfg["model_dir"]
+    model_dir.mkdir(parents=True, exist_ok=True)
+    # 导出目录经显式参数传入 Trainer（不靠改模块全局）
+    log.log(f"导出模型目录: {model_dir}")
+
+    # 中断可能留下 G/D 单边孤儿文件（污染淘汰逻辑与续训起点），检测前先清理
+    prune_orphan_checkpoints(exp_dir)
+    _remove_stale_exports(exp_dir, model_dir, log)
+
+    _, count = generate_filelist(str(exp_dir))
+    log.log(f"训练样本数  : {count}")
+    if count == 0:
+        raise RuntimeError(f"没有可训练样本（特征或 F0 缺失），请删除 {exp_dir} 后重跑")
+
+    for name in ("pretrain_g", "pretrain_d"):
+        path = cfg[name]
+        if path and not Path(path).exists():
+            raise RuntimeError(f"预训练模型不存在: {path}")
+
+    train_config = _build_train_config(cfg, exp_dir)
     on_epoch, on_trainer_log, on_loss, on_batch, state = _make_train_reporter(log, cfg)
 
     trainer = Trainer(train_config, on_epoch, on_trainer_log, on_loss, on_batch,

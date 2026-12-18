@@ -19,6 +19,7 @@ from unittest import mock
 from rvc.core.config import HUBERT_DEFAULT
 from rvc.train.cli import DEFAULTS
 from rvc.train.cli import defaults as defaults_mod
+from rvc.train.cli import wizard as wizard_mod
 from rvc.train.cli.defaults import PERSISTED_KEYS, _sanitize, load_defaults, save_defaults
 
 
@@ -145,6 +146,103 @@ class TestRoundtrip(unittest.TestCase):
             save_defaults({"exp_name": "a", "sr": "40k"})
             leftovers = list(store.path.parent.glob("*.tmp"))
             self.assertEqual(leftovers, [])
+
+
+class TestWizardFlow(unittest.TestCase):
+    """训练向导拆分后的流程契约：变体回退、续训轮次默认值、cfg 组装。"""
+
+    def test_resolve_hubert_keeps_saved_when_available(self):
+        log = mock.Mock()
+        with mock.patch.object(
+                wizard_mod, "available_hubert_variants",
+                return_value=("contentvec", "chinese")):
+            options, default = wizard_mod._resolve_hubert_options(
+                log, {"hubert": "chinese"})
+        self.assertEqual(options, ("contentvec", "chinese"))
+        self.assertEqual(default, "chinese")
+        log.log.assert_not_called()
+
+    def test_resolve_hubert_falls_back_when_saved_unavailable(self):
+        log = mock.Mock()
+        with mock.patch.object(
+                wizard_mod, "available_hubert_variants",
+                return_value=("chinese", "contentvec")):
+            options, default = wizard_mod._resolve_hubert_options(
+                log, {"hubert": "ktum"})
+        self.assertEqual(options, ("chinese", "contentvec"))
+        self.assertEqual(default, "chinese")
+        self.assertEqual(log.log.call_args.args[1], "WARN")
+
+    def test_ask_epochs_resume_default_and_check(self):
+        log = mock.Mock()
+        seen = {}
+
+        def fake_ask(label, default, cast=None, check=None, **kwargs):
+            seen["default"] = default
+            seen["check"] = check
+            return cast(default) if cast else default
+
+        with mock.patch.object(wizard_mod, "ask", side_effect=fake_ask):
+            epochs = wizard_mod._ask_epochs(log, {"epochs": 10}, ckpt_epoch=20)
+        self.assertEqual(epochs, 40)
+        self.assertEqual(seen["default"], "40")
+        self.assertFalse(seen["check"](20)[0])
+        self.assertTrue(seen["check"](21)[0])
+        self.assertFalse(seen["check"](0)[0])
+
+    def test_run_wizard_wires_cfg_and_saves_defaults(self):
+        with _TempStore():
+            defaults = load_defaults()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exp_dir = root / "out" / "exp1"
+            model_dir = root / "models"
+            logs = []
+
+            def fake_ask(label, default, cast=None, check=None, **kwargs):
+                answers = {
+                    "实验名": "exp1",
+                    "batch size": "4",
+                    "学习率": "0.0001",
+                    "每多少轮保存一次": "50",
+                    "保留最近几组 checkpoint": "2",
+                }
+                value = answers[label]
+                return cast(value) if cast else value
+
+            log = mock.Mock()
+            log.log.side_effect = lambda msg, *a, **kw: logs.append(msg)
+            with mock.patch.object(wizard_mod, "load_defaults", return_value=defaults), \
+                    mock.patch.object(wizard_mod, "_resolve_hubert_options",
+                                      return_value=(("contentvec",), "contentvec")), \
+                    mock.patch.object(wizard_mod, "_ask_dataset", return_value=root / "data"), \
+                    mock.patch.object(wizard_mod, "_ask_output_root", return_value=root / "out"), \
+                    mock.patch.object(wizard_mod, "_ask_sr", return_value=("40k", 40000)), \
+                    mock.patch.object(wizard_mod, "_ask_hubert", return_value="contentvec"), \
+                    mock.patch.object(wizard_mod, "_ask_epochs", return_value=200), \
+                    mock.patch.object(wizard_mod, "output_dirs",
+                                      return_value=(exp_dir, model_dir)), \
+                    mock.patch.object(wizard_mod, "_detect_ckpt_epoch", return_value=0), \
+                    mock.patch.object(wizard_mod, "ask", side_effect=fake_ask), \
+                    mock.patch.object(wizard_mod, "ask_yes", return_value=False), \
+                    mock.patch.object(wizard_mod, "save_defaults") as save:
+                cfg = wizard_mod.run_wizard(log, "cuda:0", True, 8.0, "")
+
+            save.assert_called_once_with(cfg)
+            self.assertEqual(cfg["device"], "cuda:0")
+            self.assertEqual(cfg["exp_dir"], exp_dir)
+            self.assertEqual(cfg["model_dir"], model_dir)
+            self.assertEqual(cfg["sr"], "40k")
+            self.assertEqual(cfg["sr_hz"], 40000)
+            self.assertEqual(cfg["epochs"], 200)
+            self.assertEqual(cfg["batch_size"], 4)
+            self.assertAlmostEqual(cfg["lr"], 1e-4)
+            self.assertEqual(cfg["save_every"], 50)
+            self.assertEqual(cfg["keep_ckpts"], 2)
+            self.assertFalse(cfg["use_pretrained"])
+            self.assertEqual(cfg["pretrain_g"], "")
+            self.assertEqual(cfg["pretrain_d"], "")
+            self.assertTrue(any("随机权重" in msg for msg in logs))
 
 
 if __name__ == "__main__":

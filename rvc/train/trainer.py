@@ -164,12 +164,22 @@ class Trainer:
             self.log_callback(message)
 
     def setup(self):
+        self._configure_seeds()
+        self._build_models()
+        self._resume_or_load_pretrained()
+        self.scheduler_g = self._make_scheduler(self.optim_g)
+        self.scheduler_d = self._make_scheduler(self.optim_d)
+        self._build_dataloader()
+
+    def _configure_seeds(self):
         seed = self.train_cfg["seed"]
         torch.manual_seed(seed)
         random.seed(seed)
         np.random.seed(seed)
         # BucketSampler 让输入尺寸集中在少数几种 shape 上，benchmark 选核收益稳定
         torch.backends.cudnn.benchmark = True
+
+    def _build_models(self):
         spec_channels = self.mel_config["filter_length"] // 2 + 1
         # 训练走 AMP autocast，权重保持 fp32（torch.amp 的推荐用法）；合成器
         # 构造函数只收架构参数，精度由外部 .half() 决定。
@@ -193,6 +203,7 @@ class Trainer:
             self.log(f"AMP 初始损失倍率: {init_scale}"
                      f"（溢出时自动折半；可用 RVC_TRAIN_INIT_SCALE 覆盖）")
 
+    def _resume_or_load_pretrained(self):
         ckpt_dir = str(self._checkpoint_dir())
         latest_g = latest_checkpoint_path(ckpt_dir, "G")
         latest_d = latest_checkpoint_path(ckpt_dir, "D")
@@ -209,9 +220,7 @@ class Trainer:
             if self.cfg.pretrain_d:
                 self._load_pretrained(self.net_d, self.cfg.pretrain_d, "D")
 
-        self.scheduler_g = self._make_scheduler(self.optim_g)
-        self.scheduler_d = self._make_scheduler(self.optim_d)
-
+    def _build_dataloader(self):
         filelist = str(Path(self.cfg.exp_dir) / "filelist.txt")
         loader_options = training_dataloader_options(self.cfg.device)
         dataset = TextAudioLoaderMultiNSFsid(
@@ -286,6 +295,25 @@ class Trainer:
         # 最终模型路径（已在 _save 中导出）
         return str(self.export_dir / f"{Path(self.cfg.exp_dir).name}_e{last_epoch}.pth")
 
+    def _move_batch_to_device(self, batch):
+        """搬到训练设备；TrainBatch 字段顺序即拷贝顺序（H2D 顺序冻结），勿调换。"""
+        device = self.cfg.device
+        phone = batch.phone.to(device, non_blocking=True)
+        phone_lengths = batch.phone_lengths.to(device, non_blocking=True)
+        pitch = batch.pitch.to(device, non_blocking=True)
+        pitchf = batch.pitchf.to(device, non_blocking=True)
+        spec = batch.spec.to(device, non_blocking=True)
+        spec_lengths = batch.spec_lengths.to(device, non_blocking=True)
+        wave = batch.wav.to(device, non_blocking=True).unsqueeze(1)
+        sid = batch.sid.to(device, non_blocking=True)
+        return phone, phone_lengths, pitch, pitchf, spec, spec_lengths, wave, sid
+
+    def _emit_loss(self, epoch: int, batch_idx: int, losses: dict) -> None:
+        """上报单 batch loss；每 batch 都上报（消费方自行汇总/节流）——小数据集
+        一个 epoch 可能只有几个 batch，任何门槛都会让整个 epoch 看不到 loss。"""
+        if self.loss_callback:
+            self.loss_callback({"epoch": epoch, "batch": batch_idx, **losses})
+
     def _train_epoch(self, epoch: int) -> tuple[float, float, float, float, float]:
         """训练一个 epoch，返回 (平均 G, Mel, KL, FM, D loss)"""
         self.synthesizer.train()
@@ -296,16 +324,8 @@ class Trainer:
         for batch_idx, batch in enumerate(self.loader, 1):
             if self.stop_requested:
                 break
-            # TrainBatch 字段顺序即拷贝顺序（H2D 顺序冻结），勿调换
-            phone = batch.phone.to(self.cfg.device, non_blocking=True)
-            phone_lengths = batch.phone_lengths.to(self.cfg.device, non_blocking=True)
-            pitch = batch.pitch.to(self.cfg.device, non_blocking=True)
-            pitchf = batch.pitchf.to(self.cfg.device, non_blocking=True)
-            spec = batch.spec.to(self.cfg.device, non_blocking=True)
-            spec_lengths = batch.spec_lengths.to(self.cfg.device, non_blocking=True)
-            wave = batch.wav.to(self.cfg.device, non_blocking=True)
-            sid = batch.sid.to(self.cfg.device, non_blocking=True)
-            wave = wave.unsqueeze(1)
+            phone, phone_lengths, pitch, pitchf, spec, spec_lengths, wave, sid = \
+                self._move_batch_to_device(batch)
             with torch.amp.autocast("cuda", enabled=self.cfg.fp16_run):
                 y_hat, ids_slice, _, y_mask, (z, z_p, m_p, logs_p, m_q, logs_q) = self.synthesizer(phone, phone_lengths, pitch, pitchf, spec, spec_lengths, sid)
                 mel = spec_to_mel_torch(spec, self.mel_config["filter_length"], self.mel_config["n_mel_channels"], self.cfg.sr, self.mel_config["mel_fmin"], self.mel_config["mel_fmax"])
@@ -352,23 +372,18 @@ class Trainer:
             loss_kl_v = loss_kl.item()
             loss_fm_v = loss_fm.item()
 
-            if self.loss_callback:
-                # 每 batch 都上报（消费方自行汇总/节流）——小数据集一个 epoch 可能
-                # 只有几个 batch，任何门槛都会让整个 epoch 看不到 loss
-                self.loss_callback({
-                    "epoch": epoch,
-                    "batch": batch_idx,
-                    "loss_d": loss_d_v,
-                    # G = 纯对抗分量，与上游 train.py loss_gen 口径一致（可逐字段对表）；
-                    # loss_total（对抗+FM+Mel+KL 的 backward 总目标）由四个已取回的
-                    # 分量相加——它只是诊断量，再单独 .item() 一次等于白付一次同步，
-                    # 而两者差异在显示精度之外。
-                    "loss_g": loss_g_v,
-                    "loss_total": loss_g_v + loss_fm_v + loss_mel_v + loss_kl_v,
-                    "loss_mel": loss_mel_v,
-                    "loss_kl": loss_kl_v,
-                    "loss_fm": loss_fm_v,
-                })
+            self._emit_loss(epoch, batch_idx, {
+                "loss_d": loss_d_v,
+                # G = 纯对抗分量，与上游 train.py loss_gen 口径一致（可逐字段对表）；
+                # loss_total（对抗+FM+Mel+KL 的 backward 总目标）由四个已取回的
+                # 分量相加——它只是诊断量，再单独 .item() 一次等于白付一次同步，
+                # 而两者差异在显示精度之外。
+                "loss_g": loss_g_v,
+                "loss_total": loss_g_v + loss_fm_v + loss_mel_v + loss_kl_v,
+                "loss_mel": loss_mel_v,
+                "loss_kl": loss_kl_v,
+                "loss_fm": loss_fm_v,
+            })
 
             if self.batch_callback:
                 self.batch_callback(epoch, batch_idx, total_batches)

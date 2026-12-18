@@ -9,25 +9,18 @@ batch size、学习率、训练轮次、保存间隔、保留 checkpoint 组数�
 """
 from pathlib import Path
 
-from rvc.runtime.paths import PRETRAINED_ROOT, TRAIN_CLI_DEFAULTS_FILE
-
-from rvc.train.cli import (
-    AUDIO_EXTS,
-    BAR,
-    DEFAULTS,
-    output_dirs,
-)
+from rvc.core.config import HUBERT_DEFAULT
+from rvc.runtime.paths import PRETRAINED_ROOT, TRAIN_CLI_DEFAULTS_FILE, parse_sr
+from rvc.train.cli import AUDIO_EXTS, BAR, DEFAULTS, output_dirs
 from rvc.train.cli.defaults import load_defaults, save_defaults
 from rvc.train.cli.envcheck import (
-    available_hubert_variants,
-    probe_dataset,
     _probe_disk,
     _require_ffmpeg,
     _scan_audio,
     _suggest_batch,
+    available_hubert_variants,
+    probe_dataset,
 )
-from rvc.core.config import HUBERT_DEFAULT
-from rvc.runtime.paths import parse_sr
 from rvc.train.cli.logger import TrainLogger
 from rvc.train.cli.prompts import _as_float, _as_int, _as_sr, ask, ask_yes
 
@@ -50,30 +43,21 @@ def _detect_ckpt_epoch(exp_dir: Path) -> int:
     return min(recorded_epoch(g), recorded_epoch(d))
 
 
-def run_wizard(log: TrainLogger, device: str, fp16: bool, vram_gb: float, argv_dir: str,
-               ffmpeg_exe: str | None = None) -> dict:
-    """交互收集训练参数。
-
-    argv_dir: 命令行给出的数据集路径（第一个非选项参数），作为数据集提问的默认值。
-    ffmpeg_exe: 环境体检阶段定位的 ffmpeg 路径，随 cfg 下发给后续所有解码调用；
-    None 表示未定位到（仅 wav/flac/ogg 素材可继续）。
-
-    各提问项的默认值来自上次运行的存档（`rvc.train.cli.defaults`），
-    问完后本次答案会被存回去，作为下次的默认值。
-    """
-    cfg = {"device": device, "fp16": fp16, "ffmpeg": ffmpeg_exe}
-    defaults = load_defaults()
+def _resolve_hubert_options(log: TrainLogger, defaults: dict) -> tuple[tuple[str, ...], str]:
+    """返回 (可选变体, 默认变体)；上次选的变体权重不完整时回退到首个可用项。"""
     # 只提供权重齐全的变体：体检已保证至少一个完整（缺的变体选不进去也用不了）
-    hubert_options = available_hubert_variants() or (HUBERT_DEFAULT,)
-    if defaults["hubert"] in hubert_options:
-        hubert_default = defaults["hubert"]
-    else:
-        hubert_default = hubert_options[0]
-        log.log(f"上次的特征器 {defaults['hubert']} 权重不完整，本次默认改用 {hubert_default}", "WARN")
+    options = available_hubert_variants() or (HUBERT_DEFAULT,)
+    saved = defaults["hubert"]
+    if saved in options:
+        return options, saved
+    fallback = options[0]
+    log.log(f"上次的特征器 {saved} 权重不完整，本次默认改用 {fallback}", "WARN")
+    return options, fallback
 
-    log.section("第 3 步 / 训练参数（直接回车 = 使用默认值，默认值 = 上次的答案）")
 
-    # 1) 数据集路径（命令行参数 > 上次的路径 > 必填）
+def _ask_dataset(log: TrainLogger, defaults: dict, argv_dir: str,
+                 ffmpeg_exe: str | None) -> Path:
+    """问数据集路径，并完成扫描、时长统计与 ffmpeg 可用性检查。"""
     def _dir_ok(text):
         path = Path(text).expanduser()
         if not path.is_dir():
@@ -87,8 +71,11 @@ def run_wizard(log: TrainLogger, device: str, fp16: bool, vram_gb: float, argv_d
     files = _scan_audio(input_dir)
     probe_dataset(log, input_dir, files, ffmpeg_path=ffmpeg_exe)
     _require_ffmpeg(log, files, ffmpeg_exe=ffmpeg_exe)
+    return input_dir
 
-    # 2) 产物根目录（实验目录与导出模型目录都在其下；默认按平台自适应）
+
+def _ask_output_root(log: TrainLogger, defaults: dict) -> Path:
+    """问产物根目录并检查磁盘余量（实验目录与导出模型目录都在其下）。"""
     root_default = Path(defaults["output_root"])
 
     def _root_ok(text):
@@ -100,6 +87,72 @@ def run_wizard(log: TrainLogger, device: str, fp16: bool, vram_gb: float, argv_d
     output_root = Path(ask("产物根目录", str(root_default), check=_root_ok,
                            note="切片/特征/checkpoint/导出模型都在其下")).expanduser()
     _probe_disk(log, output_root)
+    return output_root
+
+
+def _ask_sr(log: TrainLogger, defaults: dict) -> tuple[str, int]:
+    """问采样率，返回 (选项文本, Hz)。"""
+    def _sr_ok(value):
+        if value not in SR_OPTIONS:
+            return False, "只能填 40k 或 48k"
+        return True, ""
+
+    sr = ask("采样率", defaults["sr"], cast=_as_sr, check=_sr_ok, options=SR_OPTIONS,
+             note="40k 更省显存、更快；48k 高频细节更多")
+    sr_hz = parse_sr(sr)
+    if sr == "40k":
+        log.log("40k：显存占用更小、训练更快，高频细节略少于 48k", "WARN")
+    return sr, sr_hz
+
+
+def _ask_hubert(options: tuple[str, ...], default: str) -> str:
+    """问 HuBERT 特征器（训练/推理必须一致，不一致 → 音色发闷、咬字怪异）。"""
+    def _hubert_ok(value):
+        if value not in options:
+            return False, "只能填 " + " / ".join(options)
+        return True, ""
+
+    return ask("HuBERT 特征器", default, check=_hubert_ok, options=options,
+               note="contentvec = 官方 v2 预训练用的 ContentVec 特征器（默认，权重与旧 base 相同）；"
+                    "chinese = 腾讯 chinese-hubert-base；"
+                    "ktum = KtUltraMorph 自训练版（KTUM 系模型必须选它）")
+
+
+def _ask_epochs(log: TrainLogger, defaults: dict, ckpt_epoch: int) -> int:
+    """问总轮次；续训时目标终点必须大于已训到的 epoch。"""
+    def _epochs_ok(value):
+        if value < 1:
+            return False, "至少 1 轮"
+        if ckpt_epoch and value <= ckpt_epoch:
+            return False, f"已训到 epoch {ckpt_epoch}，总轮次必须大于它（填的是目标终点，不是新增轮数）"
+        return True, ""
+
+    # 存档值若已不满足（上次正好训到该轮），默认取 2 倍已训轮次，否则管道喂 stdin
+    # 的非交互输入会卡在反复重问上
+    default = ckpt_epoch * 2 if ckpt_epoch >= defaults["epochs"] else defaults["epochs"]
+    return ask("训练轮次", str(default), cast=_as_int, check=_epochs_ok,
+               note="填目标终点；已训到的轮次会自动续训")
+
+
+def run_wizard(log: TrainLogger, device: str, fp16: bool, vram_gb: float, argv_dir: str,
+               ffmpeg_exe: str | None = None) -> dict:
+    """交互收集训练参数。
+
+    argv_dir: 命令行给出的数据集路径（第一个非选项参数），作为数据集提问的默认值。
+    ffmpeg_exe: 环境体检阶段定位的 ffmpeg 路径，随 cfg 下发给后续所有解码调用；
+    None 表示未定位到（仅 wav/flac/ogg 素材可继续）。
+
+    各提问项的默认值来自上次运行的存档（`rvc.train.cli.defaults`），
+    问完后本次答案会被存回去，作为下次的默认值。
+    """
+    cfg = {"device": device, "fp16": fp16, "ffmpeg": ffmpeg_exe}
+    defaults = load_defaults()
+    hubert_options, hubert_default = _resolve_hubert_options(log, defaults)
+    log.section("第 3 步 / 训练参数（直接回车 = 使用默认值，默认值 = 上次的答案）")
+
+    # 1) 数据集路径（命令行参数 > 上次的路径 > 必填）；2) 产物根目录
+    input_dir = _ask_dataset(log, defaults, argv_dir, ffmpeg_exe)
+    output_root = _ask_output_root(log, defaults)
 
     # 3) 实验名（决定产物落点，先拿到才好把日志搬过去）
     exp_name = ask("实验名", defaults["exp_name"])
@@ -120,29 +173,9 @@ def run_wizard(log: TrainLogger, device: str, fp16: bool, vram_gb: float, argv_d
     elif exp_existed:
         log.log("实验目录已存在但无 checkpoint，将复用其中已有的切片/特征")
 
-    # 4) 采样率
-    def _sr_ok(value):
-        if value not in SR_OPTIONS:
-            return False, "只能填 40k 或 48k"
-        return True, ""
-
-    sr = ask("采样率", defaults["sr"], cast=_as_sr, check=_sr_ok, options=SR_OPTIONS,
-             note="40k 更省显存、更快；48k 高频细节更多")
-    sr_hz = parse_sr(sr)
-    if sr == "40k":
-        log.log("40k：显存占用更小、训练更快，高频细节略少于 48k", "WARN")
-
-    # 5) HuBERT 特征器（训练/推理必须一致，权重在 assets/hubert/{contentvec,chinese,ktum}；
-    #    不一致 → 音色发闷、咬字怪异）
-    def _hubert_ok(value):
-        if value not in hubert_options:
-            return False, "只能填 " + " / ".join(hubert_options)
-        return True, ""
-
-    hubert = ask("HuBERT 特征器", hubert_default, check=_hubert_ok, options=hubert_options,
-                 note="contentvec = 官方 v2 预训练用的 ContentVec 特征器（默认，权重与旧 base 相同）；"
-                      "chinese = 腾讯 chinese-hubert-base；"
-                      "ktum = KtUltraMorph 自训练版（KTUM 系模型必须选它）")
+    # 4) 采样率；5) HuBERT 特征器
+    sr, sr_hz = _ask_sr(log, defaults)
+    hubert = _ask_hubert(hubert_options, hubert_default)
     if hubert != HUBERT_DEFAULT:
         log.log(f"{hubert} 特征器：推理时模型卡牌上的「特征器」必须同样选 {hubert}", "WARN")
 
@@ -166,25 +199,10 @@ def run_wizard(log: TrainLogger, device: str, fp16: bool, vram_gb: float, argv_d
     elif lr < 1e-5:
         log.log("学习率偏小，100 轮大概率训不出东西", "WARN")
 
-    # 8) 总轮次
-    def _epochs_ok(value):
-        if value < 1:
-            return False, "至少 1 轮"
-        if ckpt_epoch and value <= ckpt_epoch:
-            return False, f"已训到 epoch {ckpt_epoch}，总轮次必须大于它（填的是目标终点，不是新增轮数）"
-        return True, ""
-
-    # 续训时「总轮次」必须大于已训到的 epoch：存档值若已不满足（上次正好训到该轮），
-    # 默认值取 2 倍已训轮次，否则非交互输入（管道喂 stdin）会卡在反复重问上
-    epochs_default = ckpt_epoch * 2 if ckpt_epoch >= defaults["epochs"] else defaults["epochs"]
-    epochs = ask("训练轮次", str(epochs_default), cast=_as_int, check=_epochs_ok,
-                 note="填目标终点；已训到的轮次会自动续训")
-
-    # 9) 保存间隔
+    # 8) 总轮次；9) 保存间隔；10) 保留 checkpoint 组数
+    epochs = _ask_epochs(log, defaults, ckpt_epoch)
     save_every = ask("每多少轮保存一次", str(defaults["save_every"]), cast=_as_int,
                      check=lambda v: (v >= 1, "至少 1"))
-
-    # 10) 保留 checkpoint 组数
     keep_ckpts = ask("保留最近几组 checkpoint", str(defaults["keep_ckpts"]), cast=_as_int,
                      check=lambda v: (v >= 1, "至少 1"),
                      note="每组含优化器状态，是体积最大的产物")
@@ -198,7 +216,6 @@ def run_wizard(log: TrainLogger, device: str, fp16: bool, vram_gb: float, argv_d
     sr_k = sr_hz // 1000
     pretrain_g = PRETRAINED_ROOT / f"f0G{sr_k}k.pth"
     pretrain_d = PRETRAINED_ROOT / f"f0D{sr_k}k.pth"
-
     cfg.update(
         input_dir=str(input_dir),
         output_root=str(output_root),
@@ -225,7 +242,6 @@ def run_wizard(log: TrainLogger, device: str, fp16: bool, vram_gb: float, argv_d
     save_defaults(cfg)
     log.log(f"本次参数已存为下次默认值: {TRAIN_CLI_DEFAULTS_FILE}")
     log.log("  （想要恢复内置默认值，删掉该文件即可）")
-
     return cfg
 
 
