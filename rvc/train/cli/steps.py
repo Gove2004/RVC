@@ -128,15 +128,9 @@ def _variant_matches(exp_dir: Path, hubert: str) -> bool:
     """3_feature768/.variant 是否记录了指定特征器变体（缺失或不同 → False）。
 
     切换特征器变体后不会静默复用旧特征（变体同为 768 维，训练零报错但音色发闷）。
-    旧实验记录的 "base" 与 contentvec 权重逐张量相同，视为同一特征器，避免续训时
-    被误判为变体不匹配而删掉已提取特征。
     """
-    legacy = {"base": "contentvec"}
     variant_file = exp_dir / "3_feature768" / ".variant"
-    if not variant_file.exists():
-        return False
-    recorded = variant_file.read_text(encoding="utf-8").strip()
-    return legacy.get(recorded, recorded) == legacy.get(hubert, hubert)
+    return variant_file.exists() and variant_file.read_text(encoding="utf-8").strip() == hubert
 
 
 def _features_ready(exp_dir: Path, hubert: str | None = None) -> bool:

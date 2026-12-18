@@ -16,9 +16,7 @@
   锁在 `tests/test_atomic.py`。
 - 特征器变体接线闭合：`step_feature` 写 `3_feature768/.variant` 标记，特征目录变体
   不匹配时**整目录重提并 WARN**，不会静默混用旧特征。变体必须与模型训练时一致，
-  配错**不报错只是变差**（三变体同为 768 维）。旧实验的 `3_feature768/.variant` 里记录
-  的 `base` 与 `contentvec` 权重逐张量相同，`_variant_matches` 将两者视为同一特征器，
-  续训不会因此清空已提取特征。
+  配错**不报错只是变差**（三变体同为 768 维）。
 - checkpoint 目录名是 `4_checkpoints`，取路径一律 `checkpoints_dir()`，别手拼字符串。
 - 音频扫描扩展名单源 `rvc/core/constants.py:AUDIO_EXTS`；项目不依赖
   libsndfile/soundfile，所有素材（含 wav）统一 ffmpeg 解码，体检因此无条件要求
