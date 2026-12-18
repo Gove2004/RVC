@@ -32,7 +32,7 @@ class InferencePipeline:
     """实时语音转换管线 — stage_features / stage_f0 / stage_synthesis。
 
     用法:
-        pipeline = InferencePipeline(device_config, pth_path, hubert="base")
+        pipeline = InferencePipeline(device_config, pth_path, hubert="contentvec")
         pipeline.load()
         feats = pipeline.extract_features(config)
         pitch, pitchf, feats = pipeline.postprocess_features(feats)

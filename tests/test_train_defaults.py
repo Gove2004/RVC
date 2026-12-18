@@ -55,11 +55,11 @@ class TestLoadDefaults(unittest.TestCase):
         self.assertIsNone(d["batch_size"])  # None = 按显存现算
 
     def test_default_variant_is_hubert_default(self):
-        """存档里没有 hubert 时必须落到 HUBERT_DEFAULT（base），不是写死字面量。"""
+        """存档里没有 hubert 时必须落到 HUBERT_DEFAULT（contentvec），不是写死字面量。"""
         with _TempStore():
             d = load_defaults()
         self.assertEqual(d["hubert"], HUBERT_DEFAULT)
-        self.assertEqual(HUBERT_DEFAULT, "base")
+        self.assertEqual(HUBERT_DEFAULT, "contentvec")
 
     def test_corrupt_file_falls_back_and_backs_up(self):
         with _TempStore() as store:
@@ -92,7 +92,7 @@ class TestSanitize(unittest.TestCase):
     def test_unknown_hubert_rejected(self):
         self.assertNotIn("hubert", _sanitize({"hubert": "japanese"}))
         self.assertNotIn("hubert", _sanitize({"hubert": ""}))
-        self.assertEqual(_sanitize({"hubert": "base"})["hubert"], "base")
+        self.assertEqual(_sanitize({"hubert": "contentvec"})["hubert"], "contentvec")
         self.assertEqual(_sanitize({"hubert": "chinese"})["hubert"], "chinese")
 
     def test_unknown_sr_rejected(self):
@@ -127,7 +127,7 @@ class TestRoundtrip(unittest.TestCase):
     def test_save_then_load(self):
         cfg = {
             "input_dir": "", "output_root": "/tmp", "exp_name": "rt", "sr": "40k",
-            "hubert": "base", "batch_size": 8, "lr": 2e-4, "epochs": 12,
+            "hubert": "contentvec", "batch_size": 8, "lr": 2e-4, "epochs": 12,
             "save_every": 2, "keep_ckpts": 3, "use_pretrained": False,
             "per": 3.0,  # 非持久化键，应被 save_defaults 丢弃
         }

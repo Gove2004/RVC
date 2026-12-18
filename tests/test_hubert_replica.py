@@ -5,7 +5,7 @@
   1. 输出帧数与 hubert_frame_count 的卷积折算完全一致（差一帧会让预生成 z 噪声场
      形状对不上 m_p，被形状校验静默拒绝）；
   2. eval 下前向确定（无 dropout/spec_augment/layerdrop 训练态分支）；
-  3. weight_norm 新旧键名都能直装（base/ktum 用 original0/1，chinese 用 weight_g/v）。
+  3. weight_norm 新旧键名都能直装（contentvec/ktum 用 original0/1，chinese 用 weight_g/v）。
 全部用极小 config 在 CPU/fp32 上跑，不依赖真实权重与 GPU。
 """
 import json

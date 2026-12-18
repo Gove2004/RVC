@@ -13,14 +13,17 @@
 
 ## 权重布局与存盘精度
 
-- HuBERT 三变体权重：`assets/hubert/{base,chinese,ktum}/`。`available_hubert_variants()`
-  返回 `('base','chinese','ktum')`。变体白名单单源 `rvc.core.config.HUBERT_VARIANTS`。
+- HuBERT 三变体权重：`assets/hubert/{contentvec,chinese,ktum}/`。`available_hubert_variants()`
+  返回 `('contentvec','chinese','ktum')`。变体白名单单源 `rvc.core.config.HUBERT_VARIANTS`，
+  缺省变体 `HUBERT_DEFAULT = "contentvec"`。`contentvec` 由 `lengyue233/content-vec-best`
+  转成项目 fp16 存盘格式，与旧的 `base` 权重逐张量相同；旧 `base` 目录与默认名已移除。
 - **v2 特征取 `last_hidden_state`（第 12 层）**（`rvc/pipeline/features.py`），
   `final_proj` 不参与 v2 路径（上游 v1 用第 9 层 + final_proj）；层选择是上游设计。
 - 合成器模型：`assets/models/` 根目录放常用导出（`songyue40k.pth` 等），
   `assets/models/{songyue,ktum,mix}/` 按来源分组。**现役用哪个以
   `assets/configs/save_state.json` 为准，文档不存值。**
-- **HuBERT 权重三变体都是 fp16 存盘**。推理侧没有精度开关（`is_half` 已删除），
+- **HuBERT 权重三变体都是 fp16 存盘**（原 `base` 与 `contentvec` 权重逐张量相同，
+  已只保留 `contentvec`）。推理侧没有精度开关（`is_half` 已删除），
   模型加载后一律 `.half()`，所以 **fp32 存盘只是假的精度**：加载瞬间降下来，
   白占一倍磁盘和 `torch.load` 期间宿主内存。`chinese` 的 fp16 权重经张量级与
   端到端特征级两道逐位相等复核（与原 fp32 存盘等价）。

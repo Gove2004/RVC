@@ -392,8 +392,8 @@ class TestHubertCacheEviction(unittest.TestCase):
                 mock.patch.object(extract_feature, "load_hubert",
                                   side_effect=lambda device, variant, is_half: SimpleNamespace(variant=variant)), \
                 mock.patch.object(extract_feature, "purge_cuda_graphs") as purge:
-            first = extract_feature.HuBERTExtractor(hubert="base")
-            self.assertIs(cache.get(("cuda:0", True, "base")), first.model)
+            first = extract_feature.HuBERTExtractor(hubert="contentvec")
+            self.assertIs(cache.get(("cuda:0", True, "contentvec")), first.model)
             purge.assert_not_called()
 
             extract_feature.HuBERTExtractor(hubert="chinese")
@@ -407,8 +407,8 @@ class TestHubertCacheEviction(unittest.TestCase):
         with mock.patch.object(extract_feature, "_hubert_cache", cache), \
                 mock.patch.object(extract_feature, "load_hubert",
                                   side_effect=lambda device, variant, is_half: SimpleNamespace(variant=variant)) as load:
-            first = extract_feature.HuBERTExtractor(hubert="base")
-            second = extract_feature.HuBERTExtractor(hubert="base")
+            first = extract_feature.HuBERTExtractor(hubert="contentvec")
+            second = extract_feature.HuBERTExtractor(hubert="contentvec")
         self.assertIs(first.model, second.model, "同配置必须复用，别重复加载 ~1GB 权重")
         self.assertEqual(load.call_count, 1)
 
@@ -431,7 +431,7 @@ class TestHubertCacheClearReleases(unittest.TestCase):
                                   side_effect=lambda device, variant, is_half: SimpleNamespace(variant=variant)), \
                 mock.patch.object(extract_feature, "purge_cuda_graphs") as purge, \
                 mock.patch("torch.cuda.empty_cache"):
-            base = extract_feature.HuBERTExtractor(hubert="base").model
+            contentvec = extract_feature.HuBERTExtractor(hubert="contentvec").model
             chinese = extract_feature.HuBERTExtractor(hubert="chinese").model
             purge.reset_mock()
 
@@ -439,7 +439,7 @@ class TestHubertCacheClearReleases(unittest.TestCase):
 
         self.assertEqual(purge.call_count, 2, "缓存里每个模型都要回收")
         purged = {id(c.args[0]) for c in purge.call_args_list}
-        self.assertEqual(purged, {id(base), id(chinese)})
+        self.assertEqual(purged, {id(contentvec), id(chinese)})
         self.assertEqual(cache.values(), [], "回收之后才允许清空")
 
     def test_clear_on_empty_cache_is_noop(self):

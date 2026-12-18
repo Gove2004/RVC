@@ -41,7 +41,7 @@ python -m venv .venv
 训练所需预训练权重（放 `assets/` 对应目录）：
 
 - `assets/rmvpe/rmvpe.pt` — RMVPE F0 提取器
-- `assets/hubert/{base,chinese,ktum}/` — HuBERT 特征器（装哪个用哪个；体检要求至少一个变体完整）
+- `assets/hubert/{contentvec,chinese,ktum}/` — HuBERT 特征器（装哪个用哪个；体检要求至少一个变体完整）
 - `assets/pretrained/f0G48k.pth` / `f0D48k.pth` — 预训练底模（可选，加速收敛）
 
 权重位置、存盘精度与本地未跟踪资源见 [docs/assets.md](docs/assets.md)。

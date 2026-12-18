@@ -132,7 +132,7 @@ def run_wizard(log: TrainLogger, device: str, fp16: bool, vram_gb: float, argv_d
     if sr == "40k":
         log.log("40k：显存占用更小、训练更快，高频细节略少于 48k", "WARN")
 
-    # 5) HuBERT 特征器（训练/推理必须一致，权重在 assets/hubert/{base,chinese,ktum}；
+    # 5) HuBERT 特征器（训练/推理必须一致，权重在 assets/hubert/{contentvec,chinese,ktum}；
     #    不一致 → 音色发闷、咬字怪异）
     def _hubert_ok(value):
         if value not in hubert_options:
@@ -140,7 +140,7 @@ def run_wizard(log: TrainLogger, device: str, fp16: bool, vram_gb: float, argv_d
         return True, ""
 
     hubert = ask("HuBERT 特征器", hubert_default, check=_hubert_ok, options=hubert_options,
-                 note="base = 官方 v2 预训练用的原版 hubert_base（默认）；"
+                 note="contentvec = 官方 v2 预训练用的 ContentVec 特征器（默认，权重与旧 base 相同）；"
                       "chinese = 腾讯 chinese-hubert-base；"
                       "ktum = KtUltraMorph 自训练版（KTUM 系模型必须选它）")
     if hubert != HUBERT_DEFAULT:

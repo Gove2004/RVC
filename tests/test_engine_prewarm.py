@@ -21,7 +21,7 @@ from rvc.streaming.engine import (
 
 def _bare_engine():
     eng = VoiceEngine.__new__(VoiceEngine)
-    eng.pipeline = SimpleNamespace(model_sr=40000, hubert_variant="base")
+    eng.pipeline = SimpleNamespace(model_sr=40000, hubert_variant="contentvec")
     eng.pth_path = "x.pth"
     eng.running = False
     eng._offline_lock = threading.Lock()

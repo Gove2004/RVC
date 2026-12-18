@@ -170,7 +170,7 @@ class VoiceEngine:
         """
         with self._load_lock:
             # 快路径必须同时比对 pth 与 hubert 变体：变体是离线任务自带的参数
-            # （音色页选择器 → OfflineParams），可以先 base 转一次、再 chinese 转
+            # （音色页选择器 → OfflineParams），可以先 contentvec 转一次、再 chinese 转
             # 同一个 pth。只比 pth 会命中旧 pipeline，整条链路静默用错特征器
             # （音色发闷/咬字错），无任何告警。
             if (not force and self.pipeline and self.pth_path == pth

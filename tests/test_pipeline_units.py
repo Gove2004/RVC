@@ -1,6 +1,6 @@
 """管线单元契约 — 三处「静默算错」的回归锁定。
 
-- engine.load_model 快路径必须同时比对 pth 与 hubert 变体（否则工具页选了 base
+- engine.load_model 快路径必须同时比对 pth 与 hubert 变体（否则工具页选了 contentvec
   却沿用 chinese 特征器，音色发闷且无告警）
 - 模型缓存 key 必须含文件身份（同名 pth 覆盖后要重新加载）
 - formant 重采样核缓存的键必须含两侧频率（upp_res 可在不同 sr 下撞出同值）
@@ -42,15 +42,15 @@ class TestLoadModelFastPath(unittest.TestCase):
             ctor.assert_not_called()
 
     def test_same_pth_different_variant_reloads(self):
-        """实时页用 chinese 加载后，工具页切 base 必须真的重新加载。"""
+        """实时页用 chinese 加载后，工具页切 contentvec 必须真的重新加载。"""
         pipeline = mock.Mock(model_sr=40000, hubert_variant="chinese")
         engine = _bare_engine(pipeline, "m.pth")
         with mock.patch("rvc.pipeline.pipeline.InferencePipeline") as ctor, \
                 mock.patch("torch.cuda.empty_cache"), mock.patch("gc.collect"):
             ctor.return_value.model_sr = 40000
-            engine.load_model("m.pth", hubert="base")
+            engine.load_model("m.pth", hubert="contentvec")
             ctor.assert_called_once()
-            self.assertEqual(ctor.call_args.kwargs["hubert"], "base")
+            self.assertEqual(ctor.call_args.kwargs["hubert"], "contentvec")
 
     def test_force_reloads_same_pth(self):
         pipeline = mock.Mock(model_sr=40000, hubert_variant="chinese")
@@ -158,7 +158,7 @@ class TestModelSessionsCache(unittest.TestCase):
         sentinel = _FakeGraphCache()
         self.loader.return_value.load.return_value.synthesizer._rvc_cuda_graph_cache = sentinel
 
-        self.sessions.load("a.pth", hubert_variant="base")
+        self.sessions.load("a.pth", hubert_variant="contentvec")
 
         self.assertEqual(self.hubert.call_count, 2)
         self.assertEqual(self.loader.return_value.load.call_count, 1)

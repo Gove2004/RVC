@@ -62,7 +62,7 @@ class TestHubertFrameCount(unittest.TestCase):
 
 
 class TestRealHubertConfigFrames(unittest.TestCase):
-    """用真实 assets/hubert/base/config.json 校验帧数，而不是假配置。
+    """用真实 HuBERT config.json 校验帧数，而不是假配置。
 
     假配置只能证明公式自洽；真实资产才能证明「runner 预生成的 noise_z 长度」
     与「upsample_features 实际输出长度」在被测环境里确实相等。
@@ -129,7 +129,7 @@ def rvc_hubert_dir() -> str:
     """真实 HuBERT 目录（复用 rvc.models.hubert 的解算，避免测试里另写一套）。"""
     from rvc.models.hubert import hubert_path
 
-    return hubert_path("base")
+    return hubert_path()
 
 
 if __name__ == "__main__":

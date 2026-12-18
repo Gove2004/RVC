@@ -9,7 +9,7 @@ torch._dynamo 与 sklearn，导入慢、常驻内存大；而 HuBERT 在本项�
 `F.scaled_dot_product_attention`（与 transformers 默认 sdpa 同一后端）。
 eval 下 dropout/spec_augment/layerdrop 全为恒等，故不含训练态分支。
 
-权重键名：base/ktum 用 parametrizations.weight.original0/1，chinese 用 weight_g/
+权重键名：contentvec/ktum 用 parametrizations.weight.original0/1，chinese 用 weight_g/
 weight_v——nn.utils.parametrizations.weight_norm 的 ParametrizationList 自带旧
 键名映射，两种都能装。chinese 无 final_proj 权重（推理不用），masked_spec_embed
 三变体都有但前向不用。

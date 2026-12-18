@@ -20,9 +20,10 @@ from rvc.runtime.paths import HUBERT_ROOT
 
 logger = logging.getLogger(__name__)
 
-# HuBERT 特征器按子目录管理：assets/hubert/<variant>/（base = RVC 生态标准的
-# hubert_base；chinese = 腾讯 chinese-hubert-base；ktum = KtUltraMorph 自训练版）。
-# 训练与推理必须用同一特征器；变体清单与缺省值单源在 rvc.core.config。
+# HuBERT 特征器按子目录管理：assets/hubert/<variant>/（contentvec = 官方 v2
+# ContentVec，权重与旧 base 相同；chinese = 腾讯 chinese-hubert-base；
+# ktum = KtUltraMorph 自训练版）。训练与推理必须用同一特征器；
+# 变体清单与缺省值单源在 rvc.core.config。
 __all__ = ["HUBERT_VARIANTS", "HUBERT_DEFAULT", "hubert_path", "load_hubert"]
 
 

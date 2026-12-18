@@ -30,7 +30,7 @@ class _FullHost(QWidget):
 
     runtime_params = InferenceParams()
     controller = SimpleNamespace(
-        models_dir=".", hubert_variants=("base", "chinese", "ktum"),
+        models_dir=".", hubert_variants=("contentvec", "chinese", "ktum"),
         formant_range=(-2.5, 2.5), volume_range=(0.0, 2.5),
         is_running=False, passthrough_running=False,
     )
@@ -123,7 +123,7 @@ class TestTimbreTabFormant(unittest.TestCase):
                 models_dir=".",
                 formant_range=(FORMANT_MIN, FORMANT_MAX),
                 volume_range=(VOLUME_MIN, VOLUME_MAX),
-                hubert_variants=("base", "chinese"),
+                hubert_variants=("contentvec", "chinese"),
             )
 
         win = _Win()
@@ -200,7 +200,7 @@ class TestNoRealismSliderLeftover(unittest.TestCase):
                 models_dir=".",
                 formant_range=(FORMANT_MIN, FORMANT_MAX),
                 volume_range=(VOLUME_MIN, VOLUME_MAX),
-                hubert_variants=("base", "chinese"),
+                hubert_variants=("contentvec", "chinese"),
             )
 
         win = _Win()

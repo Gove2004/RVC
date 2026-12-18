@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from rvc.core.config import HUBERT_DEFAULT
 from rvc.core.constants import HUBERT_SAMPLE_RATE
 from rvc.io.audio_file import load_audio
 from rvc.models.hubert import load_hubert
@@ -34,7 +35,7 @@ def clear_hubert_cache():
 
 
 class HuBERTExtractor:
-    def __init__(self, device: str = "cuda:0", is_half: bool = True, hubert: str = "base",
+    def __init__(self, device: str = "cuda:0", is_half: bool = True, hubert: str = HUBERT_DEFAULT,
                  ffmpeg_exe: str | None = None):
         self.device = device
         self.is_half = is_half

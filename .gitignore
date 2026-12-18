@@ -34,10 +34,10 @@ assets/hubert/**
 !assets/models/.gitkeep
 !assets/pretrained/.gitkeep
 !assets/rmvpe/.gitkeep
-!assets/hubert/base/
+!assets/hubert/contentvec/
 !assets/hubert/chinese/
 !assets/hubert/ktum/
-!assets/hubert/base/.gitkeep
+!assets/hubert/contentvec/.gitkeep
 !assets/hubert/chinese/.gitkeep
 !assets/hubert/ktum/.gitkeep
 

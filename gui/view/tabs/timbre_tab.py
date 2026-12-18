@@ -66,7 +66,7 @@ def build_timbre_tab(win: "InferWindowHost"):
     win.hubert_combo.setMinimumHeight(28)
     win.hubert_combo.setToolTip(
         "此模型训练时用的特征器，训练与推理必须一致，选错会变噪音：\n"
-        "base = 原版 hubert_base\n"
+        "contentvec = 官方 v2 ContentVec（默认，旧 base 权重与它相同）\n"
         "chinese = 腾讯中文 hubert\n"
         "ktum = KtUltraMorph 自训练版")
     # 宽度 = 尾部列宽：与四行数值标签共用一条竖线。代价是 "chinese" 只剩

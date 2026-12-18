@@ -18,15 +18,15 @@ from rvc.core.constants import (
 
 # HuBERT 特征器变体清单（唯一事实源）。放在这里而不是 rvc.models.hubert，
 # 是为了让 GUI 状态层/训练向导这类只需白名单的地方不必导入 torch。
-HUBERT_VARIANTS = ("base", "chinese", "ktum")
+HUBERT_VARIANTS = ("contentvec", "chinese", "ktum")
 
-# HuBERT 特征器默认变体。训练与推理必须用同一个（assets/hubert/{base,chinese,ktum}）：
+# HuBERT 特征器默认变体。训练与推理必须用同一个（assets/hubert/{contentvec,chinese,ktum}）：
 # 不一致时音色发闷、咬字怪。改这里即全链路默认切换。
-# 取 base：本项目在用的 .pth 全部派生自官方 v2 预训练（assets/pretrained/f0G40k.pth），
-# 那套预训练用的是 base 特征器。
-# ktum：KtUltraMorph 自训练的 HuBERT（已转 transformers），架构与 base 相同，
-# 但训练数据与 k-means 标签不同，特征分布与 base 不兼容——跑 KTUM 系模型必须选 ktum。
-HUBERT_DEFAULT = "base"
+# 取 contentvec：本项目在用的 .pth 全部派生自官方 v2 预训练（assets/pretrained/f0G40k.pth），
+# 那套预训练用的特征器权重与 ContentVec 一致（与旧 base 权重逐张量相同）。
+# ktum：KtUltraMorph 自训练的 HuBERT（已转 transformers），架构与 contentvec 相同，
+# 但训练数据与 k-means 标签不同，特征分布不兼容——跑 KTUM 系模型必须选 ktum。
+HUBERT_DEFAULT = "contentvec"
 
 # 输出音量增益范围（唯一事实源：GUI 滑动条量程与热路径钳位都取这里）
 VOLUME_MIN = 0.0
