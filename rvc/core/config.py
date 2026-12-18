@@ -5,7 +5,7 @@
 - f0: 基频提取相关（方法、阈值）
 - buffer: 缓冲区相关（block/crossfade/extra）
 - audio: 音频设备相关（采样率、设备）
-- 顶层: rms_mix、volume、model_path、hubert
+- 顶层: rms_mix、model_path、hubert
 """
 from dataclasses import dataclass, field
 
@@ -27,10 +27,6 @@ HUBERT_VARIANTS = ("contentvec", "chinese", "ktum")
 # ktum：KtUltraMorph 自训练的 HuBERT（已转 transformers），架构与 contentvec 相同，
 # 但训练数据与 k-means 标签不同，特征分布不兼容——跑 KTUM 系模型必须选 ktum。
 HUBERT_DEFAULT = "contentvec"
-
-# 输出音量增益范围（唯一事实源：GUI 滑动条量程与热路径钳位都取这里）
-VOLUME_MIN = 0.0
-VOLUME_MAX = 2.5
 
 # 性别因子（formant）量程，单位半音：GUI 滑条量程取这里（controller.formant_range）。
 # formant 下次启动生效：实时启动按本量程全量预捕获合成器图（见
@@ -107,7 +103,6 @@ class InferenceParams:
     buffer: BufferParams = field(default_factory=BufferParams)
     audio: AudioParams = field(default_factory=AudioParams)
     rms_mix: float = 0.0
-    volume: float = 1.0  # 输出音量增益（0.0-2.5，1.0=原始音量，纯标量乘法）
     model_path: str = ""
     hubert: str = HUBERT_DEFAULT
 

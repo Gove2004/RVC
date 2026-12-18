@@ -54,7 +54,6 @@ def _non_default() -> InferenceParams:
     p.audio.enable_out2 = True
     p.audio.device_index = 1
     p.rms_mix = 0.6
-    p.volume = 1.7
     p.model_path = "X:/model.pth"
     p.hubert = "chinese"
     return p

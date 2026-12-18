@@ -40,7 +40,7 @@ class InferenceContext:
     def reset(self, config: InferenceParams) -> None:
         """每块开始时重置所有字段，复用实例避免分配开销。
 
-        `pitch_map` 与 `rms_mix`/`volume` 同属「块首快照组」：GUI 拖音域映射
+        `pitch_map` 与 `rms_mix` 同属「块首快照组」：GUI 拖音域映射
         滑条时逐字段写五元组，回调线程在两次 setattr 之间读到「新下限 + 旧上限」
         就会拿到非法区间，`apply_pitch_map` 为它 raise——一次跨线程写换来三块
         错误计数、进而停流。这里整体取一次并校验，非法时沿用上一块的一致快照。

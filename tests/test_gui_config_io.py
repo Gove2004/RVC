@@ -33,7 +33,7 @@ class _TempState:
 
 class TestSaveConfig(unittest.TestCase):
     def test_save_then_load_roundtrip(self):
-        state = {"gui": {"volume": 1.5, "buffer": {"block_time": 0.1}}, "models": []}
+        state = {"gui": {"rms_mix": 0.5, "buffer": {"block_time": 0.1}}, "models": []}
         with _TempState() as store:
             save_config(state)
             self.assertTrue(store.path.exists(), "save_config 必须真的写出文件")

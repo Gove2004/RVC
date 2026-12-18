@@ -31,7 +31,7 @@ class _FullHost(QWidget):
     runtime_params = InferenceParams()
     controller = SimpleNamespace(
         models_dir=".", hubert_variants=("contentvec", "chinese", "ktum"),
-        formant_range=(-2.5, 2.5), volume_range=(0.0, 2.5),
+        formant_range=(-2.5, 2.5),
         is_running=False, passthrough_running=False,
     )
 
@@ -112,9 +112,7 @@ class TestTimbreTabFormant(unittest.TestCase):
     def _build(self):
         from types import SimpleNamespace
 
-        from rvc.core.config import (
-            FORMANT_MAX, FORMANT_MIN, VOLUME_MAX, VOLUME_MIN, InferenceParams,
-        )
+        from rvc.core.config import FORMANT_MAX, FORMANT_MIN, InferenceParams
         from gui.view.tabs.timbre_tab import build_timbre_tab
 
         class _Win(QWidget):
@@ -122,7 +120,6 @@ class TestTimbreTabFormant(unittest.TestCase):
             controller = SimpleNamespace(
                 models_dir=".",
                 formant_range=(FORMANT_MIN, FORMANT_MAX),
-                volume_range=(VOLUME_MIN, VOLUME_MAX),
                 hubert_variants=("contentvec", "chinese"),
             )
 
@@ -189,9 +186,7 @@ class TestNoRealismSliderLeftover(unittest.TestCase):
     def test_timbre_tab_has_no_realism_slider(self):
         from types import SimpleNamespace
 
-        from rvc.core.config import (
-            FORMANT_MAX, FORMANT_MIN, VOLUME_MAX, VOLUME_MIN, InferenceParams,
-        )
+        from rvc.core.config import FORMANT_MAX, FORMANT_MIN, InferenceParams
         from gui.view.tabs.timbre_tab import build_timbre_tab
 
         class _Win(QWidget):
@@ -199,7 +194,6 @@ class TestNoRealismSliderLeftover(unittest.TestCase):
             controller = SimpleNamespace(
                 models_dir=".",
                 formant_range=(FORMANT_MIN, FORMANT_MAX),
-                volume_range=(VOLUME_MIN, VOLUME_MAX),
                 hubert_variants=("contentvec", "chinese"),
             )
 
@@ -223,13 +217,10 @@ class TestDropdowns(unittest.TestCase):
         return win
 
     def _device_win(self):
-        from types import SimpleNamespace
-
         from gui.view.tabs.device_tab import build_device_tab
 
         class _DWin(QWidget):
             runtime_params = InferenceParams()
-            controller = SimpleNamespace(volume_range=(0.0, 2.5))
 
             def _ha_changed(self, *_a):
                 pass
@@ -547,8 +538,7 @@ class TestBindingsWidgetsExist(unittest.TestCase):
 class TestWidgetsLiveOnTheRequestedTab(unittest.TestCase):
     """版式归属：参数搬到哪个页签是产品决定，别在重构时搬回去。
 
-    输出音量归设备页（它是设备链路的一部分），响度因子归参数页（它是合成参数），
-    拐点归音色页（它和两个音域滑条是一组）。
+    响度因子归参数页（它是合成参数），拐点归音色页（它和两个音域滑条是一组）。
     """
 
     @classmethod
@@ -559,9 +549,6 @@ class TestWidgetsLiveOnTheRequestedTab(unittest.TestCase):
         w = getattr(self.host, widget)
         self.assertTrue(self.pages[tab].isAncestorOf(w),
                         f"{widget} 不在「{tab}」页签里")
-
-    def test_volume_slider_on_device_tab(self):
-        self._assert_on("设备", "volume_slider")
 
     def test_rms_mix_slider_on_params_tab(self):
         self._assert_on("参数", "rms_mix_slider")
@@ -689,13 +676,10 @@ class TestDeviceComboWidth(unittest.TestCase):
     """
 
     def _host(self):
-        from types import SimpleNamespace
-
         from gui.view.tabs.device_tab import build_device_tab
 
         class _DWin(QWidget):
             runtime_params = InferenceParams()
-            controller = SimpleNamespace(volume_range=(0.0, 2.5))
 
             def _ha_changed(self, *_a):
                 pass

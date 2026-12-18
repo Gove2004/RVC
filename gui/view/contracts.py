@@ -82,7 +82,6 @@ class InferWindowHost(Protocol):
     output2_combo: "QComboBox"
     gpu_combo: "QComboBox"
     sr_combo: "QComboBox"
-    volume_slider: "DoubleSlider"
     refresh_btn: "QPushButton"
     gpu_refresh_btn: "QPushButton"
 

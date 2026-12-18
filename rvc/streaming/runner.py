@@ -21,7 +21,6 @@ import torch
 import torch.nn.functional as F
 from torchaudio.transforms import Resample as TatResample
 
-from rvc.core.config import VOLUME_MAX, VOLUME_MIN
 from rvc.core.constants import (
     HUBERT_FRAME_SIZE,
     HUBERT_SAMPLE_RATE,
@@ -365,11 +364,9 @@ class InferenceRunner:
         ctx = self.ctx
         t0 = time.perf_counter()
         # 热读 runtime_params：GUI 线程可能正在写，但 CPython float 赋值原子，
-        # 读到旧值或新值都安全（最多影响当前块的混合比例/增益，不会崩溃）。
-        # 两个标量必须在块首一次性快照：它们都在块尾才被消费，各自就地读会让
-        # 同一块内混用两个时刻的值（拖滑块时 rms_mix 与 volume 不同步）。
+        # 读到旧值或新值都安全（最多影响当前块的混合比例，不会崩溃）。
+        # 标量在块首一次性快照：它在块尾才被消费。
         p_rms_mix = self.runtime_params.rms_mix
-        p_volume = self.runtime_params.volume
 
         with torch.inference_mode():
             # ── stage_input：硬件输入 + 缓冲区滚动 + work_sr→16k 重采样 ──
@@ -403,16 +400,10 @@ class InferenceRunner:
             ref = state.input_wav_work
             block = self.effects.process_output(infer, ref, p_rms_mix)
 
-            # 输出音量增益（纯标量乘法，热路径上 in-place 避免分配）。
-            # 范围钳制放在消费点：配置文件可被外部改写，滑块量程不构成保证。
-            # 值取自块首快照（见 process_block 开头），与 rms_mix 同一时刻。
-            vol = min(max(p_volume, VOLUME_MIN), VOLUME_MAX)
-            if vol != 1.0:
-                block.mul_(vol)
             # 硬钳位到 [-1, 1]：写设备前的最后一道保护，**必须无条件执行**。
-            # RMS 混合（rvc/dsp/rms.py）会乘上 (r1/r2)^(1-rms_mix) 这一独立于
-            # volume 的增益源，参考音量更大时该增益 > 1；此时即使 vol <= 1，
-            # block 仍可能越界。钳位是一次逐元素比较，相对块预算可忽略。
+            # RMS 混合（rvc/dsp/rms.py）会乘上 (r1/r2)^(1-rms_mix) 这个增益源，
+            # 参考音量更大时该增益 > 1，block 可能越界。钳位是一次逐元素比较，
+            # 相对块预算可忽略。
             block.clamp_(min=-1.0, max=1.0)
 
             # 硬件输出（写入 outdata；out_pin 走 pinned DMA，避免每块分配 pageable 临时内存）

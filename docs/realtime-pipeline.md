@@ -8,7 +8,7 @@
   ├─ stage_features     HuBERT 全窗特征（50fps）；F0 原始提取在 side stream 异步启动
   ├─ stage_f0           F0 同步/截断 + 音域映射/离散化 + 特征 ×2 上采样(100fps)
   ├─ stage_synthesis    合成器推理（确定性噪声场）→ 模型率→work_sr 重采样 → formant → 长度对齐
-  └─ stage_output       RMS 响度混合 → SOLA 拼接 → 音量钳制 → 硬件输出（主 + 可选副）
+  └─ stage_output       RMS 响度混合 → SOLA 拼接 → 硬钳位 → 硬件输出（主 + 可选副）
 ```
 
 - 每回调周期 = `block_time`，每块预算即块长。滑条量程以
@@ -96,8 +96,8 @@ skip_head=250、return_length=11：
 
 ### 跨线程契约（GUI 线程写 ↔ 回调线程读）
 
-- **块首快照组 = 2 个 float 标量**：`runtime_params` 的 `rms_mix` / `volume`，在
-  `rvc/streaming/runner.py` 的 `process_block` 开头一次性快照（两者都在块尾才被消费）。CPython
+- **块首快照组 = 1 个 float 标量**：`runtime_params` 的 `rms_mix`，在
+  `rvc/streaming/runner.py` 的 `process_block` 开头一次性快照（它在块尾才被消费）。CPython
   单次属性/`dict` 赋值是原子的，读到旧值或新值都安全——**"无锁"成立的前提是"只读单个
   标量"**。实测 2 秒高频并发读写零撕裂。
 - `voice.formant` **会话内固定**：启动时 runner 从配置取入 `state.formant_factor`

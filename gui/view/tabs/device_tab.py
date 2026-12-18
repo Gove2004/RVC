@@ -1,18 +1,17 @@
-"""设备 Tab — 显卡 / 音频驱动 / 输入输出设备 / 音量。
+"""设备 Tab — 显卡 / 音频驱动 / 输入输出设备。
 
 版式（三列：标签 | 控件 | 尾部，见 `gui/view/widgets/grid.py`）：
     显卡  [GPU 下拉]         [刷新]
     音频  [驱动]             [刷新]
     输入  [麦克风]   [采样率]
     输出  [主输出]        [副输出]
-    音量  [滑条]             [数值]
 
 输入/输出设备两行是一对并排控件、这行又没有数值，所以跨「控件列 + 尾部列」铺满：
 尾部列留着只会变成一条无意义的空白。采样率那格给的比例更宽（它要显示
 「模型采样率：40000」这种长文案）。
 
-刷新按钮与输出音量的数值同占尾部列（7 个数字字符宽）：右边缘与「音色 / 参数 / 融合」
-页签的数值标签对齐，切页签时右边界不跳动。
+刷新按钮占尾部列（7 个数字字符宽）：右边缘与「音色 / 参数 / 融合」页签的数值
+标签对齐，切页签时右边界不跳动。
 
 「刷新」两行各一个：显卡刷新重新探测 CUDA 设备（torch 就绪后才有列表），
 音频驱动刷新走 PortAudio 全量重扫。两者互不相干，所以按钮也各自独立。
@@ -21,8 +20,7 @@ from PySide6.QtWidgets import QPushButton, QSizePolicy, QWidget
 
 from gui.styles import ButtonStyles
 from gui.view.widgets import (
-    ComboBox, add_row, create_slider_row, elide_contents, form_grid, pair,
-    row_label,
+    ComboBox, add_row, elide_contents, form_grid, pair, row_label,
 )
 
 
@@ -90,13 +88,5 @@ def build_device_tab(win):
     win.output2_combo.setToolTip("副输出设备（可选；首项「不使用」= 只走主输出）")
     r = add_row(g, r, row_label("输出"),
                 pair(win.output_combo, win.output2_combo), span=2)
-
-    # ── 音量（volume；纯标量增益，1=原始，>1 放大，<1 衰减）──
-    # 量程经 controller 下发（单源仍是 rvc.core.config，与热路径钳位同一常量）
-    vol_min, vol_max = win.controller.volume_range
-    win.volume_slider, volume_label = create_slider_row(
-        vol_min, vol_max, 0.1, win.runtime_params.volume, fmt=".2f",
-    )
-    add_row(g, r, row_label("音量"), win.volume_slider, volume_label)
 
     return w

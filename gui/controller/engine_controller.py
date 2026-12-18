@@ -92,12 +92,6 @@ class InferController:
         return ICON_IDLE_PATH, ICON_ACTIVE_PATH, ICON_PASS_THROUGH_PATH
 
     @property
-    def volume_range(self) -> tuple[float, float]:
-        """输出音量滑条量程 (min, max)，View 层经此取数（不直接 import rvc 常量）。"""
-        from rvc.core.config import VOLUME_MAX, VOLUME_MIN
-        return VOLUME_MIN, VOLUME_MAX
-
-    @property
     def formant_range(self) -> tuple[float, float]:
         """性别因子滑条量程 (min, max)，单位半音。
 
