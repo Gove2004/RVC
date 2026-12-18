@@ -24,10 +24,16 @@
 
 ## 契约测试索引（改对应代码前先看锁在哪）
 
-| 契约 | 测试 |  owning 文档 |
+| 契约 | 测试 | owning 文档 |
 |---|---|---|
 | 16k 重采样只写当前块 | `test_streaming_buffers.py::TestRollingBuffers::test_16k_write_only_touches_current_block` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 移除键存档兼容（airflow） | `test_config_roundtrip.py::TestParamsCopy::test_from_dict_ignores_removed_airflow_key` | [parameters.md](parameters.md) |
+| 存档加载清洗（hubert 白名单 / device_index / 浮点收敛） | `test_config_roundtrip.py::TestParamsCopy::test_from_dict_sanitizes_runtime_fields`、`test_config_roundtrip.py::TestParamsCopy::test_to_dict_rounds_float_noise` | [parameters.md](parameters.md) |
+| WAV 读写/块跳过/ffmpeg 元信息解析 | `test_wav_file.py::TestWavRoundtrip`、`TestWavParsing`、`TestReadAudioMetadataFfmpeg` | [architecture.md](architecture.md) |
+| 训练向导流程/续训默认轮次 | `test_train_defaults.py::TestWizardFlow` | [training.md](training.md) |
+| 向导默认值清洗/存档往返 | `test_train_defaults.py::TestSanitize`、`TestRoundtrip` | [training.md](training.md) |
+| RMS 包络跨块连续（左端接真实历史） | `test_rms.py::TestFastRmsLeftContext`、`TestRmsMixEffectHistory` | [realtime-pipeline.md](realtime-pipeline.md) |
+| 副输出队列丢最旧与缓冲复用 | `test_streaming_output.py::TestOut2Queue` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 原子写 + 退避重试 | `test_atomic.py` | [training.md](training.md) |
 | 离散 pitch bin 对齐上游 | `test_pitch_map.py::TestCoarseF0MatchesUpstream`（1200 频点逐值） | [training.md](training.md) |
 | mel 刻度两套口径各自对齐 | `test_pipeline_units.py::TestMelScaleBranches`（与 librosa HTK / 默认逐值） | [training.md](training.md) |
@@ -37,9 +43,10 @@
 | 音域映射无效参数必须报错 | `test_pitch_map.py::TestPitchMap::test_invalid_params_raise` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 低端越界转清音、高端越界饱和不超限 | `test_pitch_map.py::TestPitchMap` 的 `test_below_src_min_becomes_unvoiced` / `test_output_never_exceeds_dst_max` / `test_above_src_max_saturates_monotonically` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 清音帧两路都不插值（pitchf=0、bin=1） | `test_pitch_map.py::TestPostprocessTwoOutputs` | [realtime-pipeline.md](realtime-pipeline.md) |
-| formant 取整/预捕获覆盖 | `test_pipeline_units.py::TestFormantPrewarmCoverage`、`test_streaming_buffers.py` | [realtime-pipeline.md](realtime-pipeline.md) |
+| formant 取整/预捕获覆盖 | `test_pipeline_units.py::TestFormantPrewarmCoverage`、`test_streaming_buffers.py::TestFormantFrameRange` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 消费窗不超出特征帧数 | `test_streaming_buffers.py::TestWindowFitsInFeatureFrames` | [realtime-pipeline.md](realtime-pipeline.md) |
-| 加载中可切原声 | `test_gui_smoke.py::TestModeToggleLoadingState`、`TestPassthroughDuringLoading` | [gui.md](gui.md) |
+| 加载中可切原声 | `test_gui_smoke.py::TestModeToggleLoadingState`、`test_gui_smoke.py::TestPassthroughDuringLoading` | [gui.md](gui.md) |
+| 原声直通设备校验/采样率回退/通道映射 | `test_device_errors.py::TestPassthroughStream` | [gui.md](gui.md) |
 | 状态栏优先级与回落 | `test_status_line.py::TestStatusLinePriority` | [gui.md](gui.md) |
 | 工具页不再有页内提示行 | `test_gui_smoke.py::TestToolsTab::test_page_has_no_status_row` | [gui.md](gui.md) |
 | GradScaler 初始倍率 | `test_train_pipeline_contracts.py::TestGradScalerInitScale` | [training.md](training.md) |
@@ -61,6 +68,19 @@
 | 图缓存签名/回收 | `test_runtime_graph_cache.py` | [realtime-pipeline.md](realtime-pipeline.md) |
 
 （测试名以文件实际为准；上表是导航，不是 exhaustive 清单。）
+
+其余按模块分布的测试文件（不逐条列契约，改对应模块前先跑一遍）：
+
+- 核心/DSP/管线：`test_hz_midi.py`、`test_f0_frame_grid.py`、`test_rms.py`、
+  `test_synth_decoder_context.py`、`test_streaming_output.py`
+- IO/运行时/跨平台：`test_wav_file.py`、`test_device_errors.py`、
+  `test_cross_platform.py`、`test_tool_queue.py`、`test_init_weights.py`
+- GUI/控制器：`test_gui_config_io.py`、`test_offline_controller.py`
+- 训练：`test_train_dataset.py`、`test_train_defaults.py`、`test_train_loop.py`、
+  `test_train_preprocess.py`、`test_train_reporter.py`
+
+新增用例放在 `tests/test_<模块>.py`，沿用 stdlib `unittest`（不引入 pytest/conftest），
+保持无需 GPU 与模型权重；提取出纯函数 helper 时优先补对应单测。
 
 ## 覆盖边界（单测撞不到的层）
 

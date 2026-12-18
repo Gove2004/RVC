@@ -11,9 +11,9 @@
   └─ stage_output       RMS 响度混合 → SOLA 拼接 → 硬钳位 → 硬件输出（主 + 可选副）
 ```
 
-- 每回调周期 = `block_time`，每块预算即块长。滑条量程以
-  `gui/view/tabs/params_tab.py` 为准（写作时 block 0.01–0.20s、extra 0.10–5.0s、
-  crossfade 0.01–0.10s）。
+- 每回调周期 = `block_time`，每块预算即块长。滑条量程定义在
+  `gui/view/tabs/params_tab.py`（当前 block 0.01–0.20s、extra 0.10–5.0s、
+  crossfade 0.01–0.10s；以代码为准）。
 - 离线转换（`rvc/streaming/offline.py`）复用同一条实时链路逐块喂入：**显存**封顶不随
   音频变长；输出块累积在内存，内存占用与时长成正比。离线裁剪
   `rendered[pad+delay : pad+delay+len(wav)]`，`delay = crossfade+search`（边界验证见
@@ -220,7 +220,8 @@ skip_head=250、return_length=11：
     （整段嘶哑，实测比正常段低 9dB，是气声不是静音）；钳制让整段恒定在一个频率
     （机械单音）；折八度是 12 半音跳变（跑调）。
   - 因此**主体段的顶端就是拐点本身**，`dst_max` 是渐近线而非顶点。
-    代价是主体音高停在上限下方（默认 660，上限 720），换来的是输出恒不越界——
+    代价是主体音高停在上限下方（拐点默认取 `PITCH_MAP_TOP_HZ`，`dst_max` 默认值
+    见 `rvc/core/config.py`，两者差值就是上尾余量），换来的是输出恒不越界——
     "给模型喂超限音高"这条失效路径在代码层面被消除，不再依赖用户把参数设对。
   - 推论：`src_min/src_max` 是"有效区间"，设窄了高端会被压进饱和段（音高顶住），
     低端会被清掉。

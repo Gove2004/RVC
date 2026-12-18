@@ -17,6 +17,16 @@
 > 详细契约、实测方法与数据、素材/权重位置全部在 **[docs/](docs/README.md)**。
 > 本 README 只是仓库入口；改代码前请先读 docs 对应文件。
 
+## 项目结构
+
+| 路径 | 内容 |
+|---|---|
+| `rvc/` | 核心引擎（无 GUI 依赖）：实时流处理、模型与推理、IO、DSP、训练 |
+| `gui/` | PySide6 推理界面：视图装配、控制器、参数绑定与状态展示 |
+| `tests/` | stdlib unittest 测试与静态质量门守卫 |
+| `docs/` | 契约、实测方法与维护知识库，入口见 [docs/README.md](docs/README.md) |
+| `assets/` | 模型权重、预训练底模与运行配置（本地资源说明见 [docs/assets.md](docs/assets.md)） |
+
 ## 系统要求
 
 - **推理 GUI**：Windows 10/11（回收站 Shell API 与 WASAPI 虚拟声卡用法限定；托盘是纯 Qt）。
@@ -78,10 +88,14 @@ python -m venv .venv
 
 ```bash
 .venv\Scripts\python.exe -m unittest discover -s tests
+# 单文件 / 单例
+.venv\Scripts\python.exe -m unittest tests.test_xxx
+.venv\Scripts\python.exe -m unittest tests.test_xxx.TestClass.test_method
 ```
 
-stdlib unittest（不用 pytest），全部无需 GPU/模型。全量耗时大头是真实 checkpoint 用例。
-用例总数不写死，现场取：
+stdlib unittest（不用 pytest），全部无需 GPU/模型；覆盖纯函数与数值契约、WAV/ffmpeg
+元信息解析、设备直通校验、训练向导流程，以及八层依赖与未绑定全局名等静态质量门。
+全量耗时大头是真实 checkpoint 用例。用例总数不写死，现场取：
 `.venv/Scripts/python.exe -c "import unittest; print(unittest.defaultTestLoader.discover('tests').countTestCases())"`。
 质量门守卫、契约测试索引、覆盖边界与环境性失败签名见 [docs/testing.md](docs/testing.md)。
 
@@ -97,6 +111,6 @@ stdlib unittest（不用 pytest），全部无需 GPU/模型。全量耗时大�
 | [parameters.md](docs/parameters.md) | 参数分组、持久化、热生效 vs 重启生效 |
 | [gui.md](docs/gui.md) | GUI 结构、三档状态机、错误路径、Qt 坑 |
 | [training.md](docs/training.md) | 训练数值契约、平台/进程、GPU-bound |
-| [testing.md](docs/testing.md) | 测试运行、质量门守卫、覆盖边界 |
+| [testing.md](docs/testing.md) | 测试运行、质量门守卫、契约测试索引、覆盖边界 |
 | [measurements.md](docs/measurements.md) | 测量口径、探针判据与陷阱、历史性能基线 |
 | [assets.md](docs/assets.md) | 素材/权重位置、fp16 存盘、存在性复核 |

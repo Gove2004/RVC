@@ -6,8 +6,9 @@
   登记在 `PARAM_GROUPS`）+ 顶层字段（`rms_mix` / `model_path` / `hubert`，
   `TOP_LEVEL_FIELDS` 动态推导）。实时与离线共用；`OfflineParams.from_inference`
   全字段拷贝 + input/output 路径。
-- **`PARAM_GROUPS` 驱动的四处自动机**：`update_from`、`params_from_dict`、
-  `params_to_dict`、GUI `BINDINGS` 都遍历 `__dataclass_fields__`。新增分组登记进
+- **`PARAM_GROUPS` 驱动的四处自动机**：`update_from`（`rvc/core/config.py`）、
+  `params_from_dict`、`params_to_dict`、GUI `BINDINGS`（三者均在
+  `gui/state/bindings.py`）都遍历 `__dataclass_fields__`。新增分组登记进
   `PARAM_GROUPS` 即自动获得持久化与热读；**property 不是 field**，"单滑条 + 四个内部
   系数"用 property 折算即可，不污染存档。
 - 全字段不变量由 `tests/test_config_roundtrip.py` 动态遍历守卫（防"protect 漏传"类
@@ -29,10 +30,11 @@
   信号与方法切换）共用，只写活动方法的阈值字段，行为锁在 `TestF0ThresholdHelpers`。
   阈值滑条与算法下拉框同排（没有独立的行标签），算法名因此落在滑条 tooltip 上。
 - 拐点（`pitch_map_top_hz`）是**主体线性段的最高音高，绝对值**（不是「离上限
-  差多少」）：填 660 就是 660Hz，改 `pitch_map_dst_max` 不会带着它走。滑条量程
-  跟着模型音域走（`RangeSlider.rangeChanged` → `DoubleSlider.set_range`），所以
-  拐点不可能设到上限之外。高于拐点的帧走上尾指数饱和、渐进于 `dst_max`，默认
-  660（720 上限下等于让出 60Hz）。
+  差多少」）：填 660 就是 660Hz，改 `pitch_map_dst_max` 不会带着它走。默认值单源
+  `rvc.core.constants.PITCH_MAP_TOP_HZ`；`pitch_map_dst_max` 默认值见
+  `rvc/core/config.py`，滑条量程跟着模型音域走（`RangeSlider.rangeChanged` →
+  `DoubleSlider.set_range`），所以拐点不可能设到上限之外。高于拐点的帧走上尾
+  指数饱和、渐进于 `dst_max`，拐点越贴近上限过渡越陡（贴到上限退化为硬钳制）。
 - `enable_out2` 是**派生属性不持久化**：从 `output2_device` 派生（空/「不使用」→
   False，真实设备名 → True）。
 
