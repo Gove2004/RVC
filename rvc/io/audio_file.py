@@ -10,10 +10,7 @@ float32 numpy 数组。这是"数据加载"，不是"文件读写"。
 ffmpeg 定位单源在本文件 locate_ffmpeg（RVC_FFMPEG → 系统 PATH → assets/ffmpeg）：
 训练 CLI 的 envcheck 探测与运行时默认路径共用同一查找链，避免两处各写一套。
 """
-import logging
 import os
-
-from rvc.io import CREATE_NO_WINDOW
 import shutil
 import subprocess
 from pathlib import Path
@@ -21,9 +18,8 @@ from pathlib import Path
 import numpy as np
 
 from rvc.core.errors import AudioLoadError
+from rvc.io import CREATE_NO_WINDOW
 from rvc.runtime.paths import FFMPEG_EXE
-
-logger = logging.getLogger(__name__)
 
 
 _FFMPEG_HINT = (

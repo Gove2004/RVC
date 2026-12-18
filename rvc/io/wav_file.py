@@ -7,7 +7,6 @@
 - wav_file.py:  WAV 文件读写（结构化，不需要解码）
 - audio_file.py: 任意格式解码到 numpy 数组（需要 ffmpeg）
 """
-from rvc.io import CREATE_NO_WINDOW
 import re
 import struct
 import subprocess
@@ -15,8 +14,52 @@ from pathlib import Path
 
 import numpy as np
 
+from rvc.io import CREATE_NO_WINDOW
 from rvc.io.audio_file import resolve_ffmpeg
 
+_RIFF_HEADER_FMT = "<4sI4s"
+_CHUNK_HEADER_FMT = "<4sI"
+_FMT_FMT = "<HHIIHH"
+
+
+def _read_riff_header(f, path: Path) -> int:
+    """校验 RIFF/WAVE 头；返回 RIFF 声明长度（不含前 8 字节）。"""
+    riff, size, wave = struct.unpack(_RIFF_HEADER_FMT, f.read(12))
+    if riff != b"RIFF" or wave != b"WAVE":
+        raise ValueError(f"不是有效的 WAV 文件: {path}")
+    return size
+
+
+def _next_chunk(f):
+    """读下一个 chunk 头，返回 (id, size)；不足 8 字节返回 None。"""
+    header = f.read(8)
+    if len(header) < 8:
+        return None
+    return struct.unpack(_CHUNK_HEADER_FMT, header)
+
+
+def _seek_next_chunk(f, chunk_start: int, chunk_size: int) -> None:
+    """跳到 chunk 末尾。RIFF 规定 chunk 按 2 字节对齐，奇数长度补 1 字节 pad。"""
+    f.seek(chunk_start + chunk_size + (chunk_size & 1))
+
+
+def _read_fmt(f):
+    """读 16 字节 fmt 核心字段（扩展块由调用方按 chunk_size 跳过）。"""
+    return struct.unpack(_FMT_FMT, f.read(16))
+
+
+def _encode_samples(samples: np.ndarray, subtype: str) -> tuple[int, int, bytes]:
+    """按 subtype 编码样本，返回 (WAV audio_format, bits_per_sample, raw)。"""
+    if subtype == "FLOAT":
+        # WAVE_FORMAT_IEEE_FLOAT
+        return 3, 32, np.ascontiguousarray(samples, dtype=np.float32).tobytes()
+    if subtype == "PCM_16":
+        # WAVE_FORMAT_PCM。与读侧 /32768 对称（libsndfile 口径）：先 ×32768
+        # 四舍五入再钳到 int16 范围；用 ×32767 直接截断会让 -1.0 只能到
+        # -32767，带 ≤1 LSB 的负偏。
+        scaled = np.rint(np.clip(samples, -1.0, 1.0) * 32768.0)
+        return 1, 16, np.clip(scaled, -32768, 32767).astype(np.int16).tobytes()
+    raise ValueError(f"不支持的 subtype: {subtype}（仅支持 FLOAT / PCM_16）")
 
 
 def write_wav(path: str | Path, samples: np.ndarray, samplerate: int,
@@ -35,46 +78,28 @@ def write_wav(path: str | Path, samples: np.ndarray, samplerate: int,
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-
     if samples.ndim == 1:
         samples = samples.reshape(-1, 1)
-
     frames, channels = samples.shape
-
-    if subtype == "FLOAT":
-        audio_format = 3  # WAVE_FORMAT_IEEE_FLOAT
-        bits_per_sample = 32
-        raw = np.ascontiguousarray(samples, dtype=np.float32).tobytes()
-    elif subtype == "PCM_16":
-        audio_format = 1  # WAVE_FORMAT_PCM
-        bits_per_sample = 16
-        # 与读侧 /32768 对称（libsndfile 口径）：先 ×32768 四舍五入再钳到 int16 范围。
-        # 用 ×32767 直接截断会让 -1.0 只能到 -32767，带 ≤1 LSB 的负偏。
-        scaled = np.rint(np.clip(samples, -1.0, 1.0) * 32768.0)
-        raw = np.clip(scaled, -32768, 32767).astype(np.int16).tobytes()
-    else:
-        raise ValueError(f"不支持的 subtype: {subtype}（仅支持 FLOAT / PCM_16）")
+    audio_format, bits_per_sample, raw = _encode_samples(samples, subtype)
 
     byte_rate = samplerate * channels * bits_per_sample // 8
     block_align = channels * bits_per_sample // 8
     pcm_size = len(raw)
 
-    # RIFF header (12 bytes)
-    # fmt chunk (24 bytes)
+    # RIFF header (12 bytes) + fmt chunk (24 bytes)
     fmt_chunk = struct.pack(
         "<4sIHHIIHH",
         b"fmt ", 16, audio_format, channels, samplerate,
         byte_rate, block_align, bits_per_sample,
     )
-
     # 非 PCM（IEEE float）按规范需要 fact 块：样本数 = 每声道帧数
     fact_chunk = b""
     if audio_format == 3:
         fact_chunk = struct.pack("<4sII", b"fact", 4, frames)
 
     riff_size = 4 + 24 + len(fact_chunk) + 8 + pcm_size
-    header = struct.pack("<4sI4s", b"RIFF", riff_size, b"WAVE")
-
+    header = struct.pack(_RIFF_HEADER_FMT, b"RIFF", riff_size, b"WAVE")
     # data chunk (8 + data)
     pcm_chunk = struct.pack("<4sI", b"data", pcm_size) + raw
 
@@ -96,29 +121,24 @@ def read_wav_metadata(path: str | Path) -> dict:
     """
     path = Path(path)
     with open(path, "rb") as f:
-        riff, size, wave = struct.unpack("<4sI4s", f.read(12))
-        if riff != b"RIFF" or wave != b"WAVE":
-            raise ValueError(f"不是有效的 WAV 文件: {path}")
-
+        riff_size = _read_riff_header(f, path)
         samplerate = channels = bits_per_sample = None
         pcm_size = 0
 
-        while f.tell() < size + 8:
-            chunk_header = f.read(8)
-            if len(chunk_header) < 8:
+        while f.tell() < riff_size + 8:
+            chunk = _next_chunk(f)
+            if chunk is None:
                 break
-            chunk_id, chunk_size = struct.unpack("<4sI", chunk_header)
+            chunk_id, chunk_size = chunk
             chunk_start = f.tell()
             if chunk_id == b"fmt ":
-                (audio_format, channels, samplerate,
-                 byte_rate, block_align, bits_per_sample) = struct.unpack("<HHIIHH", f.read(16))
-                # fmt 块可能长于 16 字节（cbSize 扩展 / WAVE_FORMAT_EXTENSIBLE 的
-                # 40 字节变体），下方 seek 按 chunk_size 跳到块尾，否则后续块全部错位
+                # fmt 块可能长于 16 字节（cbSize 扩展 / WAVE_FORMAT_EXTENSIBLE
+                # 的 40 字节变体），下方按 chunk_size 跳到块尾，否则后续块错位。
+                _, channels, samplerate, _, _, bits_per_sample = _read_fmt(f)
             elif chunk_id == b"data":
                 pcm_size = chunk_size
                 break
-            # 跳到下一块（RIFF 规定 chunk 按 2 字节对齐，奇数长度有一个 pad 字节）
-            f.seek(chunk_start + chunk_size + (chunk_size & 1))
+            _seek_next_chunk(f, chunk_start, chunk_size)
 
         if (samplerate is None or channels is None or bits_per_sample is None
                 or pcm_size == 0):
@@ -126,7 +146,6 @@ def read_wav_metadata(path: str | Path) -> dict:
 
         frames = pcm_size // (bits_per_sample // 8) // channels
         duration = frames / samplerate
-
         return {
             "samplerate": samplerate,
             "channels": channels,
@@ -150,29 +169,22 @@ def read_wav(path: str | Path) -> tuple[np.ndarray, int]:
     """
     path = Path(path)
     with open(path, "rb") as f:
-        riff, size, wave = struct.unpack("<4sI4s", f.read(12))
-        if riff != b"RIFF" or wave != b"WAVE":
-            raise ValueError(f"不是有效的 WAV 文件: {path}")
-
+        riff_size = _read_riff_header(f, path)
         audio_format = channels = samplerate = bits_per_sample = None
         data_bytes = None
 
-        while f.tell() < size + 8:
-            chunk_header = f.read(8)
-            if len(chunk_header) < 8:
+        while f.tell() < riff_size + 8:
+            chunk = _next_chunk(f)
+            if chunk is None:
                 break
-            chunk_id, chunk_size = struct.unpack("<4sI", chunk_header)
+            chunk_id, chunk_size = chunk
             chunk_start = f.tell()
             if chunk_id == b"fmt ":
-                (audio_format, channels, samplerate,
-                 byte_rate, block_align, bits_per_sample) = struct.unpack("<HHIIHH", f.read(16))
-                # fmt 块可能长于 16 字节（WAVE_FORMAT_EXTENSIBLE 等），按 chunk_size 跳到块尾
-                f.seek(chunk_start + chunk_size + (chunk_size & 1))
+                audio_format, channels, samplerate, _, _, bits_per_sample = _read_fmt(f)
             elif chunk_id == b"data":
                 data_bytes = f.read(chunk_size)
                 break
-            else:
-                f.seek(chunk_start + chunk_size + (chunk_size & 1))
+            _seek_next_chunk(f, chunk_start, chunk_size)
 
         if (audio_format is None or not channels or samplerate is None
                 or bits_per_sample is None or not data_bytes):
