@@ -7,7 +7,6 @@
 - normalize_f0_to_coarse 的 torch 分支必须与 numpy 分支逐值等价，且不使用
   布尔掩码索引（数据依赖形状 → 每块强制同步 + 无法进 CUDA Graph）
 """
-import math
 import os
 import threading
 import unittest

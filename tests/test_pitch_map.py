@@ -15,7 +15,7 @@ import unittest
 
 import torch
 
-from rvc.dsp.hz_midi import hz_to_midi, midi_to_hz
+from rvc.dsp.hz_midi import hz_to_midi
 from rvc.pipeline.pitch.postprocess import (
     PITCH_MAP_TOP_HZ,
     apply_pitch_map,

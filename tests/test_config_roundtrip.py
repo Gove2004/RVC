@@ -12,11 +12,12 @@ from gui.state.bindings import (
     f0_active_threshold,
     f0_store_threshold,
     f0_threshold_label,
+    f0_threshold_tooltip,
     output2_enabled,
     params_from_dict,
     params_to_dict,
 )
-from rvc.core.config import InferenceParams, OfflineParams
+from rvc.core.config import HUBERT_DEFAULT, InferenceParams, OfflineParams
 
 
 def _snapshot(p: InferenceParams) -> dict:
@@ -118,6 +119,27 @@ class TestParamsCopy(unittest.TestCase):
         self.assertEqual(p.rms_mix, 0.4)
         self.assertNotIn("airflow", params_to_dict(p))
 
+    def test_from_dict_sanitizes_runtime_fields(self):
+        """存档可被手改：hubert 非白名单回落默认，device_index 强制转 int。"""
+        p = params_from_dict({"hubert": "不存在的变体", "audio": {"device_index": "2"}})
+        self.assertEqual(p.hubert, HUBERT_DEFAULT)
+        self.assertEqual(p.audio.device_index, 2)
+        self.assertIsInstance(p.audio.device_index, int)
+
+        p2 = params_from_dict({"hubert": "ktum", "audio": {"device_index": 3.0}})
+        self.assertEqual(p2.hubert, "ktum")
+        self.assertEqual(p2.audio.device_index, 3)
+        self.assertIsInstance(p2.audio.device_index, int)
+
+    def test_to_dict_rounds_float_noise(self):
+        """滑条物理值是 int×step 的浮点乘积，落盘前必须收敛长尾噪声。"""
+        p = InferenceParams()
+        p.rms_mix = 0.1 * 3  # 0.30000000000000004
+        d = params_to_dict(p)
+        self.assertEqual(d["rms_mix"], 0.3)
+        self.assertIsInstance(d["audio"]["device_index"], int)
+        self.assertNotIn("enable_out2", d["audio"])
+
 
 class TestF0ThresholdHelpers(unittest.TestCase):
     """bindings 的 F0 阈值单源 helper —— 四处消费点（apply/collect/window 信号
@@ -142,6 +164,12 @@ class TestF0ThresholdHelpers(unittest.TestCase):
     def test_threshold_labels(self):
         self.assertEqual(f0_threshold_label("rmvpe"), "RMVPE 阈值")
         self.assertEqual(f0_threshold_label("fcpe"), "FCPE 阈值")
+
+    def test_threshold_tooltip_uses_active_label(self):
+        for method in ("rmvpe", "fcpe"):
+            tip = f0_threshold_tooltip(method)
+            self.assertIn(f0_threshold_label(method), tip)
+            self.assertIn("清音", tip)
 
     def test_output2_enabled(self):
         self.assertFalse(output2_enabled(""))
