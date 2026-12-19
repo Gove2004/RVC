@@ -211,8 +211,8 @@ skip_head=250、return_length=11：
 - **音域映射对两端越界的处理不对称**（`apply_pitch_map`）：映射是半音尺度的，
   `ratio ∈ [0,1]` 恰好等价于 `f0 ∈ [src_min, src_max]`，所以"撞目标边界"与
   "原声越界"是同一批帧。
-  - **低端（`f0 < src_min`）转 0**：这批帧几乎都不是真音高，是 RMVPE 在气声、
-    清音边缘报出的 40~54Hz 伪影。转 0 是**归类**，钳制反而把它们压成一个低频嗡鸣。
+  - **低端正帧（`0 < f0 < src_min`）钳制到 `src_min`**：输入侧按 `src_min` 参与
+    映射，输出落在 `dst_min`；只有原始清音帧（`f0 <= 0`）仍输出 0、走噪声激励。
   - **高端（`f0 > src_max`）指数饱和**：`out = dst_max - A·exp(-k·(f0-src_max)/A)`，
     A 是上尾余量（半音）= `midi(dst_max) - midi(拐点)`，拐点即主体段的最高
     音高（默认 `PITCH_MAP_TOP_HZ` = 660Hz，绝对值），在 `src_max` 处值与斜率
@@ -224,7 +224,7 @@ skip_head=250、return_length=11：
     见 `rvc/core/config.py`，两者差值就是上尾余量），换来的是输出恒不越界——
     "给模型喂超限音高"这条失效路径在代码层面被消除，不再依赖用户把参数设对。
   - 推论：`src_min/src_max` 是"有效区间"，设窄了高端会被压进饱和段（音高顶住），
-    低端会被清掉。
+    低端正帧会被钳到 `dst_min`（不转清音）。
 - **formant 是可变速率式搬移，分辨率 1/return_length 是结构性代价**：内部拉伸帧数
   `n` 必须与输出重采样比例严格相等（`n/return_length`），否则音高和时长都会跟着偏；
   `n` 只能取整，所以滑条再怎么细分也只有 `n` 个可听档位（`quantize_formant_frames`

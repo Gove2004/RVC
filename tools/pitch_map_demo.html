@@ -95,11 +95,11 @@
       <span><i style="background:#8bc8ea;height:3px"></i>映射曲线</span>
       <span><i style="background:repeating-linear-gradient(90deg,#ccc 0 4px,transparent 4px 8px);height:1px"></i>1:1 原样</span>
       <span><i style="background:repeating-linear-gradient(90deg,#ea6668 0 2px,transparent 2px 5px);height:1px"></i>dst_max 渐近线</span>
-      <span><i style="background:rgba(120,120,120,0.18);width:10px;height:10px"></i>原声下限以左 → 清音 0</span>
+      <span><i style="background:rgba(120,120,120,0.18);width:10px;height:10px"></i>原声下限以左 → 钳到 dst_min</span>
       <span><i style="background:rgba(234,102,104,0.14);width:10px;height:10px"></i>原声上限以右 → 饱和段</span>
     </div>
     <div class="drag-hint">
-      三段规则（与 <code>apply_pitch_map</code> 一致）：<b>原声下限以左</b> → 输出清音 0（那批帧多是气声误报，不是音高）；<b>原声区间内</b> → 半音尺度直线，音程统一乘 k；<b>原声上限以右</b> → 指数饱和，贴着红色虚线（dst_max）走但永不到达，所以模型永远收不到超限音高，代价是这段音高爬升变缓。<br>
+      三段规则（与 <code>apply_pitch_map</code> 一致）：<b>原声下限以左</b> → 正帧钳制到 src_min，输出 dst_min（不转清音；仅原始清音 f0≤0 保持 0）；<b>原声区间内</b> → 半音尺度直线，音程统一乘 k；<b>原声上限以右</b> → 指数饱和，贴着红色虚线（dst_max）走但永不到达，所以模型永远收不到超限音高，代价是这段音高爬升变缓。<br>
       可直接拖动图中蓝色端点调整参数：左端点横向改原声下限、纵向改模型下限；右端点横向改原声上限、**纵向直接改拐点**。滑条与拖拽的吸附刻度跟随上方单位（Hz 按 10 取整 / 半音取整），数值标签始终同时给出两种单位。<br>
       <b>拐点滑条</b>就是主体段的最高音高、绝对值，量程跟着模型音域 <code>[C, D]</code>——把 D 拖到它下面时，滑条上限和拐点一起收到新上限，和 GUI 的拐点滑条是同一条约束。<b>探测滑条</b>的量程与图上横轴一致（原声下限以左两个半音 ~ 原声上限以右一个八度），拖它能直接看三段规则各自的输出。
     </div>
@@ -220,10 +220,10 @@ function update() {
   const tailRoom = Math.min(topSemi(D), 0.25 * outRange);   // 音域很窄时按比例收缩
   const slope = inRange ? (outRange - tailRoom) / inRange : 0;
 
-  // 低端越界 → null（清音：那批帧多是气声误报，不是音高）
+  // 低端正帧 → 钳到 src_min（输出 dst_min）
   // 高端越界 → 指数饱和：值永远小于 dst_max，且与主体段在 src_max 处连续
   const mapOut = m => {
-    if (m < mA) return null;
+    if (m <= mA) return mC;
     if (m <= mB) return mC + slope * (m - mA);
     return mD - tailRoom * Math.exp(-slope * (m - mB) / tailRoom);
   };
@@ -231,8 +231,8 @@ function update() {
   // 探测点：换算成 MIDI 后走同一个 mapOut，所以三段规则在读数上也一致
   const mProbe = hz2midi(PROBE_HZ);
   const outMidiProbe = mapOut(mProbe);
-  const outHzProbe = outMidiProbe === null ? null : midi2hz(outMidiProbe);
-  const deltaSemi = outHzProbe === null ? null : 12 * Math.log2(outHzProbe / PROBE_HZ);
+  const outHzProbe = midi2hz(outMidiProbe);
+  const deltaSemi = 12 * Math.log2(outHzProbe / PROBE_HZ);
 
   document.getElementById('slope').textContent = slope.toFixed(3);
   document.getElementById('valE').textContent =
@@ -245,14 +245,21 @@ function update() {
     bodyTopHz.toFixed(0) + ' <small>Hz</small>'
     + (Math.abs(bodyTopHz - kneeHz()) > 1 ? ' <small>← 受音域/25% 保护</small>' : '');
   document.getElementById('probeOut').innerHTML =
-    outHzProbe === null ? '<small>低于原声下限 → 清音 0</small>'
-      : outHzProbe.toFixed(1) + ' <small>Hz</small>'
-        + ` <small>${deltaSemi >= 0 ? '+' : ''}${deltaSemi.toFixed(1)} 半音</small>`;
+    outHzProbe.toFixed(1) + ' <small>Hz</small>'
+      + ` <small>${deltaSemi >= 0 ? '+' : ''}${deltaSemi.toFixed(1)} 半音</small>`
+      + (mProbe <= mA ? ' <small>← 已钳到 src_min</small>' : '');
   document.getElementById('ranges').innerHTML = inRange.toFixed(1) + ' / ' + outRange.toFixed(1) + ' <small>半音</small>';
 
   const lineData = [];
+  // 低端段：src_min 往左两个半音，展示正帧钳到 dst_min 的水平段
+  const lowSteps = 8;
+  for (let i = 0; i <= lowSteps; i++) {
+    const mIn = mA - 2 + 2 * i / lowSteps;
+    const mOut = mapOut(mIn);
+    lineData.push([+mIn.toFixed(2), +mOut.toFixed(2), midi2hz(mIn).toFixed(0), midi2hz(mOut).toFixed(0)]);
+  }
   const steps = 40;
-  for (let i = 0; i <= steps; i++) {
+  for (let i = 1; i <= steps; i++) {
     const mIn = mA + inRange * i / steps;
     const mOut = mapOut(mIn);
     lineData.push([+mIn.toFixed(2), +mOut.toFixed(2), midi2hz(mIn).toFixed(0), midi2hz(mOut).toFixed(0)]);
@@ -342,8 +349,7 @@ function update() {
       },
       {
         name: '探测点', type: 'scatter',
-        data: outMidiProbe === null ? []
-          : [[+mProbe.toFixed(2), +outMidiProbe.toFixed(2), PROBE_HZ.toFixed(0), outHzProbe.toFixed(0)]],
+        data: [[+mProbe.toFixed(2), +outMidiProbe.toFixed(2), PROBE_HZ.toFixed(0), outHzProbe.toFixed(0)]],
         symbolSize: 12, itemStyle: { color: '#ea6668', borderColor: '#fff', borderWidth: 2 },
         label: {
           show: true, formatter: p => `${p.data[2]}→${p.data[3]}Hz`, position: 'top',

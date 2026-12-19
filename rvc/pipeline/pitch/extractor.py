@@ -115,7 +115,8 @@ def postprocess_f0(f0, device, pitch_map) -> tuple[torch.Tensor, torch.Tensor]:
         f0 = torch.from_numpy(f0)
     f0 = f0.float().to(device).squeeze()
 
-    # 音域映射（半音尺度，始终生效）；低端越界帧在这里归 0
+    # 音域映射（半音尺度，始终生效）；低于 src_min 的正帧在这里钳制到 src_min，
+    # 只有原始清音帧（f0 <= 0）保持 0
     f0 = apply_pitch_map(f0, *pitch_map)
 
     # 清音帧保持 0：SineGen 据此走噪声激励，离散 bin 落 1

@@ -135,11 +135,12 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max, knee=None):
     在 MIDI 半音尺度上做映射，而不是 Hz 尺度：Hz 尺度线性映射的压缩比随音高
     变化，旋律会变形。半音尺度下所有音程统一缩放为 k 倍，相对形状不变。
 
-    三段的处理规则不同，原因是这三批帧的性质不同：
+    各段的处理规则不同，原因是这些帧的性质不同：
 
-    - **`f0 < src_min`（低端越界）→ 0**，交给下游当 UV。这批帧几乎都不是真
-      音高：RMVPE 在气声、清音边缘会报 40~54 Hz。转 0 是**归类**而不是兜底，
-      钳制反而会把气声压成一个低频嗡鸣。
+    - **`f0 <= 0`（原始清音）→ 0**，保持清音语义，交给下游当 UV。
+    - **`0 < f0 < src_min`（低端正帧）→ 钳制到 src_min**：输入侧钳到
+      `src_min` 后参与映射，输出落在 `dst_min`。不把它归成清音（0），
+      避免把被低置信度/伪影报低的正帧切成噪声激励。
     - **`src_min ≤ f0 ≤ src_max` → 线性**，斜率
       `k = (dst_max_m - 余量 - dst_min_m) / (src_max_m - src_min_m)`。
     - **`f0 > src_max`（高端越界）→ 指数饱和**：
@@ -169,8 +170,8 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max, knee=None):
             25% 收缩，避免主体段宽度被吃成 0。
 
     Returns:
-        映射后的 F0，类型与输入一致，恒落在 `[dst_min, dst_max]`；
-        清音帧与低端越界帧为 0
+        映射后的 F0，类型与输入一致；清音帧为 0，
+        其余帧恒落在 `[dst_min, dst_max]`（低端正帧钳到 `dst_min`）
     """
     # 参数下限保护：避免 hz_to_midi(0) = -inf 导致 NaN
     _MIN_FREQ = 1.0
@@ -203,9 +204,10 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max, knee=None):
                     _PITCH_MAP_TAIL_ROOM_MAX_RATIO * (dst_max_m - dst_min_m))
     k = (dst_max_m - tail_room - dst_min_m) / (src_max_m - src_min_m)
 
-    # 清音掩码在钳制前取：钳制把 0 抬到 1e-6，之后就找不到哪些是 UV 帧了
+    # 清音掩码必须在钳制前取：把 0 钳到 src_min 后就找不到哪些是 UV 帧了
     uv_mask = f0 <= 0
-    f0_m = hz_to_midi(ops.clip(f0, 1e-6, None), ops.xp)   # Hz → MIDI 半音
+    # 低端钳制在输入侧做：0 < f0 < src_min 按 src_min 参与映射（输出 dst_min）
+    f0_m = hz_to_midi(ops.clip(f0, src_min, None), ops.xp)   # Hz → MIDI 半音
 
     ratio = (f0_m - c_src_min) / (c_src_max - c_src_min)   # 半音尺度线性映射
     out_m = c_dst_min + ratio * ((c_dst_max - tail_room) - c_dst_min)
@@ -216,19 +218,17 @@ def apply_pitch_map(f0, src_min, src_max, dst_min, dst_max, knee=None):
         out_m = ops.xp.minimum(out_m, c_dst_max)
     else:
         # 上尾指数饱和。参数上界钳到 0：ratio ≤ 1 的帧本来会被 where 丢掉，但它们的
-        # exp 参数在低端会变成正的大数（f0→0 时 (f0_m - src_max_m) 极负），不钳会
-        # 溢出成 inf。钳到 0 后 exp ∈ (0, 1]，形状定形、无 inf、可进 CUDA Graph。
+        # exp 参数在低端会变成正的大数（f0_m - src_max_m 为负，低端钳到 src_min 时
+        # 同样如此），不钳会溢出成 inf。钳到 0 后 exp ∈ (0, 1]，形状定形、无 inf、
+        # 可进 CUDA Graph。
         tail_arg = ops.clip(-k * (f0_m - c_src_max) / tail_room, None, 0.0)
         tail_m = c_dst_max - tail_room * ops.xp.exp(tail_arg)
         out_m = ops.where(ratio > 1, tail_m, out_m)
 
-    # 越界判定必须在 ratio 上做：算成 Hz 再比边界会因为浮点误差把边界帧判成越界。
-    # 判据用「原声音域」而非「目标边界」——两者等价（映射是从 src 映到 dst），
-    # 但前者不依赖映射后的数值，边界帧（ratio 恰为 0 或 1）不会误伤。
-    below = ratio < 0
     out = midi_to_hz(out_m, ops.xp)   # MIDI → Hz
-    # 原始 UV 帧 + NaN/inf 帧 + 低端越界帧 → 输出 0
-    return ops.where(uv_mask | below, ops.zeros_like(out), ops.nan_to_num(out))
+    # 只有原始 UV 帧（以及 NaN 帧，经 nan_to_num）→ 0；
+    # 低端正帧已在输入侧钳到 src_min，落到 dst_min
+    return ops.where(uv_mask, ops.zeros_like(out), ops.nan_to_num(out))
 
 
 def _f0_to_mel(f0, xp):

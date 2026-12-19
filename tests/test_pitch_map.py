@@ -2,8 +2,8 @@
 
 关键契约（用户裁定，勿动）：
 - 半音尺度映射，主体段按常数斜率 k 缩放（k<1 时压缩——刻意的变声效果）
-- **低端**越界（f0 < src_min）转 0：那批帧多是气声被 RMVPE 报成的低频伪影，
-  钳制会把它们压成一个低频嗡鸣
+- **低端**正帧（0 < f0 < src_min）钳制到 src_min（输出 dst_min），不转 0；
+  只有原始清音（f0 <= 0）保持 0
 - **高端**越界（f0 > src_max）指数饱和到 dst_max，不清零也不钳制：清零让谐波
   变成噪声激励（整段嘶哑），钳制让整段恒定在一个频率（机械单音），折八度是
   12 半音跳变（跑调）。饱和保留「音还在往上走但走不动了」，且恒不越过
@@ -71,12 +71,12 @@ class TestPitchMap(unittest.TestCase):
             float(hz_to_midi(torch.tensor(640.0))) - float(hz_to_midi(torch.tensor(40.0)))))
         self.assertAlmostEqual(dist_out, dist_in * k, places=3)
 
-    def test_below_src_min_becomes_unvoiced(self):
-        """低于 src_min 的帧转 0，不再钳到 dst_min。"""
+    def test_below_src_min_clamps_to_src_min(self):
+        """0 < f0 < src_min 的正帧按 src_min 参与映射，输出 dst_min，不转 0。"""
         f0 = torch.tensor([10.0, 20.0])
         out = apply_pitch_map(f0, 40.0, 640.0, 120.0, 720.0)
         for v in out:
-            self.assertEqual(float(v), 0.0)
+            self.assertAlmostEqual(float(v), 120.0, places=3)
 
     def test_boundaries_themselves_stay_voiced(self):
         """恰在 src_min / src_max 上的帧必须是浊音，不能被判成越界。
@@ -111,15 +111,12 @@ class TestPitchMap(unittest.TestCase):
         self.assertGreater(float(out[1]), float(out[0]),
                            "余量没收缩，主体段被压成零宽度")
 
-    def test_fry_registers_become_unvoiced(self):
-        """气泡音段（30~60Hz，低于 src_min）转清音，而不是全落到 dst_min。
-
-        这类帧多是气声被 RMVPE 报成的低频伪影，本来就是清音。
-        """
+    def test_fry_registers_clamped_not_unvoiced(self):
+        """低于 src_min 的正帧钳制到 src_min，输出统一落在 dst_min，不转清音。"""
         fry = torch.tensor([30.0, 40.0, 50.0, 60.0])
         out = apply_pitch_map(fry, 80.0, 640.0, 180.0, 800.0)
         for v in out:
-            self.assertEqual(float(v), 0.0)
+            self.assertAlmostEqual(float(v), 180.0, places=3)
 
     def test_uv_frames_stay_zero(self):
         f0 = torch.tensor([0.0, 200.0, 0.0])

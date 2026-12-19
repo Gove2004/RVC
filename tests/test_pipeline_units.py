@@ -283,14 +283,15 @@ class TestPitchMapBackends(unittest.TestCase):
         np.testing.assert_allclose(got, expected, rtol=1e-5)
 
     def test_out_of_range_ends_handled_differently(self):
-        """低端越界归零，高端越界饱和——两端的处理规则不同，别对称化。"""
+        """低端正帧钳到 dst_min，高端越界饱和，原始清音保持 0。"""
         from rvc.pipeline.pitch.postprocess import apply_pitch_map
 
         f0 = self._f0()
         out = apply_pitch_map(f0, 60, 720, 160, 720)
         self.assertTrue(np.all(out[:5] == 0), "清音帧必须保持 0，不能被映射成有声")
-        below = f0 < 60
-        self.assertTrue(np.all(out[below] == 0), "低端越界必须归零（气声误报不是音高）")
+        below = (f0 > 0) & (f0 < 60)
+        self.assertTrue(np.allclose(out[below], 160.0, atol=1e-3),
+                        "低端正帧必须钳到 dst_min（src_min 的映射值）")
         above = f0 > 720
         self.assertTrue(np.all(out[above] > 0), "高端越界不许转清音——会变成嘶哑气声")
         self.assertTrue(np.all(out[above] <= 720.0 + 1e-3), "高端越界必须停在 dst_max 以内")
