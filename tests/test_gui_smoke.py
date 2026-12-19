@@ -987,6 +987,17 @@ class TestToolsTab(unittest.TestCase):
         self.assertEqual(self.host.status_line.text(), "就绪")
 
 
+class TestTrayTip(unittest.TestCase):
+    """托盘悬停文本：音高 + 延迟，两者都无值时显示占位。"""
+
+    def test_formats_pitch_and_delay(self):
+        from gui.view.tray import format_tray_tip
+
+        self.assertEqual(format_tray_tip(220.4, 68.2), "220hz 68ms")
+        self.assertEqual(format_tray_tip(0.0, 68.0), "0hz 68ms")
+        self.assertEqual(format_tray_tip(-5.0, -1.0), "-")
+
+
 class TestTabSet(unittest.TestCase):
     """主窗口的页签集合与顺序。
 

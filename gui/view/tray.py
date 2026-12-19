@@ -18,6 +18,15 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def format_tray_tip(pitch_hz: float, measure_ms: float) -> str:
+    """托盘悬停文本：音高与延迟，格式「220hz 68ms」；两者都无值时为「-」。"""
+    pitch = max(0.0, float(pitch_hz or 0.0))
+    delay = max(0.0, float(measure_ms or 0.0))
+    if pitch <= 0 and delay <= 0:
+        return "-"
+    return f"{pitch:.0f}hz {delay:.0f}ms"
+
+
 def _draw_icon(base_color: QColor) -> QIcon:
     """程序内绘制托盘图标：圆底（底色区分状态）+ 白色声波条。"""
     pm = QPixmap(64, 64)
@@ -132,7 +141,8 @@ class SystemTray:
         if snap is None:
             snap = self.window.controller.snapshot()
         if snap.running:
-            icon, tip = self._icon_active, (f"{snap.measure_ms:.0f}ms" if snap.measure_ms > 0 else "-")
+            icon = self._icon_active
+            tip = format_tray_tip(snap.input_pitch, snap.measure_ms)
         elif self.window.controller.passthrough_running:
             icon, tip = self._icon_pass, "原声直通中"
         else:
