@@ -1,4 +1,4 @@
-"""rvc.pipeline.pitch.postprocess — 音域映射与清音插值的核心语义。
+"""rvc.pipeline.pitch.postprocess — 音域映射与清音后处理的核心语义。
 
 关键契约（用户裁定，勿动）：
 - 半音尺度映射，主体段按常数斜率 k 缩放（k<1 时压缩——刻意的变声效果）
@@ -210,17 +210,39 @@ class TestPostprocessTwoOutputs(unittest.TestCase):
     def test_unvoiced_frames_stay_silent_in_both_outputs(self):
         from rvc.pipeline.pitch.extractor import postprocess_f0
 
-        f0 = torch.tensor([0.0, 0.0, 220.0, 0.0], dtype=torch.float32)
+        f0 = torch.tensor([0.0, 0.0, 220.0, 0.0, 0.0], dtype=torch.float32)
         # 五元组而非 config：实时路径整体快照后传入，避免逐字段活读撕裂
         pitch, pitchf = postprocess_f0(f0, "cpu", (100.0, 500.0, 200.0, 800.0, 1.5))
         # 清音帧 pitchf 必须是 0：SineGen 以 f0>0 判浊，0 才切到噪声激励
         self.assertEqual(float(pitchf[0]), 0.0)
+        self.assertEqual(float(pitchf[1]), 0.0)
         self.assertEqual(float(pitchf[3]), 0.0)
+        self.assertEqual(float(pitchf[4]), 0.0)
         self.assertGreater(float(pitchf[2]), 0.0)
         # 同一批帧在离散侧落 bin 1（bin1 = f0<=0）
         self.assertEqual(int(pitch[0]), 1)
+        self.assertEqual(int(pitch[1]), 1)
         self.assertEqual(int(pitch[3]), 1)
+        self.assertEqual(int(pitch[4]), 1)
         self.assertGreater(int(pitch[2]), 1)
+
+    def test_formant_shift_and_pitchf_scale_match_upstream(self):
+        """上游 key - formant_shift：pitch 按因子压低，pitchf 再乘 rl2/L。"""
+        from rvc.pipeline.pitch.extractor import postprocess_f0
+
+        f0 = torch.full((8,), 220.0, dtype=torch.float32)
+        pitch_map = (100.0, 500.0, 200.0, 800.0, 660.0)
+        base_pitch, base_pitchf = postprocess_f0(f0, "cpu", pitch_map)
+        factor = 2.0 ** (2.0 / 12.0)
+        rl2 = int(math.ceil(11 * factor))
+        pitch, pitchf = postprocess_f0(
+            f0, "cpu", pitch_map,
+            formant_factor=factor, pitchf_scale=rl2 / 11,
+        )
+        self.assertLess(int(pitch[0]), int(base_pitch[0]),
+                        "formant 抬起时离散 bin 应先按因子压低")
+        expected = base_pitchf * (rl2 / (11 * factor))
+        torch.testing.assert_close(pitchf, expected)
 
 
 class TestPitchMapSnapshot(unittest.TestCase):

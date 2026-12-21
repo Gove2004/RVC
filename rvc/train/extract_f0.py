@@ -1,7 +1,7 @@
 """训练用 F0 提取 — 批量把切片 wav 转成离散/连续 F0 npy。
 
-与推理侧同一套规则（`pitch/postprocess` 单源）：清音帧在连续 F0（`2b-f0nsf`）
-里保持 0、在离散 bin（`2a_f0`）里落 1，两条产物取自同一条未插值的轨道。
+与推理侧同一套规则（`pitch/postprocess` 单源）：清音帧不插值，连续 F0
+（`2b-f0nsf`）保持 0、离散 bin（`2a_f0`）落 1。
 """
 import json
 from pathlib import Path

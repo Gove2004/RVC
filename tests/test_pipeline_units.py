@@ -7,6 +7,7 @@
 - normalize_f0_to_coarse 的 torch 分支必须与 numpy 分支逐值等价，且不使用
   布尔掩码索引（数据依赖形状 → 每块强制同步 + 无法进 CUDA Graph）
 """
+import math
 import os
 import threading
 import unittest
@@ -363,47 +364,38 @@ class TestFormantRestartSemantics(unittest.TestCase):
         params.voice.formant = -2.5
         self.assertEqual(runner.state.formant_factor, before)
 
-    def test_stage_formant_uses_quantized_frames(self):
-        """压缩比例由量化后的合成帧数决定：rl2 帧压回合成窗帧数帧。"""
-        from rvc.pipeline.synthesis import quantize_formant_frames
+    def test_stage_formant_uses_upstream_resample_freqs(self):
+        """上游公式：upp_res=floor(factor*sr/100)，在模型采样率域重采样。"""
+        from rvc.pipeline.synthesis import formant_resample_freqs, quantize_formant_frames
 
-        runner, _ = self._runner(0.0)
+        runner, _ = self._runner(2.5)
         state = runner.state
-        win = state.synth_window_frames
         state.formant_factor = 2 ** (2.5 / 12)
-        rl2 = quantize_formant_frames(win, state.formant_factor)
-        self.assertNotEqual(rl2, win, "2.5 半音必须真的换档，否则测不到拉伸")
+        rl2 = quantize_formant_frames(state.return_length, state.formant_factor)
+        self.assertNotEqual(rl2, state.return_length,
+                            "2.5 半音必须真的换档，否则测不到拉伸")
         runner.ctx.return_length2 = rl2
-        expected = (state.block_samples + state.sola_buffer_samples
-                    + state.sola_search_samples)
-        # 拉伸域里覆盖一整块所需的样本数（合成器按 ceil 出窗，必须够）
-        need = (expected * rl2 + win - 1) // win
+        orig, new = formant_resample_freqs(state.formant_factor, state.model_sr)
+        need = state.return_length * orig
         out = runner._stage_formant(torch.ones(need))
-        self.assertEqual(out.shape[0], expected, "formant 处理后必须对齐到固定块长")
-        self.assertGreater(float(out[-1]), 0.0,
-                           "尾部被补零了——合成窗没给够拉伸样本")
+        self.assertEqual(out.shape[0], state.return_length * new,
+                         "模型率域重采样后应回到 return_length * (sr // 100) 样本")
 
-    def test_stage_formant_is_identity_when_frames_are_neutral(self):
+    def test_stage_formant_is_identity_when_neutral(self):
         runner, _ = self._runner(0.0)
         state = runner.state
-        state.formant_factor = 1.2          # 原始因子不为 1
-        runner.ctx.return_length2 = state.synth_window_frames   # 但量化后落回基准帧数
-        expected = (state.block_samples + state.sola_buffer_samples
-                    + state.sola_search_samples)
+        state.formant_factor = 1.0
+        runner.ctx.return_length2 = state.return_length
+        expected = state.return_length * (state.model_sr // 100)
         infer = torch.zeros(expected)
         self.assertIs(runner._stage_formant(infer), infer)
 
 
-class TestFormantDoesNotShiftPitch(unittest.TestCase):
-    """性别因子只该移动共振峰，不能顺带改音高。
+class TestFormantMatchesUpstream(unittest.TestCase):
+    """formant 后处理按上游 rtrvc.py：F0 提取偏移 key-formant，pitchf 再乘
+    return_length2 / return_length。"""
 
-    合成器按 return_length2 帧合成时会把谐波源 interpolate 到 n*upp，这一步
-    的时长拉伸本身就把搬回 return_length 帧时的升频抵掉了；若再多乘一次
-    return_length2/return_length，音高会被抬一遍（实测 formant=+2.5 时
-    396Hz → 460Hz）。所以 pitchf 必须原样返回。
-    """
-
-    def _pitchf_for(self, formant_factor: float) -> torch.Tensor:
+    def _outputs(self, formant_factor: float):
         from rvc.core.config import InferenceParams
         from rvc.pipeline.context import InferenceContext
         from rvc.pipeline.pipeline import InferencePipeline
@@ -415,19 +407,22 @@ class TestFormantDoesNotShiftPitch(unittest.TestCase):
         pipe.state.return_length = 31
         pipe.state.formant_factor = formant_factor
         pipe.ctx = InferenceContext()
-        # 音域映射五元组由块首快照提供（reset 从 config 整体取一次）
         pipe.ctx.reset(InferenceParams())
-        # 量化后的合成帧数是「最可能被顺手乘进 pitchf」的那个量，一并摆好
         pipe.ctx.return_length2 = quantize_formant_frames(31, formant_factor)
         pipe.ctx.f0_raw = torch.full((1, 16), 200.0)
-        _, pitchf = pipe._stage_postprocess_f0(pipe.ctx)
-        return pitchf
+        pitch, pitchf = pipe._stage_postprocess_f0(pipe.ctx)
+        return pitch, pitchf
 
-    def test_pitchf_is_independent_of_formant(self):
-        base = self._pitchf_for(1.0)
-        shifted = self._pitchf_for(36 / 31)
-        torch.testing.assert_close(shifted, base,
-                                   msg="formant 比例不许进入 pitchf，否则音高会跟着走")
+    def test_pitchf_is_scaled_by_return_length2_ratio(self):
+        base_pitch, base_pitchf = self._outputs(1.0)
+        factor = 2 ** (2.0 / 12)
+        pitch, pitchf = self._outputs(factor)
+        from rvc.pipeline.synthesis import quantize_formant_frames
+        rl2 = quantize_formant_frames(31, factor)
+        expected = base_pitchf * (rl2 / (31 * factor))
+        torch.testing.assert_close(pitchf, expected)
+        self.assertLess(int(pitch[0, 0]), int(base_pitch[0, 0]),
+                        "离散 bins 应体现 key - formant_shift 的压低")
 
 
 class TestNoLiveFormantPath(unittest.TestCase):
@@ -474,34 +469,25 @@ class TestRunnerPrewarmWiring(unittest.TestCase):
 class TestFormantPrewarmCoverage(unittest.TestCase):
     """预捕获必须覆盖滑条上的每一个位置，否则拖动时仍会在回调线程补捕获。"""
 
-    def test_stretch_and_compression_are_exact_reciprocals(self):
-        """拉伸比 rl2/win 与压缩比 new/orig 必须严格互逆。
+    def test_formant_frames_use_upstream_ceil(self):
+        """上游 return_length2 = ceil(return_length * factor)。"""
+        from rvc.pipeline.synthesis import quantize_formant_frames
+        for rl in (11, 16, 31, 47):
+            self.assertEqual(quantize_formant_frames(rl, 1.0), rl)
+            factor = 2.0 ** (2.5 / 12.0)
+            self.assertEqual(quantize_formant_frames(rl, factor),
+                             math.ceil(rl * factor))
 
-        重采样只接受整数频率，按采样率的厘秒率去近似（orig ≈ factor·sr/100）
-        会差千分之一量级：formant=1.1 时音高偏低 1.7 音分、每块漏几个样本。
-        """
-        from fractions import Fraction
-
-        from rvc.pipeline.synthesis import formant_resample_pair, quantize_formant_frames
-
-        for window in (19, 31, 47):
+    def test_resample_freqs_match_upstream_formula(self):
+        """上游 upp_res = floor(factor * sr // 100)，new = sr // 100。"""
+        from rvc.pipeline.synthesis import formant_resample_freqs
+        for sr in (40000, 48000):
             for semitone in (-2.5, -1.0, 0.0, 1.1, 2.5):
                 factor = 2.0 ** (semitone / 12.0)
-                rl2 = quantize_formant_frames(window, factor)
-                orig, new = formant_resample_pair(rl2, window)
-                self.assertEqual(orig, rl2)
-                self.assertEqual(new, window)
-                self.assertEqual(Fraction(new, orig),
-                                 Fraction(1) / Fraction(rl2, window),
-                                 f"window={window} 半音={semitone} 的比例不互逆")
-
-    def test_neutral_formant_is_exact_noop(self):
-        """中性点（0 半音）必须落回基准帧数，且这一档不触发重采样。"""
-        from rvc.pipeline.synthesis import formant_resample_pair, quantize_formant_frames
-        for rl in (16, 31, 47):
-            self.assertEqual(quantize_formant_frames(rl, 1.0), rl)
-            orig, new = formant_resample_pair(rl, rl)
-            self.assertEqual(orig, new)
+                upp_res, new = formant_resample_freqs(factor, sr)
+                self.assertEqual(upp_res, int(math.floor(factor * sr // 100)))
+                self.assertEqual(new, sr // 100)
+            self.assertEqual(*formant_resample_freqs(1.0, sr))
 
     def test_every_slider_position_hits_a_prewarmed_slot(self):
         from rvc.core.config import FORMANT_MAX, FORMANT_MIN

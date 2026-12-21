@@ -7,7 +7,7 @@
   ├─ stage_preprocess   work 缓冲滚动 + work_sr→16k 重采样（只写当前块）
   ├─ stage_features     HuBERT 全窗特征（50fps）；F0 原始提取在 side stream 异步启动
   ├─ stage_f0           F0 同步/截断 + 音域映射/离散化 + 特征 ×2 上采样(100fps)
-  ├─ stage_synthesis    合成器推理（确定性噪声场）→ 模型率→work_sr 重采样 → formant → 长度对齐
+  ├─ stage_synthesis    合成器推理（确定性噪声场）→ formant（模型率域）→ 模型率→work_sr 重采样 → 长度对齐
   └─ stage_output       RMS 响度混合 → SOLA 拼接 → 硬钳位 → 硬件输出（主 + 可选副）
 ```
 
@@ -186,8 +186,8 @@ skip_head=250、return_length=11：
   `SineGen` 的相位累加从本块 f0 的第 0 帧起算（= 把窗口起点当相位零点），不累加
   绝对相位就会让同一段内容在相邻块里带不同起始相位。
   - 步长按内容算：z 场 `adv` 帧；激励场 `adv·upp` 样本（SineGen 收的是**未拉伸**
-    的 `return_length` 帧，stretching 发生在它之后，故不随 formant 档位变）；
-    相位增量 = `Σf0·upp/sr`（周）取模 1。
+    的合成窗帧，stretching 发生在它之后，故帧数不随 formant 档位变）；
+    相位增量 = `Σf0·upp/sr`（周）取模 1，f0 取后处理后的 pitchf。
   - 三者都是**图输入张量**，全部必填：形状不符当场 raise，没有静默退回随机采样。
     激励噪声尤其不能留给图内的 `randn_like`：curand 状态会被固化进图，回放永远
     得到同一组数。
@@ -198,15 +198,16 @@ skip_head=250、return_length=11：
     场已被推进）。
   - 契约锁在 `tests/test_noise_field_roll.py`（滚动语义/步长/乒乓/轴）与
     `tests/test_noise_z_shape.py`（形状推导）。`upp = prod(upsample_rates)`。
-- **F0 后处理产出两个量，取自同一条轨道**（映射 → 离散化），**清音帧不插值**。
-  - **连续 `pitchf`（喂 `SineGen`）**：清音帧是 0。`SineGen` 以 `f0>0` 判浊，于是
-    这些帧走噪声激励分支（`noise_amp = uv·0.003 + (1-uv)·0.1/3`，清音是浊音的
-    11 倍），而不是正弦分支——擦音段本来就只有噪声，补一个邻帧音高会让它多叠
-    一条被抹平的基频。
-  - **离散 `pitch`（喂 `enc_p`）**：同一轨道离散化，清音帧落 bin 1（bin1 = f0<=0）。
-    底模训练数据里 bin 1 是插值掉的（`compute_f0` 里 `f0[uv] = np.interp(...)` 之后
-    才存 `2b-f0nsf`），**这里是刻意保留的分布外条件**：代价是擦音段多一条低频音，
-    换来的是清音段不被强行填成有声。
+- **F0 后处理产出两个量，取自同一条轨道**（映射 → formant 偏移 → 离散化），
+  **清音帧不插值**。
+  - 连续 `pitchf`（喂 `SineGen`）：清音帧是 0，`SineGen` 据此走噪声激励分支
+    （`noise_amp = uv·0.003 + (1-uv)·0.1/3`）；formant 非零时再按上游乘
+    `return_length2 / return_length`。
+  - 离散 `pitch`（喂 `enc_p`）：同一轨道离散化，清音帧落 bin 1（bin1 = f0<=0）。
+  - **不做清音插值**：上游 realtime 的 `np.interp` 只作用于约 150–320ms 的
+    短尾窗；本项目滚动窗有 2.5s，照搬会把上一个音高平铺到整段悄悄话上，
+    让 `SineGen` 切到正弦激励，听感变成平调怪音（历史测量见
+    [measurements.md](measurements.md)）。
   训练侧提取落盘的正是这两个量，规则一致（`F0_PIPELINE_VERSION` 管重算）。
 - **音域映射对两端越界的处理不对称**（`apply_pitch_map`）：映射是半音尺度的，
   `ratio ∈ [0,1]` 恰好等价于 `f0 ∈ [src_min, src_max]`，所以"撞目标边界"与
@@ -225,18 +226,25 @@ skip_head=250、return_length=11：
     "给模型喂超限音高"这条失效路径在代码层面被消除，不再依赖用户把参数设对。
   - 推论：`src_min/src_max` 是"有效区间"，设窄了高端会被压进饱和段（音高顶住），
     低端正帧会被钳到 `dst_min`（不转清音）。
-- **formant 是可变速率式搬移，分辨率 1/return_length 是结构性代价**：内部拉伸帧数
-  `n` 必须与输出重采样比例严格相等（`n/return_length`），否则音高和时长都会跟着偏；
-  `n` 只能取整，所以滑条再怎么细分也只有 `n` 个可听档位（`quantize_formant_frames`
-  用四舍五入让中性点精确落在 1.0，量化误差两侧对称）。预捕获量程必须用同一个函数
-  枚举（`buffers.formant_frame_range`），少一档就会在回调线程现场捕获。
+- **formant 计算按上游 `rtrvc.py` 恢复**：
+  - `factor = 2^(formant/12)`；
+  - `return_length2 = ceil(return_length * factor)`（基准是消费区
+    `return_length`；带 decoder 上下文时 `Synthesizer.infer` 按同一拉伸比换算
+    整窗总帧数）；
+  - F0 提取按 `key - formant_shift` 等效为映射后 F0 除以 `factor`，离散化后
+    连续 `pitchf` 再乘 `return_length2 / return_length`（清音帧仍保持 0）；
+  - 输出侧先取前 `return_length * upp_res` 个样本，再按
+    `upp_res = floor(factor * model_sr / 100)` → `model_sr // 100` 在模型采样率域
+    重采样，之后才做模型率→work_sr 重采样。
+  预捕获量程用同一个 `quantize_formant_frames` 枚举
+  （`buffers.formant_frame_range`），少一档就会在回调线程现场捕获。
 - **正弦源的相位必须在 fp32 里算**（`SineGen._f02sine`）：f0 是 fp16，但逐样本
   相位在一帧内能到几个周期，fp16 的 ulp 在那里是 0.004 量级——直接把整个算式
   放 fp16，实测与 fp32 参考的 SNR 只有 16–30dB（428Hz 时 max|Δ|=0.27）。训练是
   fp32，模型学到的源是干净的，推理侧算完再落回输入 dtype。
-- **调 formant 不能动 pitchf**：decoder 里 `n_res` 的 interpolate 已把时长拉伸的降频
-  抵掉；再乘一次比例音高会被抬一遍（实测 +2.5 档 396Hz→460Hz）。`pitchf` 原样进
-  合成器，实测三档输出基频一致（396.04Hz）、频谱质心随档位移动（1173→1378/1031Hz）。
+- **formant 的 pitchf 补偿按上游恢复**：连续 `pitchf` 会乘
+  `return_length2 / return_length`，离散 bin 保持 `key - formant_shift` 压低后的值；
+  两者与模型率域 `upp_res` 重采样一起构成上游的共振峰搬移链路（见上）。
 - 合成器成本已是裁剪后的：`SynthesizerTrnMsNSFsid.infer` 自己按
   `skip_head`/`return_length` 切尾，真正进网络的只有几十帧。
   `FLOW_CONTEXT_COMPENSATION_FRAMES` 是 flow 分支相对 decoder 必须多看的上下文帧数，

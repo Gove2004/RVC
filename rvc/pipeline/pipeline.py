@@ -6,8 +6,9 @@
 - extract_features（stage_features：HuBERT 特征提取；F0 原始提取也在本方法末尾启动）
   → postprocess_features（stage_f0：F0 同步/截断 + 后处理 + 特征上采样）
   → synthesize_audio（stage_synthesis）
-- formant 因子存于 state.formant_factor；量化后的合成帧数写在 ctx.return_length2，
-  输出侧再用同一对整数把帧数压回来（见 synthesis.formant_resample_pair）
+- formant 因子存于 state.formant_factor；按上游 rtrvc.py 向上取整后的消费帧数
+  写在 ctx.return_length2，输出侧按 upp_res = floor(factor * model_sr / 100)
+  重采样（见 synthesis.formant_resample_freqs）
 
 对外接口：__init__ / load() / extract_features() / postprocess_features() / synthesize_audio()
 """
@@ -83,9 +84,10 @@ class InferencePipeline:
         注意：ctx.reset() 由 inference_runner 在调用本方法前执行（runner 管理 ctx 生命周期），
         本方法不 reset ctx，只填充本阶段字段。
 
-        formant 因子从 state.formant_factor 读，量化成合成帧数写入
-        ctx.return_length2；输出侧按同一对整数把帧数压回来（见
-        synthesis.formant_resample_pair），比例不在管线里以浮点传递。
+        formant 因子从 state.formant_factor 读，按上游 rtrvc.py 口径向上取整
+        写入 ctx.return_length2（ceil(return_length * factor)）；输出侧再按
+        upp_res = floor(factor * model_sr / 100) 重采样（见
+        synthesis.formant_resample_freqs）。
         本方法不接受 config 参数——那会和 ctx.config 构成两个真相源。
 
         输入音频固定取自 state.input_wav_16k（16kHz 滚动缓冲区），它是本阶段
@@ -98,11 +100,10 @@ class InferencePipeline:
         state = self.state
         ctx = self.ctx
 
-        # formant 的帧数基准是**合成窗帧数**（return_length + decoder 上下文）：
-        # infer 里的 n_res 与输出重采样的比例都以这个长度为准，按 return_length
-        # 算会让拉伸比例与实际喂进 decoder 的帧数对不上（音高与时长一起偏）。
+        # 与上游 rtrvc.py 一致：return_length2 = ceil(return_length * factor)，
+        # 基准是消费区 return_length；decoder 上下文由 infer 内部按同一比例换算。
         ctx.return_length2 = quantize_formant_frames(
-            state.synth_window_frames, state.formant_factor)
+            state.return_length, state.formant_factor)
 
         # 只提取 HuBERT 特征（50fps）。
         #
@@ -238,9 +239,11 @@ class InferencePipeline:
         ctx._f0_raw_untruncated = None
 
     def _stage_postprocess_f0(self, ctx: InferenceContext):
-        """F0 后处理（音域映射 + 离散化）。
+        """F0 后处理（音域映射 + 共振峰偏移 + 离散化）。
 
-        pitchf 原样返回：formant 的比例补偿由合成器的 n_res 插值负责。
+        formant 按上游 rtrvc.py：F0 提取用 `key - formant_shift` 等效为映射后
+        除以 formant_factor；清音帧保持 0 不插值，离散化后连续 pitchf 再乘
+        `return_length2 / return_length`。
 
         Returns:
             (pitch, pitchf): 离散 F0、连续 F0，各 (1, p_len)
@@ -261,11 +264,9 @@ class InferencePipeline:
             f0_raw_flat,
             state.device,
             ctx.pitch_map,
+            formant_factor=state.formant_factor,
+            pitchf_scale=ctx.return_length2 / state.return_length,
         )
-
-        # **不要在这里乘 formant 比例**：合成器按 return_length2 帧合成时会把
-        # 谐波源和隐变量一起 interpolate 到 n·upp（见 GeneratorNSF.forward），
-        # 恰好抵掉重采样回 return_length 帧的升频。再乘一次会让音高也抬上去。
         return pitch[None, :], pitchf[None, :]
 
     def _stage_upsample_features(self, feats: torch.Tensor) -> torch.Tensor:

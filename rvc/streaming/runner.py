@@ -25,7 +25,7 @@ from rvc.core.constants import (
     HUBERT_FRAME_SIZE,
     HUBERT_SAMPLE_RATE,
 )
-from rvc.pipeline.synthesis import apply_formant_resample, formant_resample_pair
+from rvc.pipeline.synthesis import apply_formant_resample, formant_resample_freqs
 from rvc.streaming.buffers import buffer_geometry, formant_frame_range
 from rvc.streaming.effects import AudioProcessor
 from rvc.streaming.output import write_main_output
@@ -86,7 +86,7 @@ class InferenceRunner:
         # 启动时以配置值初始化，会话内不再改写：formant 下次启动才生效，
         # 改值由 GUI 停止转换，下次启动的新 runner 重新从这里取配置值。
         # 每换一个 formant 档位就是另一张合成器图（输出形状随 return_length2 变），
-        # 全量程档位在 prewarm_formant 里预捕获，运行中只回放。
+        # 全量程档位在 prewarm_formant 里预捕获，运行中只回放（上游 rtrvc 口径）。
         state.formant_factor = 2.0 ** (float(self.runtime_params.voice.formant) / 12.0)
 
         # work_sr 滚动缓冲区
@@ -258,9 +258,9 @@ class InferenceRunner:
         """预捕获给定 formant 量程内各档位的合成器图（必须在音频流启动前调用）。
 
         formant 经 return_length2 决定合成器输出形状，每换一个整数帧数就是另一
-        张图，各持一份私有显存池。帧数的基准是**合成窗帧数**（含 decoder 上下文，
-        见 synth_window_frames）——infer 里的 n_res 就是按它取的，按 return_length
-        取会少覆盖几档。缺图时捕获发生在音频回调线程里，单张捕获约 1s
+        张图，各持一份私有显存池。帧数的基准是消费区 **return_length**（上游
+        `ceil(return_length * factor)`；decoder 上下文的比例由此在 infer 内部
+        换算，不增加档位）。缺图时捕获发生在音频回调线程里，单张捕获约 1s
         （实测，首张含 cuDNN 冷启更贵），对听者就是一次断音。实时启动传入全量程
         （FORMANT_MIN..FORMANT_MAX，见 VoiceEngine._make_runner）：formant 下次
         启动才生效，运行中只回放，量程内每一档都必须在开流前备好。图挂在共享缓存
@@ -277,14 +277,14 @@ class InferenceRunner:
             return
 
         saved = state.formant_factor
-        ratio = state.synth_window_frames
+        ratio = state.return_length
         frames = state.block_samples
         indata = np.zeros((frames, state.channels), dtype=np.float32)
         outdata = np.zeros((frames, state.channels), dtype=np.float32)
         try:
             with torch.inference_mode():
-                for frames_rl2 in formant_frame_range(state.synth_window_frames, formant_min, formant_max):
-                    # 该档位的代表因子：ceil(rl * (rl2/rl)) 恰为 rl2
+                for frames_rl2 in formant_frame_range(state.return_length, formant_min, formant_max):
+                    # 该档位的代表因子：ceil(rl * (rl2/rl)) 恰为 rl2（上游帧数口径）
                     state.formant_factor = frames_rl2 / ratio
                     self.process_block(indata, outdata, frames)
             if torch.cuda.is_available():
@@ -352,7 +352,7 @@ class InferenceRunner:
         stage_input：硬件输入 + 缓冲区滚动 + work_sr→16k 重采样
         stage_features / stage_f0：HuBERT 特征 + F0 原始提取
         （F0 后处理 + 特征上采样在 postprocess_features）
-        stage_synthesis：合成器推理 + 模型→工作采样率重采样 + formant + 长度对齐
+        stage_synthesis：合成器推理 + formant（模型率域）+ 模型→工作采样率重采样 + 长度对齐
         stage_output：RMS 混合 + SOLA + 硬件输出
 
         Args:
@@ -382,16 +382,18 @@ class InferenceRunner:
             # ── stage_f0 后处理（F0 后处理 + 特征上采样） ──
             pitch, pitchf, feats = self.pipeline.postprocess_features(feats)
 
-            # ── stage_synthesis：合成器推理 + 模型→工作采样率重采样 ──
+            # ── stage_synthesis：合成器推理 + formant（模型率域）→ 模型→工作采样率重采样 ──
             infer = self.pipeline.synthesize_audio(feats, pitch, pitchf)
             # 相位场前进：下一块窗口起点跨过的正是本块 F0 的前 adv 帧
             self._advance_sine_phase(pitchf)
+            # formant 重采样按上游在模型采样率域完成（upp_res → sr//100），
+            # 之后才做模型率 → 工作采样率重采样
+            infer = self._stage_formant(infer)
             # 模型采样率 → 工作采样率 重采样（如果需要）
             if state.resampler_model_to_work:
                 infer = state.resampler_model_to_work(infer)
-
-            # formant 重采样 + 长度对齐（因子取自 state.formant_factor 快照）
-            infer = self._stage_formant(infer)
+            # 长度对齐到 SOLA 固定消费窗
+            infer = self._stage_align(infer)
 
             # ── stage_output：RMS + SOLA + 硬件输出 ──
             # work 缓冲不含 extra 上下文（见 buffer_geometry），但它比合成窗长
@@ -487,31 +489,38 @@ class InferenceRunner:
     # ── stage_synthesis：formant 重采样 + 长度对齐 ──
 
     def _stage_formant(self, infer: torch.Tensor) -> torch.Tensor:
-        """formant 共振峰偏移（变速率重采样）+ 长度对齐。
+        """formant 共振峰偏移（模型采样率域，按上游 rtrvc.py 公式）。
 
-        拉伸在合成器里（按 n_res 帧合成），压缩在这里，两者用**同一对整数**
-        表达，比例精确互逆——见 formant_resample_pair。比例 1.0（formant=0，
-        即 rl2 == synth_window_frames）时整段跳过。
+        拉伸在合成器里（按 `return_length2 = ceil(return_length * factor)` 帧
+        合成），压缩在这里按上游的 `upp_res = floor(factor * model_sr / 100)`
+        → `model_sr // 100` 重采样：只取前 `return_length * upp_res` 个样本，
+        重采样后长度回到 `return_length * (model_sr // 100)`。之后才交给
+        模型率 → 工作采样率重采样。
 
-        长度对齐的余量是设计好的：`expected` 里的 sola_search 部分 SOLA 从不
-        读取（它只用 block + sola_buffer），所以即使输入略短、尾部补了零，补的
-        也落在这段死区里。合成器那边按 ceil 取窗（见 synthesizer.infer），实际
-        不会短。
+        因子落在 0 半音附近导致 `upp_res == model_sr // 100` 时与上游一致跳过
+        重采样，随后由 `_stage_align` 裁齐到固定消费窗。
+        """
+        state = self.state
+        orig, new = formant_resample_freqs(state.formant_factor, state.model_sr)
+        if orig == new:
+            return infer
+        need = int(state.return_length) * orig
+        if infer.shape[0] < need:
+            infer = F.pad(infer, (0, need - infer.shape[0]))
+        elif infer.shape[0] > need:
+            infer = infer[:need]
+        return apply_formant_resample(
+            infer, orig, new, state.resample_kernel, state.device,
+        ).squeeze()
+
+    def _stage_align(self, infer: torch.Tensor) -> torch.Tensor:
+        """把合成（及重采样）后的音频裁/补到 SOLA 固定消费窗长度。
+
+        `expected` 里的 sola_search 部分 SOLA 从不读取（它只用 block +
+        sola_buffer），所以即使尾部补零，补的也落在这段死区里。
         """
         state = self.state
         expected = state.block_samples + state.sola_buffer_samples + state.sola_search_samples
-
-        orig, new = formant_resample_pair(
-            self.ctx.return_length2, state.synth_window_frames)
-        if orig != new:
-            # 拉伸域里覆盖一整个输出块所需的样本数。向上取整：重采样输出长度是
-            # ceil(L·new/orig)，取整下沿会少一个样本，然后又被当成"输入短了"。
-            need = (expected * orig + new - 1) // new
-            infer = apply_formant_resample(
-                infer[:need], orig, new, state.resample_kernel, state.device,
-            ).squeeze()
-
-        # 统一长度对齐（formant 重采样可能改变长度，SOLA 期望固定长度）
         if infer.shape[0] > expected:
             infer = infer[:expected]
         elif infer.shape[0] < expected:

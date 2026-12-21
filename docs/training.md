@@ -63,12 +63,12 @@
 - **F0 后处理两侧同规则：清音帧不插值，两个产物取自同一条轨道**。
   训练侧 `train/extract_f0.py` 与推理侧 `postprocess_f0` 走同一条链路：
   - `2b-f0nsf`（连续，喂 `SineGen`）：清音帧保持 0，`SineGen` 据此切到噪声激励；
-  - `2a_f0`（离散，喂 `enc_p`）：同一轨道离散化，清音帧落 bin 1。
-  上游训练是插值后再存 `2b-f0nsf` 的（`compute_f0` 里 `f0[uv] = np.interp(...)`），
-  所以 bin 1 与 pitchf 的 0 都属于底模没见过的条件——这是刻意偏离，为的是让清音段
-  保持噪声而不是被填成邻帧音高的正弦（代价见 [measurements.md](measurements.md)）。
-  本仓库自己训出的模型则在这个口径下训练，两侧自洽。
-  改口径必须同步 `F0_PIPELINE_VERSION`，旧 npy 会整体重算。
+  - `2a_f0`（离散，喂 `enc_p`）：同一轨道离散化，清音帧落 bin 1；
+  - 推理侧 formant 非零时按上游施加 `key - formant_shift` 偏移，并让连续
+    pitchf 乘 `return_length2 / return_length`。
+  上游 `np.interp` 清音插值在 2.5s 滚动窗下会把上一音高平铺到整段悄悄话，
+  本项目**刻意不做**（历史测量见 [measurements.md](measurements.md)）。
+  改口径必须同步 `F0_PIPELINE_VERSION`（当前 7），旧 npy 会整体重算。
 - **训练侧 mel/损失口径必须与上游逐字一致**：`train/mel_processing.py` 的 STFT
   epsilon 用 `2e-7`、log 下限 `2e-6`（上游常数），mel 基用 **librosa 默认的 Slaney
   刻度**（`mel_filter_bank(htk=False)`）；生成音频的 mel 在 **关闭 autocast** 下

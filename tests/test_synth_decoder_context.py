@@ -7,6 +7,7 @@
 这里用桩件把窗口切片与「丢弃量」钉死：dec 输出的样本值等于其下标，于是返回
 张量的首尾样本值直接暴露出丢了多少帧。
 """
+import math
 import unittest
 
 import torch
@@ -67,9 +68,11 @@ def _z_noise_len(p_len, skip_head, left):
 
 
 class TestDecoderContext(unittest.TestCase):
-    def _run(self, skip_head, length, left, right, p_len=60):
+    def _run(self, skip_head, length, left, right, p_len=60, return_length2=None):
         synth = _fake_synth(p_len)
         win = left + length + right
+        # 上游口径：无 formant 时 return_length2 = return_length（不是整窗帧数）
+        rl2 = length if return_length2 is None else return_length2
         out = _SynthesizerTrnMsBase.infer(
             synth,
             phone=torch.zeros(1, 1, p_len),
@@ -79,7 +82,7 @@ class TestDecoderContext(unittest.TestCase):
             sid=torch.tensor([0]),
             skip_head=skip_head,
             return_length=length,
-            return_length2=win,
+            return_length2=rl2,
             z_noise=torch.zeros(1, 2, _z_noise_len(p_len, skip_head, left)),
             exc_noise=torch.zeros(1, win * 4, 1),
             phase0=torch.zeros(1, 1, 1),
@@ -132,10 +135,10 @@ class TestDecoderContext(unittest.TestCase):
         self.assertIn("合成窗口越界", str(ctx.exception))
 
     def test_formant_stretch_applies_to_window_then_drops_scaled(self):
-        """formant 拉伸按整窗算，丢的上下文也按同一比例换算。"""
+        """上游 return_length2 是消费区帧数；上下文整窗按同一拉伸比换算。"""
         left, right, length = 4, 0, 10
         win = left + length + right           # 14
-        n_res = 28                            # 拉伸 2 倍
+        base_rl2 = 20                         # 消费区拉 2 倍（factor=2）
         synth = _fake_synth(60)
         out = _SynthesizerTrnMsBase.infer(
             synth,
@@ -144,15 +147,17 @@ class TestDecoderContext(unittest.TestCase):
             pitch=torch.ones(1, 60, dtype=torch.long),
             nsff0=torch.full((1, 60), 100.0),
             sid=torch.tensor([0]),
-            skip_head=30, return_length=length, return_length2=n_res,
+            skip_head=30, return_length=length, return_length2=base_rl2,
             z_noise=torch.zeros(1, 2, _z_noise_len(60, 30, left)),
             exc_noise=torch.zeros(1, win * 4, 1),
             phase0=torch.zeros(1, 1, 1),
             dec_context=(left, right),
         )[0]
-        scale = n_res / win
+        total = int(math.ceil(win * (base_rl2 / length)))
+        self.assertEqual(synth.dec.seen[2], total)
+        scale = total / win
         self.assertEqual(float(out[0, 0, 0]), round(left * scale) * 4)
-        self.assertEqual(out.shape[-1], round(length * scale) * 4)
+        self.assertEqual(out.shape[-1], math.ceil(length * scale) * 4)
 
 
 if __name__ == "__main__":

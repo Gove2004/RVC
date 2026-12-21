@@ -1,12 +1,13 @@
 """F0 提取器抽象层 — 统一 RMVPE 和 FCPE 的接口。
 
-后处理流程：原始 F0 → 音域映射（半音尺度）→ 离散化，两个输出取自同一条轨道。
+后处理流程：原始 F0 → 音域映射（半音尺度）→ 共振峰偏移 → 离散化，
+连续 pitchf 再按 formant 乘 `return_length2 / return_length`。
 
 清音帧保持 0：连续 pitchf 的 0 让 `SineGen` 走噪声激励分支（`uv = f0 > 0`），
-离散 bin 落 1。**不插值**——清音段本该只有噪声，补一个邻帧音高会让擦音叠出一条
-基频谐波（实测擦音段 200–900Hz 能量占比 +42%，见 docs/measurements.md）。
+离散 bin 落 1。**不做清音插值**：上游在短尾窗里的 `np.interp` 放到本项目的
+2.5s 滚动窗会把上一个音高平铺到整段悄悄话上，听感变成平调怪音。
 
-训练侧提取走同一套后处理，两侧口径只有一份。
+训练侧提取走同一套后处理（无 formant 偏移），两侧口径只有一份。
 """
 import contextlib
 import gc
@@ -83,21 +84,19 @@ def _suppress_torchfcpe_output():
     )
 
 
-def postprocess_f0(f0, device, pitch_map) -> tuple[torch.Tensor, torch.Tensor]:
+def postprocess_f0(
+    f0,
+    device,
+    pitch_map,
+    *,
+    formant_factor: float = 1.0,
+    pitchf_scale: float = 1.0,
+) -> tuple[torch.Tensor, torch.Tensor]:
     """把提取器原始 F0 统一后处理为 (pitch_coarse, pitchf)。
 
-    流程：音域映射（半音尺度）→ 离散化。两个输出取自同一条轨道，清音帧两路
-    都保持「无音高」：
-
-    - **连续 pitchf**（喂 `SineGen`）：清音帧是 0。`SineGen` 以 `f0 > 0` 判浊，
-      于是这些帧走噪声激励分支（`noise_amp = 0.1/3`），而不是正弦分支。擦音段
-      因此是噪声而不是叠了基频谐波的正弦。
-    - **离散 pitch**（喂 `enc_p`）：同一轨道离散化，清音帧落 bin 1。
-
-    **不要在这里补插值**：把清音帧填成邻帧音高会让擦音段多出一条被抹平的基频，
-    实测低频谐波能量涨 42%（见 docs/measurements.md）。
-
-    训练侧提取保存的正是这两个量，规则一致。
+    流程：音域映射 → 共振峰变调偏移 → 离散化；清音帧两路都保持「无音高」
+    （pitchf=0、离散 bin=1，**不插值**）；连续 pitchf 再乘 `pitchf_scale`
+    （上游 `pitchf *= return_length2 / return_length`）。
 
     Args:
         f0: 原始连续 F0（可能是 np.ndarray 或 tensor，Hz）
@@ -107,9 +106,13 @@ def postprocess_f0(f0, device, pitch_map) -> tuple[torch.Tensor, torch.Tensor]:
             **不接受 config 对象**：实时路径的 config 是 runtime_params 的活引用，
             逐字段读取会在 GUI 拖滑条时跨线程撕裂，而元组是一个逻辑整体——
             调用方必须整体取好再传进来（实时路径见 InferenceContext.reset）。
+        formant_factor: 共振峰因子 `2^(formant/12)`；上游在 F0 提取时用
+            `key - formant_shift`，即映射后的 F0 先除以该因子再离散化。
+        pitchf_scale: 连续 pitchf 的缩放（上游 `return_length2 / return_length`），
+            只作用于连续侧，离散 bin 保持未缩放值。
 
     Returns:
-        (pitch_coarse, pitchf): 离散 pitch、连续 pitch（均为映射后的原始轨道）
+        (pitch_coarse, pitchf): 离散 pitch、连续 pitch
     """
     if not torch.is_tensor(f0):
         f0 = torch.from_numpy(f0)
@@ -119,8 +122,16 @@ def postprocess_f0(f0, device, pitch_map) -> tuple[torch.Tensor, torch.Tensor]:
     # 只有原始清音帧（f0 <= 0）保持 0
     f0 = apply_pitch_map(f0, *pitch_map)
 
-    # 清音帧保持 0：SineGen 据此走噪声激励，离散 bin 落 1
-    return normalize_f0_to_coarse(f0), f0
+    # 上游 key - formant_shift：共振峰抬起时先把目标音高按同半音数压低
+    if formant_factor != 1.0:
+        f0 = f0 / float(formant_factor)
+
+    # 清音帧保持 0：SineGen 走噪声激励，离散 bin 落 1
+    pitch = normalize_f0_to_coarse(f0)
+
+    if pitchf_scale != 1.0:
+        f0 = f0 * float(pitchf_scale)
+    return pitch, f0
 
 
 def _tail_window(total: int, sr: int) -> tuple[int, int]:

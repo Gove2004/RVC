@@ -43,7 +43,7 @@
 | 音域映射无效参数必须报错 | `test_pitch_map.py::TestPitchMap::test_invalid_params_raise` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 低端正帧钳制到 src_min、高端越界饱和不超限 | `test_pitch_map.py::TestPitchMap` 的 `test_below_src_min_clamps_to_src_min` / `test_output_never_exceeds_dst_max` / `test_above_src_max_saturates_monotonically` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 清音帧两路都不插值（pitchf=0、bin=1） | `test_pitch_map.py::TestPostprocessTwoOutputs` | [realtime-pipeline.md](realtime-pipeline.md) |
-| formant 取整/预捕获覆盖 | `test_pipeline_units.py::TestFormantPrewarmCoverage`、`test_streaming_buffers.py::TestFormantFrameRange` | [realtime-pipeline.md](realtime-pipeline.md) |
+| formant 按上游公式（ceil 帧数、upp_res 重采样、pitch 偏移/pitchf 缩放）与预捕获覆盖 | `test_pipeline_units.py::TestFormantPrewarmCoverage`、`TestFormantMatchesUpstream`、`test_streaming_buffers.py::TestFormantFrameRange` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 消费窗不超出特征帧数 | `test_streaming_buffers.py::TestWindowFitsInFeatureFrames` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 加载中可切原声 | `test_gui_smoke.py::TestModeToggleLoadingState`、`test_gui_smoke.py::TestPassthroughDuringLoading` | [gui.md](gui.md) |
 | 原声直通设备校验/采样率回退/通道映射 | `test_device_errors.py::TestPassthroughStream` | [gui.md](gui.md) |

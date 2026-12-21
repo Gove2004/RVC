@@ -67,41 +67,37 @@ def infer_synth_audio(
 
 
 def quantize_formant_frames(return_length: int, formant_factor: float) -> int:
-    """formant 因子 → 合成器帧数（最近整数，最小 1 帧）。
+    """formant 因子 → 合成器帧数（与上游 rtrvc.py 一致：向上取整，最小 1）。
 
-    帧数只能取整，所以实际生效的比例是 n/return_length：分辨率 1/return_length
-    是"可变速率（varispeed）式共振峰搬移"的固有代价——内部拉伸比例必须与输出
-    重采样严格相等，否则音高和时长都会跟着偏，不存在更细的连续档位。
-
-    用四舍五入而非向上取整：向上取整会让 (−1/L, 0] 这一段完全无效，滑条中性点
-    两侧的误差也不对称。
+    上游写法：
+        return_length2 = int(np.ceil(return_length * factor))
+    返回值是「消费区 return_length 帧」拉伸后的帧数；带 decoder 上下文时，
+    合成器内部会按同一比例换算整个合成窗（见 Synthesizer.infer）。
     """
-    return max(1, int(math.floor(return_length * formant_factor + 0.5)))
+    return max(1, int(math.ceil(return_length * formant_factor)))
 
 
-def formant_resample_pair(return_length2: int, window_frames: int) -> tuple[int, int]:
-    """formant 压缩重采样的一对整数频率：(orig_freq, new_freq)。
+def formant_resample_freqs(formant_factor: float, sr: int) -> tuple[int, int]:
+    """上游 formant 重采样的一对整数频率：(upp_res, sr // 100)。
 
-    合成器把 `window_frames` 帧摊成 `return_length2` 帧（拉伸比 rl2/win），
-    输出侧必须按**同一比例的倒数**把 rl2 帧压回 win 帧。取整数频率对
-    (rl2, win) 时这个比例精确相等——重采样器只接受整数频率，一旦按采样率
-    的厘秒率去近似（orig ≈ factor·sr/100），两者就差了千分之一量级：
-    formant=1.1 时压缩比 1.10417 对拉伸比 1.10526，音高偏低 1.7 音分、
-    每块还漏掉几个样本的内容。
-
-    两个数很小（现役 21 与 19）不影响质量：TatResample 的核按频率**比**构建，
-    归一化截止频率只由比例决定（≈0.45 倍奈奎斯特），与频率的绝对大小无关，
-    核长 `2·ceil(6·orig/(0.99·min)) + orig` 约 35 个输入样本。
+    上游 rtrvc.py：
+        upp_res = int(np.floor(factor * tgt_sr // 100))
+        if upp_res != tgt_sr // 100:
+            Resample(orig_freq=upp_res, new_freq=tgt_sr // 100)
+    与拉伸帧数 `ceil(return_length * factor)` 配合使用；结果在模型采样率域
+    重采样，之后才做模型率 → 工作采样率重采样。
     """
-    return int(return_length2), int(window_frames)
+    target = int(sr) // 100
+    upp_res = max(1, int(math.floor(float(formant_factor) * int(sr) / 100.0)))
+    return upp_res, target
 
 
 def apply_formant_resample(audio: torch.Tensor, orig_freq: int, new_freq: int,
                            resample_kernel: dict, device: str) -> torch.Tensor:
     """formant 偏移用重采样实现（保留共振峰位置，改变音高）。
 
-    比例由 `formant_resample_pair` 给出，缓存键就是那对频率，不存在复用
-    错核的可能。
+    频率对由 `formant_resample_freqs` 按上游公式给出；缓存键就是那对频率，
+    不存在复用错核的可能。
     """
     if orig_freq == new_freq:
         return audio

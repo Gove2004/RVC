@@ -259,14 +259,18 @@ class _SynthesizerTrnMsBase(nn.Module):
         x_mask = x_mask[:, :, z_lo:z_hi]
         nsff0 = nsff0[:, f_lo:f_hi]
 
-        # formant：return_length2 是按**整个合成窗**（含上下文）算的帧数，
-        # 与 dec 内部的拉伸比例严格配套；丢上下文时按同一比例换算。
-        if int(return_length2) == win:
+        # formant：与上游一致，return_length2 = ceil(return_length * factor)
+        # 是消费区帧数；带 decoder 上下文时整个合成窗按同一拉伸比 rl2/length
+        # 换算总帧数（无上下文的退化解即 n_res = return_length2）。
+        base_rl2 = int(return_length2)
+        if base_rl2 == length:
             n_res = None
             scale = 1.0
         else:
-            n_res = int(return_length2)
-            scale = n_res / win
+            stretch = base_rl2 / length
+            total = int(math.ceil(win * stretch))
+            n_res = total
+            scale = total / win
 
         o = self.dec(z, nsff0, g=g, n_res=n_res,
                      noise=exc_noise, phase0=phase0)
@@ -275,7 +279,7 @@ class _SynthesizerTrnMsBase(nn.Module):
             # 取整方向必须朝外：输出侧要 ceil(块长·rl2/win) 个样本才能压满一整块
             # （见 runner._stage_formant），length·scale 四舍五入向下就会短半帧，
             # 短的那截被当"输入不够"补零。多留的样本只是右侧上下文，输出侧截掉。
-            produced = win if n_res is None else int(return_length2)
+            produced = win if n_res is None else int(n_res)
             keep = min(int(math.ceil(length * scale)), produced - drop)
             o = o[:, :, drop * self.dec.upp:(drop + keep) * self.dec.upp]
 

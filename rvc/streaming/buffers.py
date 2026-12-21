@@ -98,7 +98,7 @@ def buffer_geometry(work_sr: int, block_time: float, crossfade_time: float,
 
 def formant_frame_range(return_length: int, formant_min: float,
                         formant_max: float) -> range:
-    """formant 量程内会出现的全部合成器帧数（含两端）。
+    """formant 量程内会出现的全部合成器帧数（含两端，上游 ceil 口径）。
 
     取整口径单源在 `rvc.pipeline.synthesis.quantize_formant_frames`：预捕获少
     覆盖一档，运行中拖到那一档就会在音频回调线程里现场捕获，对听者是一次断音。
