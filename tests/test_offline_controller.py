@@ -24,6 +24,7 @@ class FakeHost:
         self.warnings = []
         self.errors = []
         self.calls = []
+        self.pauses = 0
         self.confirm_answer = True
         self.params = object()  # collect_gui_state 返回值（ OfflineParams.from_inference 前会被打桩）
 
@@ -52,6 +53,10 @@ class FakeHost:
 
     def show_error(self, m):
         self.errors.append(m)
+
+    def pause_realtime(self):
+        self.pauses += 1
+        self.calls.append(("pause_realtime",))
 
     def offline_confirm_delete(self, path):
         self.calls.append(("confirm_delete", path))
@@ -124,13 +129,27 @@ class TestStartConversionGuards(unittest.TestCase):
         _FakeWorker.instances = []
         return mock.patch("gui.controller.offline_controller.OfflineWorker", _FakeWorker)
 
-    def test_realtime_running_blocks(self):
-        host = FakeHost(input_path="a.wav", running=True)
+    def test_realtime_running_auto_pauses_and_starts(self):
+        """实时运行中不弹窗拦截：自动暂停实时后继续启动离线转换。"""
+        host = FakeHost(input_path="E:/audio/a.wav", model_path="m.pth", running=True)
+        conv = _make_conversion(host)
+        with mock.patch("gui.controller.offline_controller.os.path.exists", lambda p: True), \
+             mock.patch("gui.controller.offline_controller.OfflineParams.from_inference") as from_inf, \
+             self._patch_worker():
+            from_inf.return_value = mock.Mock()
+            conv.start_conversion()
+        self.assertEqual(host.pauses, 1)
+        self.assertEqual(host.warnings, [])
+        self.assertIsNotNone(host.last_call("enter_converting"))
+
+    def test_validation_failure_does_not_pause_realtime(self):
+        """前置校验失败（如没选输入）不应先把实时停掉。"""
+        host = FakeHost(input_path="", running=True)
         conv = _make_conversion(host)
         with self._patch_worker():
             conv.start_conversion()
-        self.assertIn("实时推理正在运行", host.warnings[-1])
-        self.assertIsNone(host.last_call("enter_converting"))
+        self.assertEqual(host.pauses, 0)
+        self.assertIn("请选择输入文件", host.warnings[-1])
 
     def test_missing_input_blocks(self):
         host = FakeHost(input_path="")
@@ -282,23 +301,38 @@ class TestWorkerLifecycle(unittest.TestCase):
 
 
 class TestPreviewGuard(unittest.TestCase):
-    """监听必须避开实时运行：sd.play 不指定设备，会落到 setup 改写的默认设备上。"""
+    """监听前自动暂停实时：sd.play 不指定设备，会落到 setup 改写的默认设备上。"""
 
-    def test_preview_blocked_while_realtime_running(self):
-        host = FakeHost(input_path="a.wav", running=True)
+    def _preview(self, host):
         conv = _make_conversion(host)
         conv._preview_active = lambda: False  # 不碰 PortAudio
-        conv.toggle_preview()
-        self.assertIn("监听会把文件直接播到输出设备", host.warnings[-1])
-        self.assertIsNone(host.last_call("previewing"))
+        with mock.patch("gui.controller.offline_controller.os.path.exists", lambda p: True), \
+             mock.patch("gui.controller.offline_controller.read_wav",
+                        side_effect=RuntimeError("stop-here")):
+            conv.toggle_preview()
+        return conv
 
-    def test_preview_blocked_while_passthrough(self):
+    def test_preview_auto_pauses_while_realtime_running(self):
+        host = FakeHost(input_path="a.wav", running=True)
+        self._preview(host)
+        self.assertEqual(host.pauses, 1)
+        self.assertFalse(any("监听会把" in w for w in host.warnings))
+        self.assertIn("无法读取音频文件", host.errors[-1])
+
+    def test_preview_auto_pauses_while_passthrough(self):
         host = FakeHost(input_path="a.wav")
         host.controller.passthrough_running = True
+        self._preview(host)
+        self.assertEqual(host.pauses, 1)
+
+    def test_missing_output_does_not_pause_realtime(self):
+        host = FakeHost(input_path="a.wav", running=True)
         conv = _make_conversion(host)
         conv._preview_active = lambda: False
-        conv.toggle_preview()
-        self.assertIn("监听会把文件直接播到输出设备", host.warnings[-1])
+        with mock.patch("gui.controller.offline_controller.os.path.exists", lambda p: False):
+            conv.toggle_preview()
+        self.assertEqual(host.pauses, 0)
+        self.assertIn("输出文件不存在", host.warnings[-1])
 
 
 class TestCancelFeedback(unittest.TestCase):

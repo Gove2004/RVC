@@ -143,8 +143,17 @@ class WindowLifecycle:
                 self.warmup_error.emit(
                     f"引擎初始化失败: {e}\n\n请确认已安装 NVIDIA 显卡驱动并支持 CUDA。"
                 )
+            finally:
+                # 预热（含预加载模型与图捕获）结束，无论成败都解除变声档的启动门禁：
+                # 成功时点「变声」命中预暖签名秒开；失败时点击走原有报错路径重试。
+                self.warmup_finished.emit()
 
         threading.Thread(target=_do, daemon=True, name="engine-warmup").start()
+
+    def _on_warmup_finished(self):
+        """后台预热结束：解除变声档禁用并收敛三档 UI。"""
+        self._warming_up = False
+        self._refresh_mode()
 
     def _collect_prewarm_args(self):
         """主线程解析后台预暖所需的设备索引与缓冲参数；失败返回 None（跳过预暖）。
@@ -236,9 +245,9 @@ class WindowLifecycle:
 
     def _on_mode_convert(self):
         """变声档：停直通（若有）→ 校验模型 → 加载引擎并启动推理。"""
-        if self._loading or self.controller.is_running:
-            # 加载中点「变声」：ModeToggle 已先勾上目标档，这里拒绝执行须回弹，
-            # 否则 UI 显示「变声」勾选而实际仍处加载态（要等 _on_load_done 才修正）
+        if getattr(self, "_warming_up", False) or self._loading or self.controller.is_running:
+            # 启动预热未完成（按钮已禁用）或加载中点「变声」：拒绝执行并回弹档位，
+            # 否则 UI 显示「变声」勾选而实际仍处加载/预热态
             self._refresh_mode()
             return
         # 直通先让位：同一对输入/输出设备（_on_loaded setup 前还会再关一次，双保险）
@@ -451,6 +460,25 @@ class WindowLifecycle:
             lt.deleteLater()
             if self._lt is lt:
                 self._lt = None
+
+    def pause_realtime(self) -> None:
+        """自动暂停实时（变声 / 原声直通），供改参数、换设备或离线操作前调用。
+
+        统一交互：不再弹窗要求用户手动停止，而是直接停下并收敛到停止档；
+        未运行时为无操作。不取消正在进行的模型加载（加载完成后按新参数启动）。
+        """
+        stopped = False
+        if self.controller.is_running:
+            self._stop()
+            stopped = True
+        if self.controller.passthrough_running:
+            self.controller.stop_passthrough()
+            self._reset_runtime_ui()
+            if self.tray is not None:
+                self.tray.update_status()
+            stopped = True
+        if stopped:
+            logger.info("实时已自动暂停")
 
     def _stop(self):
         """停引擎（变声档 → 停止档）。取消加载与停直通走 _on_mode_stop。"""

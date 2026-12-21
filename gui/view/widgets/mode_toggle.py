@@ -34,6 +34,7 @@ class ModeToggle(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         self._mode = "stop"
+        self._convert_ready = True
         self._buttons: dict[str, QPushButton] = {}
         self._tips: dict[str, str] = {}
         # 各段圆角 QSS 模板（首段圆左、末段圆右、中段直角——一体滑轨观感）
@@ -65,15 +66,33 @@ class ModeToggle(QWidget):
         if mode not in self._VALID:
             raise ValueError(f"未知档位: {mode}")
         self._mode = mode
+        self._refresh_buttons()
+
+    def set_convert_ready(self, ready: bool) -> None:
+        """启动后台预热未完成时禁用变声段；就绪后启用（点击即可秒开）。
+
+        只影响变声段，原声与停止始终可用——预热期间不应锁死其它出口。
+        """
+        self._convert_ready = bool(ready)
+        self._refresh_buttons()
+
+    def _refresh_buttons(self) -> None:
+        mode = self._mode
         loading = mode == "loading"
-        self._buttons["convert"].setText("载入" if loading else "变声")
-        self._buttons["convert"].setToolTip(
-            "正在载入模型（可点「原声」放弃加载直接出声，或点「停止」取消）"
-            if loading else self._tips["convert"])
+        blocked = loading or not self._convert_ready
+        convert = self._buttons["convert"]
+        convert.setText("载入" if blocked else "变声")
+        if loading:
+            tip = "正在载入模型（可点「原声」放弃加载直接出声，或点「停止」取消）"
+        elif not self._convert_ready:
+            tip = "正在后台预热引擎与推理图，就绪后可点「变声」秒开"
+        else:
+            tip = self._tips["convert"]
+        convert.setToolTip(tip)
         for m, b in self._buttons.items():
             checked = m == mode
             b.setChecked(checked)
-            b.setEnabled(not loading or m != "convert")
+            b.setEnabled(not blocked if m == "convert" else True)
             b.setStyleSheet(self._segment_qss(
                 self._COLORS[m] if checked else None,
                 self._radii_tmpls[m],

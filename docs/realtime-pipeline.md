@@ -153,6 +153,9 @@ skip_head=250、return_length=11：
   重写同一份 `pipeline.state`），预暖另持 `_offline_lock`（非阻塞，离线在跑则跳过）。
   几何不匹配只是签名不命中、setup 照常现场捕获，无回归。预暖参数由 view 层
   在主线程解析（`_collect_prewarm_args`）。
+  **启动门禁**：后台预热（含模型预加载与图预捕获）结束前 GUI 禁用「变声」档；
+  线程结束（成功或失败）经 `warmup_finished` 解除，成功时点击即命中预暖签名
+  秒开，失败时点击走原报错/重试路径。
 - **离线转换的锁与报错口径**（`process_file`）：拿 `_offline_lock` 非阻塞，失败时按
   `_prewarm_active` 区分「后台预暖持锁」与「真有转换在跑」——预暖在窗口刚开时可能持锁
   数十秒，报「已有离线转换正在进行」就是误报。`update_from` + `_make_runner`

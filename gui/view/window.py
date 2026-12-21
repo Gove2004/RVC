@@ -58,6 +58,18 @@ logger = logging.getLogger(__name__)
 # 任何 GPU 同步。
 _TELEMETRY_INTERVAL_MS = 50
 
+# 修改后需重启实时流才生效的绑定路径：变更时自动暂停实时（不弹窗），
+# 新值下次点「变声」生效。热生效参数（pitch_map / F0 阈值 / rms_mix /
+# f0.method）不在此列，运行中照常实时生效。
+_RESTART_PARAM_PATHS = frozenset({
+    "audio.sr_mode",
+    "audio.input_device",
+    "audio.output_device",
+    "audio.output2_device",
+    "model_path",
+    "hubert",
+})
+
 
 class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
     """推理主窗口 — 实现 View 宿主契约 `gui.view.contracts.InferWindowHost`。
@@ -73,6 +85,12 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
     # 预热线程的初始化失败 → 主线程弹错误框（后台线程不能直接操作 Qt，
     # 也不能用无 context 的 QTimer.singleShot——非 Qt 线程上定时器回调永不执行）
     warmup_error = Signal(str)
+    # 后台预热（含预加载模型与图捕获）结束 → 主线程解除变声档禁用
+    warmup_finished = Signal()
+
+    # 后台预热是否尚未完成：为 True 时禁点「变声」，就绪后点击即可秒开。
+    # 类级缺省供 MainWindow.__new__ 测试桩使用。
+    _warming_up: bool = False
 
     def __init__(self):
         super().__init__()
@@ -88,7 +106,9 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         self.runtime_params = self.controller.runtime_params
         self.runtime_error.connect(self._handle_runtime_error)
         self.warmup_error.connect(self.show_error)
+        self.warmup_finished.connect(self._on_warmup_finished)
         self.gpu_list_ready.connect(self._populate_gpu_combo)
+        self._warming_up = True
         self._loading = False
         self._lt = None
         # 当前运行中引擎已生效的 formant 值（_on_loaded 成功启动后记录）。
@@ -222,10 +242,14 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
                 w.valueChanged.connect(_on_val)
             elif kind == COMBO:
                 def _on_text(_t, p=path):
+                    if p in _RESTART_PARAM_PATHS:
+                        self._auto_pause_for_param(p)
                     _set_nested(self.runtime_params, p, _t)
                 w.currentTextChanged.connect(_on_text)
             elif kind == PATH:
                 def _on_path(new_path, p=path):
+                    if p in _RESTART_PARAM_PATHS:
+                        self._auto_pause_for_param(p)
                     _set_nested(self.runtime_params, p, new_path)
                 w.pathChanged.connect(_on_path)
             elif kind == COMBO_F0:
@@ -289,7 +313,14 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
     def _on_gpu_changed(self, index: int) -> None:
         """显卡选择变化时写入 runtime_params（重启后经 RuntimeDeviceConfig 生效）。"""
         if index >= 0:
+            self._auto_pause_for_param("audio.device_index")
             self.runtime_params.audio.device_index = int(index)
+
+    def _auto_pause_for_param(self, path: str) -> None:
+        """实时运行中修改重启生效的参数：自动暂停实时（不弹窗），新值下次启动生效。"""
+        if self.controller.is_running or self.controller.passthrough_running:
+            logger.info("参数 %s 变更，自动暂停实时（新值下次启动生效）", path)
+            self.pause_realtime()
 
     def _populate_gpu_combo(self, names: list) -> None:
         """回填显卡下拉框（引擎预热线程探测完成后经信号投递到主线程）。
@@ -317,6 +348,7 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
 
     def _on_sr_mode_changed(self):
         """采样率模式切换时，更新 runtime_params.audio.sr_mode（读 userData）。"""
+        self._auto_pause_for_param("audio.sr_mode")
         self.runtime_params.audio.sr_mode = self.sr_combo.currentData()
 
     def _on_f0_method_changed(self):
@@ -329,10 +361,10 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
     # ── 设备/离线委托 ──
 
     def _reload_dev(self):
-        """委托给 DeviceCatalog（运行中禁止刷新，防止杀活动流）"""
+        """委托给 DeviceCatalog（运行中先自动暂停实时，防止重扫杀掉活动流）。"""
         if self.controller.is_running or self.controller.passthrough_running:
-            self.show_warning("运行中不能刷新设备，请先停止")
-            return
+            logger.info("刷新设备，自动暂停实时")
+            self.pause_realtime()
         self.device_catalog.reload_devices()
 
     def _reload_gpus(self):
@@ -352,18 +384,13 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
     def _ha_changed(self, name):
         """音频驱动切换（下拉框直选）— 与刷新按钮是同一条「全量重扫+重填」链路。
 
-        必须与 _reload_dev 同守卫：运行中重扫会把四个下拉框清空重填，期间
-        output2 的 clear() 会让派生字段 enable_out2 瞬时变 False；若副输出设备
-        不在新驱动的列表里，恢复失败后该字段就永久脱节，随后任意一次保存都会
-        把脱节状态持久化。拒绝时把下拉框回退到实际生效的驱动（不重扫）。
+        运行中先自动暂停实时再重扫：重扫会把四个下拉框清空重填，活动流占着
+        旧驱动设备时不能直接重扫；与刷新按钮统一为「改参数自动暂停实时」，
+        不再弹窗要求用户手动停止。
         """
         if self.controller.is_running or self.controller.passthrough_running:
-            self.show_warning("运行中不能切换音频驱动，请先停止")
-            applied = self.device_catalog.applied_hostapi
-            self.hostapi_combo.blockSignals(True)
-            self._select_combo(self.hostapi_combo, applied)
-            self.hostapi_combo.blockSignals(False)
-            return
+            logger.info("音频驱动变更，自动暂停实时")
+            self.pause_realtime()
         self.device_catalog.on_hostapi_changed(name)
 
     def _toggle_offline(self):
@@ -404,6 +431,7 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         else:
             mode = "stop"
         self.mode_toggle.set_mode(mode)
+        self.mode_toggle.set_convert_ready(not getattr(self, "_warming_up", False))
         # 直通档遥测定时器不跑（没有音高/延迟可测），状态行靠这里同步
         self.status_line.set_passthrough(self.controller.passthrough_running)
         # 性别因子不随运行状态禁用：运行中拖动只改配置值，松开滑条（提交）

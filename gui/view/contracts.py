@@ -52,6 +52,8 @@ class InferWindowHost(Protocol):
     _timer: "QTimer"
     _lt: "LoadThread | None"
     _loading: bool
+    # 后台预热（模型预加载 + 图预捕获）是否未完成：期间禁用变声档
+    _warming_up: bool
     # 当前运行中引擎已生效的 formant 值（_on_loaded 记录；滑条提交时比对，
     # 值未变不停流）。None = 尚未成功启动过。
     _applied_formant: float | None
@@ -111,9 +113,10 @@ class InferWindowHost(Protocol):
 
     # ── 信号（音频回调线程 → 主线程错误转发）──
     runtime_error: "Signal"
-    # 预热线程 → 主线程：显卡列表回填 / 预热失败提示
+    # 预热线程 → 主线程：显卡列表回填 / 预热失败提示 / 预热结束解除变声门禁
     gpu_list_ready: "Signal"
     warmup_error: "Signal"
+    warmup_finished: "Signal"
 
     # ── 宿主方法（window.py 定义，混入与绑定层调用）──
     def apply_gui_state(self, state: "InferenceParams") -> None: ...
@@ -131,6 +134,10 @@ class InferWindowHost(Protocol):
     def show_error(self, message: str) -> None: ...
 
     def show_warning(self, message: str) -> None: ...
+
+    def pause_realtime(self) -> None:
+        """自动暂停实时（变声 / 原声直通）并收敛界面到停止档，不弹窗。"""
+        ...
 
 
 class OfflineViewHost(Protocol):
@@ -154,6 +161,10 @@ class OfflineViewHost(Protocol):
 
     def is_engine_loading(self) -> bool:
         """模型是否正在后台加载（离线启动互斥用：加载中 is_running 仍为 False）。"""
+        ...
+
+    def pause_realtime(self) -> None:
+        """自动暂停实时（变声 / 原声直通）并收敛界面到停止档，不弹窗。"""
         ...
 
     def collect_gui_state(self) -> "InferenceParams": ...

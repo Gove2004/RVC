@@ -61,13 +61,7 @@ class OfflineConversion:
             self.host.show_warning("已有转换任务正在运行")
             return None
 
-        # 实时推理运行时禁止离线转换（共享模型缓存，同时运行会互相干扰 CUDA Graph）。
-        # 经 controller.is_running 判断：引擎未构造时短路返回 False，不会触发惰性加载。
-        if self.host.controller.is_running:
-            self.host.show_warning("实时推理正在运行，请先停止实时推理再进行离线转换")
-            return None
-
-        # 模型加载中也要拒：实时/离线共用同一个 engine，离线 worker 会在
+        # 模型加载中要拒：实时/离线共用同一个 engine，离线 worker 会在
         # engine._load_lock 上静默阻塞整个加载时长，进度条停在「初始化」，
         # 用户没有任何反馈（加载线程本身没有结束，is_running 仍为 False）。
         if self.host.is_engine_loading():
@@ -87,6 +81,12 @@ class OfflineConversion:
         if not self.host.offline_model_path():
             self.host.show_warning("请先在「音色」中选择模型文件")
             return None
+
+        # 实时变声/原声直通运行中不弹窗拦截：自动暂停实时后再开始离线转换
+        # （两者共享模型缓存与引擎状态，同时运行会互相干扰 CUDA Graph）。
+        if (self.host.controller.is_running
+                or self.host.controller.passthrough_running):
+            self.host.pause_realtime()
         return inp, out
 
     def start_conversion(self) -> None:
@@ -167,13 +167,6 @@ class OfflineConversion:
             self._stop_preview_ui()
             return
 
-        # 实时变声/直通运行中禁止监听：engine.setup 把 sd.default.device 改成了
-        # 实时输出设备，而 sd.play 不指定 device 就走全局默认——整段原文件会被
-        # 直接播进虚拟声卡（对端听到未变声的原声），采样率不匹配时还会 -9997。
-        if self.host.controller.is_running or self.host.controller.passthrough_running:
-            self.host.show_warning("实时变声/原声直通运行中，监听会把文件直接播到输出设备，请先停止")
-            return
-
         path = self._output_path()
         if not path:
             self.host.show_warning("请先选择输入文件")
@@ -181,6 +174,12 @@ class OfflineConversion:
         if not os.path.exists(path):
             self.host.show_warning("输出文件不存在，请先完成一次转换")
             return
+
+        # 实时变声/直通运行中不弹窗拦截：自动暂停实时后再监听（engine.setup 把
+        # sd.default.device 改成了实时输出设备，sd.play 会落到虚拟声卡）。
+        if (self.host.controller.is_running
+                or self.host.controller.passthrough_running):
+            self.host.pause_realtime()
         try:
             data, sr = read_wav(path)
         except Exception as exc:

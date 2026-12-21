@@ -148,7 +148,8 @@ class TestTimbreTabFormant(unittest.TestCase):
         win = MainWindow.__new__(MainWindow)
         win._loading = False
         win.controller = SimpleNamespace(is_running=True, passthrough_running=False)
-        win.mode_toggle = SimpleNamespace(set_mode=lambda _m: None)
+        win.mode_toggle = SimpleNamespace(
+            set_mode=lambda _m: None, set_convert_ready=lambda _r: None)
         win.status_line = SimpleNamespace(set_passthrough=lambda _v: None)
 
         def _boom(_v):
@@ -274,6 +275,7 @@ class TestDropdowns(unittest.TestCase):
         win = MainWindow.__new__(MainWindow)
         win.runtime_params = InferenceParams()
         win.sr_combo = dw.sr_combo
+        win.controller = SimpleNamespace(is_running=False, passthrough_running=False)
 
         win.sr_combo.setCurrentIndex(1)
         win._on_sr_mode_changed()
@@ -485,6 +487,134 @@ class TestModeToggleLoadingState(unittest.TestCase):
         toggle.set_mode("stop")
         self.assertEqual(toggle._buttons["convert"].text(), "变声")
         self.assertTrue(all(b.isEnabled() for b in toggle._buttons.values()))
+
+
+class TestStartupWarmupGate(unittest.TestCase):
+    """启动后台预热未完成时不能点变声；预热完成才可点（点后命中预暖秒开）。"""
+
+    def test_convert_disabled_until_ready(self):
+        from gui.view.widgets.mode_toggle import ModeToggle
+
+        toggle = ModeToggle()
+        toggle.set_convert_ready(False)
+        self.assertFalse(toggle._buttons["convert"].isEnabled())
+        self.assertTrue(toggle._buttons["passthrough"].isEnabled())
+        self.assertTrue(toggle._buttons["stop"].isEnabled())
+        toggle.set_convert_ready(True)
+        self.assertTrue(toggle._buttons["convert"].isEnabled())
+        self.assertEqual(toggle._buttons["convert"].text(), "变声")
+
+    def test_refresh_mode_follows_warming_flag(self):
+        from gui.view.window import MainWindow
+        from gui.view.widgets.mode_toggle import ModeToggle
+
+        win = MainWindow.__new__(MainWindow)
+        win._loading = False
+        win._warming_up = True
+        win.controller = SimpleNamespace(is_running=False, passthrough_running=False)
+        win.mode_toggle = ModeToggle()
+        win.status_line = SimpleNamespace(set_passthrough=lambda _v: None)
+        win._refresh_mode()
+        self.assertFalse(win.mode_toggle._buttons["convert"].isEnabled(),
+                         "预热未完成时变声按钮必须禁用")
+        win._on_warmup_finished()   # 主线程收到预热结束信号
+        self.assertTrue(win.mode_toggle._buttons["convert"].isEnabled(),
+                        "预热完成后变声按钮必须可点")
+        self.assertEqual(win.mode_toggle._buttons["convert"].text(), "变声")
+
+    def test_convert_rejected_while_warming(self):
+        from unittest import mock
+
+        from gui.view.lifecycle import WindowLifecycle
+
+        lc = WindowLifecycle.__new__(WindowLifecycle)
+        lc._warming_up = True
+        lc._loading = False
+        lc.controller = SimpleNamespace(is_running=False)
+        lc._refresh_mode = mock.Mock()
+        lc._start = mock.Mock()
+        lc._on_mode_convert()
+        lc._start.assert_not_called()
+        lc._refresh_mode.assert_called_once()
+
+
+class TestPauseRealtime(unittest.TestCase):
+    """改参数 / 换设备 / 离线操作统一自动暂停实时（不再弹窗）。"""
+
+    def _lc(self, *, running=False, passthrough=False):
+        from unittest import mock
+
+        from gui.view.lifecycle import WindowLifecycle
+
+        lc = WindowLifecycle.__new__(WindowLifecycle)
+        lc.controller = SimpleNamespace(
+            is_running=running, passthrough_running=passthrough,
+            stop_passthrough=mock.Mock())
+        lc._stop = mock.Mock()
+        lc._reset_runtime_ui = mock.Mock()
+        lc.tray = None
+        return lc
+
+    def test_stops_conversion_without_popup(self):
+        lc = self._lc(running=True)
+        lc.pause_realtime()
+        lc._stop.assert_called_once()
+
+    def test_stops_passthrough(self):
+        lc = self._lc(passthrough=True)
+        lc.pause_realtime()
+        lc.controller.stop_passthrough.assert_called_once()
+        lc._reset_runtime_ui.assert_called_once()
+
+    def test_idle_is_noop(self):
+        lc = self._lc()
+        lc.pause_realtime()
+        lc._stop.assert_not_called()
+        lc._reset_runtime_ui.assert_not_called()
+
+    def test_hostapi_change_auto_pauses_and_reloads(self):
+        from unittest import mock
+
+        from gui.view.window import MainWindow
+
+        host = MainWindow.__new__(MainWindow)
+        host.controller = SimpleNamespace(is_running=True, passthrough_running=False)
+        host.pause_realtime = mock.Mock()
+        host.device_catalog = SimpleNamespace(on_hostapi_changed=mock.Mock())
+        host.show_warning = mock.Mock()
+        host._ha_changed("WASAPI")
+        host.pause_realtime.assert_called_once()
+        host.device_catalog.on_hostapi_changed.assert_called_once_with("WASAPI")
+        host.show_warning.assert_not_called()
+
+    def test_reload_dev_auto_pauses(self):
+        from unittest import mock
+
+        from gui.view.window import MainWindow
+
+        host = MainWindow.__new__(MainWindow)
+        host.controller = SimpleNamespace(is_running=False, passthrough_running=True)
+        host.pause_realtime = mock.Mock()
+        host.device_catalog = SimpleNamespace(reload_devices=mock.Mock())
+        host.show_warning = mock.Mock()
+        host._reload_dev()
+        host.pause_realtime.assert_called_once()
+        host.device_catalog.reload_devices.assert_called_once()
+        host.show_warning.assert_not_called()
+
+    def test_sr_mode_change_auto_pauses(self):
+        from unittest import mock
+
+        from gui.view.window import MainWindow
+
+        win = MainWindow.__new__(MainWindow)
+        win.runtime_params = InferenceParams()
+        win.controller = SimpleNamespace(is_running=True, passthrough_running=False)
+        win.pause_realtime = mock.Mock()
+        win.sr_combo = SimpleNamespace(currentData=lambda: "device")
+        win._on_sr_mode_changed()
+        win.pause_realtime.assert_called_once()
+        self.assertEqual(win.runtime_params.audio.sr_mode, "device")
 
 
 class TestPassthroughDuringLoading(unittest.TestCase):

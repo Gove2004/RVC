@@ -44,9 +44,9 @@
 |---|---|
 | pitch_map 五元组（src/dst 上下限 + 拐点）/ F0 阈值 / rms_mix | 热生效（rms_mix 块首快照、pitch_map 回调活读见 [realtime-pipeline.md](realtime-pipeline.md) 跨线程契约；F0 阈值活读与图键行为见其 CUDA Graph 契约节） |
 | `f0.method` | 热切换：GUI 只写 `runtime_params.f0.method`；每块推理经 `create_f0_extractor` 按当前方法取提取器，方法变化时释放旧方法模型（`switch_f0_method→release`），新模型首次加载发生在推理路径上，切换后首块可能顿一下 |
-| formant | 滑条提交（松开）即停止转换，**不自动重启**，下次启动生效；启动时全量程预捕获图 |
+| formant | 滑条提交（松开）即自动停止转换，**不自动重启**，下次启动生效；启动时全量程预捕获图 |
 | buffer 三参数（block/crossfade/extra） | 拖动即自动停止转换（几何变了图签名全变），下次启动生效 |
-| 设备 / GPU / 采样率模式 | 重启生效 |
+| 设备 / GPU / 采样率模式 / 模型路径 / 特征器 | 重启实时生效；运行中修改自动暂停实时（不弹窗），下次点「变声」应用新值 |
 
 ## 持久化规矩
 
