@@ -64,8 +64,10 @@
   训练侧 `train/extract_f0.py` 与推理侧 `postprocess_f0` 走同一条链路：
   - `2b-f0nsf`（连续，喂 `SineGen`）：清音帧保持 0，`SineGen` 据此切到噪声激励；
   - `2a_f0`（离散，喂 `enc_p`）：同一轨道离散化，清音帧落 bin 1；
-  - 推理侧 formant 非零时按上游施加 `key - formant_shift` 偏移，并让连续
-    pitchf 乘 `return_length2 / return_length`。
+  - 推理侧 formant 非零时按上游把映射后 F0 除以 `factor`（等价
+    `key - formant_shift`），并让连续 pitchf 乘 `return_length2 / return_length`；
+    `return_length2 = ceil(return_length * factor)` 并在模型率域按 `upp_res`
+    重采样（链路细节见 [realtime-pipeline.md](realtime-pipeline.md)）。
   上游 `np.interp` 清音插值在 2.5s 滚动窗下会把上一音高平铺到整段悄悄话，
   本项目**刻意不做**（历史测量见 [measurements.md](measurements.md)）。
   改口径必须同步 `F0_PIPELINE_VERSION`（当前 7），旧 npy 会整体重算。

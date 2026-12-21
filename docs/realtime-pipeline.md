@@ -6,7 +6,7 @@
 麦克风 → AudioStream(固定块回调) → Runner.process_block
   ├─ stage_preprocess   work 缓冲滚动 + work_sr→16k 重采样（只写当前块）
   ├─ stage_features     HuBERT 全窗特征（50fps）；F0 原始提取在 side stream 异步启动
-  ├─ stage_f0           F0 同步/截断 + 音域映射/离散化 + 特征 ×2 上采样(100fps)
+  ├─ stage_f0           F0 同步/截断 + 音域映射/formant 偏移/离散化 + 特征 ×2 上采样(100fps)
   ├─ stage_synthesis    合成器推理（确定性噪声场）→ formant（模型率域）→ 模型率→work_sr 重采样 → 长度对齐
   └─ stage_output       RMS 响度混合 → SOLA 拼接 → 硬钳位 → 硬件输出（主 + 可选副）
 ```
@@ -201,7 +201,7 @@ skip_head=250、return_length=11：
     场已被推进）。
   - 契约锁在 `tests/test_noise_field_roll.py`（滚动语义/步长/乒乓/轴）与
     `tests/test_noise_z_shape.py`（形状推导）。`upp = prod(upsample_rates)`。
-- **F0 后处理产出两个量，取自同一条轨道**（映射 → formant 偏移 → 离散化），
+- **F0 后处理产出两个量，取自同一条轨道**（映射 → formant 偏移 → 离散化 → pitchf 缩放），
   **清音帧不插值**。
   - 连续 `pitchf`（喂 `SineGen`）：清音帧是 0，`SineGen` 据此走噪声激励分支
     （`noise_amp = uv·0.003 + (1-uv)·0.1/3`）；formant 非零时再按上游乘
@@ -229,7 +229,7 @@ skip_head=250、return_length=11：
     "给模型喂超限音高"这条失效路径在代码层面被消除，不再依赖用户把参数设对。
   - 推论：`src_min/src_max` 是"有效区间"，设窄了高端会被压进饱和段（音高顶住），
     低端正帧会被钳到 `dst_min`（不转清音）。
-- **formant 计算按上游 `rtrvc.py` 恢复**：
+- **formant 计算与上游 `rtrvc.py` 一致**：
   - `factor = 2^(formant/12)`；
   - `return_length2 = ceil(return_length * factor)`（基准是消费区
     `return_length`；带 decoder 上下文时 `Synthesizer.infer` 按同一拉伸比换算
@@ -245,7 +245,7 @@ skip_head=250、return_length=11：
   相位在一帧内能到几个周期，fp16 的 ulp 在那里是 0.004 量级——直接把整个算式
   放 fp16，实测与 fp32 参考的 SNR 只有 16–30dB（428Hz 时 max|Δ|=0.27）。训练是
   fp32，模型学到的源是干净的，推理侧算完再落回输入 dtype。
-- **formant 的 pitchf 补偿按上游恢复**：连续 `pitchf` 会乘
+- **formant 的 pitchf 补偿与上游一致**：连续 `pitchf` 会乘
   `return_length2 / return_length`，离散 bin 保持 `key - formant_shift` 压低后的值；
   两者与模型率域 `upp_res` 重采样一起构成上游的共振峰搬移链路（见上）。
 - 合成器成本已是裁剪后的：`SynthesizerTrnMsNSFsid.infer` 自己按

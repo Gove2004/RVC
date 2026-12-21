@@ -32,7 +32,7 @@ rank 0   rvc/core                      # 配置 / 常量 / 异常（最底层，
   只经窄协议通信（见 [gui.md](gui.md)）。
 - **GUI 启动路径不 import torch**：`import gui.view.window` 不拉 torch，窗口秒开；
   别往 gui/controller 的模块顶层加会 import torch 的东西（cache/graph/engine 一律惰性）。
-  torch、上次模型与推理图由后台线程预热/预暖（见
+  torch、上次模型与推理图由后台线程预热/预暖，完成前禁用变声档（见
   [realtime-pipeline.md](realtime-pipeline.md)）。
 
 ## 目录职责

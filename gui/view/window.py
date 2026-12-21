@@ -94,7 +94,7 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("v26.12.18")
+        self.setWindowTitle("v26.12.21")
         # 初始尺寸交给布局：给一个小于最小尺寸的数，Qt 会把它顶到最小尺寸，
         # 于是窗口开在最紧凑的一档（离屏实测 290×252）。宽度地板是页签栏——
         # 五个页签关掉滚动按钮后要 270px，比任何一页的内容都宽（见 _build_ui）。
