@@ -86,6 +86,7 @@ class InferWindowHost(Protocol):
     sr_combo: "QComboBox"
     refresh_btn: "QPushButton"
     gpu_refresh_btn: "QPushButton"
+    anchor_path_btn: "PathPickerButton"
 
     # ── 融合控件（tools_tab）──
     merge_a: "PathPickerButton"

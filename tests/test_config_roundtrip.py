@@ -57,6 +57,7 @@ def _non_default() -> InferenceParams:
     p.rms_mix = 0.6
     p.model_path = "X:/model.pth"
     p.hubert = "chinese"
+    p.anchor_path = "X:/anchor.wav"
     return p
 
 

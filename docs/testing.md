@@ -27,6 +27,9 @@
 | 契约 | 测试 | owning 文档 |
 |---|---|---|
 | 16k 重采样只写当前块 | `test_streaming_buffers.py::TestRollingBuffers::test_16k_write_only_touches_current_block` | [realtime-pipeline.md](realtime-pipeline.md) |
+| 上下文锚点提取（1.5s / 跳静音 / 能量稳定 / 保守归一化） | `test_anchor.py::TestAnchorExtraction` | [realtime-pipeline.md](realtime-pipeline.md) |
+| 锚点常驻 16k 窗最旧端、不随滚动丢失 | `test_streaming_buffers.py::TestAnchorPinning` | [realtime-pipeline.md](realtime-pipeline.md) |
+| 锚点 WAV 选择位于设备页 | `test_gui_smoke.py::TestWidgetsLiveOnTheRequestedTab::test_anchor_picker_on_device_tab` | [gui.md](gui.md) |
 | 移除键存档兼容（airflow） | `test_config_roundtrip.py::TestParamsCopy::test_from_dict_ignores_removed_airflow_key` | [parameters.md](parameters.md) |
 | 存档加载清洗（hubert 白名单 / device_index / 浮点收敛） | `test_config_roundtrip.py::TestParamsCopy::test_from_dict_sanitizes_runtime_fields`、`test_config_roundtrip.py::TestParamsCopy::test_to_dict_rounds_float_noise` | [parameters.md](parameters.md) |
 | WAV 读写/块跳过/ffmpeg 元信息解析 | `test_wav_file.py::TestWavRoundtrip`、`TestWavParsing`、`TestReadAudioMetadataFfmpeg` | [architecture.md](architecture.md) |
@@ -75,7 +78,7 @@
 其余按模块分布的测试文件（不逐条列契约，改对应模块前先跑一遍）：
 
 - 核心/DSP/管线：`test_hz_midi.py`、`test_f0_frame_grid.py`、`test_rms.py`、
-  `test_synth_decoder_context.py`、`test_streaming_output.py`
+  `test_synth_decoder_context.py`、`test_streaming_output.py`、`test_anchor.py`
 - IO/运行时/跨平台：`test_wav_file.py`、`test_device_errors.py`、
   `test_cross_platform.py`、`test_tool_queue.py`、`test_init_weights.py`
 - GUI/控制器：`test_gui_config_io.py`、`test_offline_controller.py`

@@ -41,6 +41,10 @@ class InferenceRunner:
     → stage_synthesis → stage_output。
     """
 
+    # 类级缺省供测试用 InferenceRunner.__new__ 桩直接调 _stage_preprocess
+    _anchor_16k = None
+    _anchor_samples = 0
+
     def __init__(self, pipeline, runtime_params):
         self.pipeline = pipeline
         self.runtime_params = runtime_params
@@ -54,6 +58,10 @@ class InferenceRunner:
         # 输出效果器（RMS 混合 + SOLA）由 runner 直接持有：
         # 它们是输出侧效果，不属于推理状态（pipeline 产物止于合成音频块）
         self.effects = AudioProcessor()
+
+        # 上下文锚点（16k 域固定前缀；空/加载失败 = 不启用）
+        self._anchor_16k = None
+        self._anchor_samples = 0
 
     def init_processing(self, work_sr: int, block_time: float, crossfade_time: float,
                         extra_time: float, channels: int, model_sr: int) -> None:
@@ -123,6 +131,8 @@ class InferenceRunner:
 
         # z_p 固定噪声场（须在 CUDA Graph 捕获前预生成，形状精确等于 m_p）
         self._init_deterministic_fields()
+        # 上下文锚点：须在 deterministic fields 之后读 dec_context_left 做边界裁剪
+        self._init_anchor()
 
         # 效果器（RMS + SOLA）；sola_buffer_samples 已在上面统一计算（单源）
         self.effects.setup(
@@ -195,6 +205,40 @@ class InferenceRunner:
         # 噪声场保持 fp16：它们是 fp16 卷积的直接输入，多存几位没有意义。
         state.sine_phase0 = torch.zeros(1, 1, 1, device=state.device, dtype=torch.float32)
         state.sine_upp = upp
+
+    def _init_anchor(self) -> None:
+        """加载上下文锚点并限制在纯上下文区（不侵入合成窗/decoder 左侧上下文）。"""
+        self._anchor_16k = None
+        self._anchor_samples = 0
+        path = (getattr(self.runtime_params, "anchor_path", "") or "").strip()
+        if not path:
+            return
+        from rvc.streaming.anchor import load_anchor_16k
+
+        anchor = load_anchor_16k(path)
+        if anchor is None:
+            return
+        state = self.state
+        # 合成窗口起点 = skip_head - dec_context_left；锚点只能占这个位置之前的帧，
+        # 否则会被 decoder/合成器当作真实左上下文直接消费。
+        head_frame = max(0, int(state.skip_head) - int(state.dec_context_left))
+        max_samples = head_frame * HUBERT_FRAME_SIZE
+        n = min(int(anchor.size), max_samples)
+        if n <= 0:
+            logger.warning(
+                "当前额外推理时长过短，放不下上下文锚点，已禁用锚点（需在合成窗起点前留出上下文区）")
+            return
+        if n < anchor.size:
+            logger.warning("额外推理时长较短，上下文锚点截短为 %.2fs（原始 %.2fs）",
+                           n / 16000.0, anchor.size / 16000.0)
+        self._anchor_16k = torch.from_numpy(anchor[:n].copy()).to(device=state.device)
+        self._anchor_samples = n
+
+    def _pin_anchor_prefix(self) -> None:
+        """把锚点写回 16k 窗最旧端前缀；每块左移后调用，保证锚点常驻。"""
+        if self._anchor_samples <= 0 or self.state.input_wav_16k is None:
+            return
+        self.state.input_wav_16k[:self._anchor_samples].copy_(self._anchor_16k)
 
     def _advance_noise_fields(self) -> None:
         """让两类噪声场随缓冲内容前进（内容 ↔ 噪声样本逐一绑定）。
@@ -330,6 +374,7 @@ class InferenceRunner:
             state.input_wav_work.zero_()
         if state.input_wav_16k is not None:
             state.input_wav_16k.zero_()
+            self._pin_anchor_prefix()
         state.noise_z.normal_()
         state.exc_noise.normal_()
         state.sine_phase0.zero_()
@@ -485,6 +530,8 @@ class InferenceRunner:
         # 连续累积后特征漂移。
         target_len = state.block_samples_16k
         state.input_wav_16k[-target_len:] = resampler_out[-target_len:]
+        # 锚点常驻最旧端：窗口左移后把固定前缀写回，实时历史仍占其余区域
+        self._pin_anchor_prefix()
 
     # ── stage_synthesis：formant 重采样 + 长度对齐 ──
 

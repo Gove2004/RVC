@@ -5,7 +5,7 @@
 - f0: 基频提取相关（方法、阈值）
 - buffer: 缓冲区相关（block/crossfade/extra）
 - audio: 音频设备相关（采样率、设备）
-- 顶层: rms_mix、model_path、hubert
+- 顶层: rms_mix、model_path、hubert、anchor_path
 """
 from dataclasses import dataclass, field
 
@@ -105,6 +105,9 @@ class InferenceParams:
     rms_mix: float = 0.0
     model_path: str = ""
     hubert: str = HUBERT_DEFAULT
+    # 上下文锚点 WAV 路径：空 = 不启用。启动时提取 1.5s 16k 稳定片段，常驻在
+    # 16k 滚动窗最旧端，用于缓解满窗重复语音下 HuBERT 注意力退化（下次启动生效）。
+    anchor_path: str = ""
 
     def update_from(self, other: "InferenceParams") -> None:
         """原地复制另一个 InferenceParams 的所有字段（包括嵌套分组）。

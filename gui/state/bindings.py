@@ -61,6 +61,7 @@ BINDINGS = [
     # 模型路径由 PathPickerButton 自身持有（path()），不另存平行字段
     ("model_path", "model_path_btn", PATH),
     ("hubert", "hubert_combo", COMBO),
+    ("anchor_path", "anchor_path_btn", PATH),
 ]
 
 
@@ -145,7 +146,7 @@ def params_from_dict(state: dict) -> InferenceParams:
     # device_index 强制 int（JSON 读出来可能是 float）
     params.audio.device_index = int(params.audio.device_index)
 
-    # 顶层字段（rms_mix/model_path/hubert，单源 TOP_LEVEL_FIELDS）
+    # 顶层字段（rms_mix/model_path/hubert/anchor_path，单源 TOP_LEVEL_FIELDS）
     for field_name in TOP_LEVEL_FIELDS:
         setattr(params, field_name, state.get(field_name, getattr(params, field_name)))
     # hubert 变体是白名单值：存档缺键 / 空串 / 手改错值都不能带进运行期，

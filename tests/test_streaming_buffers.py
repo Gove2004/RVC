@@ -244,5 +244,33 @@ class TestRollingBuffers(unittest.TestCase):
         self.assertIs(state.input_wav_16k_swap, k_a)
 
 
+class TestAnchorPinning(unittest.TestCase):
+    def test_anchor_prefix_survives_every_block(self):
+        """每块滚动后锚点仍固定在最旧端前缀，不被实时历史挤掉。"""
+        runner, g = _rolling_runner()
+        n = 4 * HUBERT_FRAME_SIZE
+        anchor = torch.arange(1, n + 1, dtype=torch.float32)
+        runner._anchor_16k = anchor
+        runner._anchor_samples = n
+        for step in range(3):
+            runner._stage_preprocess(torch.full((g.block_samples,), float(step + 1)))
+            self.assertTrue(torch.equal(runner.state.input_wav_16k[:n], anchor),
+                            f"第 {step + 1} 块后锚点前缀被改写")
+            # 锚点右侧仍是实时历史区（当前块后面不会在左侧被覆盖）
+            self.assertEqual(runner.state.input_wav_16k.shape,
+                             (g.buffer_16k_samples,))
+
+    def test_no_anchor_keeps_original_rolling(self):
+        """未配置锚点时行为不变：前缀按原样左移，不额外回写。"""
+        runner, g = _rolling_runner()
+        state = runner.state
+        state.input_wav_16k[:] = torch.arange(g.buffer_16k_samples, dtype=torch.float32)
+        before = state.input_wav_16k.clone()
+        runner._stage_preprocess(torch.zeros(g.block_samples))
+        self.assertTrue(torch.equal(
+            state.input_wav_16k[:g.buffer_16k_samples - g.block_samples_16k],
+            before[g.block_samples_16k:]))
+
+
 if __name__ == "__main__":
     unittest.main()

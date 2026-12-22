@@ -68,6 +68,7 @@ _RESTART_PARAM_PATHS = frozenset({
     "audio.output2_device",
     "model_path",
     "hubert",
+    "anchor_path",
 })
 
 

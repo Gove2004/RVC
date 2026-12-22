@@ -1,10 +1,11 @@
-"""设备 Tab — 显卡 / 音频驱动 / 输入输出设备。
+"""设备 Tab — 显卡 / 音频驱动 / 输入输出设备 / 上下文锚点。
 
 版式（三列：标签 | 控件 | 尾部，见 `gui/view/widgets/grid.py`）：
     显卡  [GPU 下拉]         [刷新]
     音频  [驱动]             [刷新]
     输入  [麦克风]   [采样率]
     输出  [主输出]        [副输出]
+    锚点  [选择 WAV 锚点 ...]（跨控件列 + 尾部列）
 
 输入/输出设备两行是一对并排控件、这行又没有数值，所以跨「控件列 + 尾部列」铺满：
 尾部列留着只会变成一条无意义的空白。采样率那格给的比例更宽（它要显示
@@ -20,7 +21,7 @@ from PySide6.QtWidgets import QPushButton, QSizePolicy, QWidget
 
 from gui.styles import ButtonStyles
 from gui.view.widgets import (
-    ComboBox, add_row, elide_contents, form_grid, pair, row_label,
+    ComboBox, PathPickerButton, add_row, elide_contents, form_grid, pair, row_label,
 )
 
 
@@ -88,5 +89,17 @@ def build_device_tab(win):
     win.output2_combo.setToolTip("副输出设备（可选；首项「不使用」= 只走主输出）")
     r = add_row(g, r, row_label("输出"),
                 pair(win.output_combo, win.output2_combo), span=2)
+
+    # ── 上下文锚点（选择 WAV；启动时提 1.5s 稳定片段常驻 16k 窗最旧端）──
+    win.anchor_path_btn = PathPickerButton(
+        title="选择锚点 WAV",
+        filter_str="WAV 音频 (*.wav)",
+        placeholder="选择 WAV 锚点...",
+    )
+    win.anchor_path_btn.setToolTip(
+        "上下文锚点 WAV：启动时提取 1.5 秒稳定片段，常驻 16k 窗最旧端，"
+        "缓解连续重复语音满窗后的 HuBERT 退化（下次启动生效）"
+    )
+    r = add_row(g, r, row_label("锚点"), win.anchor_path_btn, span=2)
 
     return w

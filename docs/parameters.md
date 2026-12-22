@@ -3,7 +3,7 @@
 ## 参数结构（单源 `rvc/core/config.py`）
 
 - `InferenceParams` = 四个分组 dataclass（`voice` / `f0` / `buffer` / `audio`，
-  登记在 `PARAM_GROUPS`）+ 顶层字段（`rms_mix` / `model_path` / `hubert`，
+  登记在 `PARAM_GROUPS`）+ 顶层字段（`rms_mix` / `model_path` / `hubert` / `anchor_path`，
   `TOP_LEVEL_FIELDS` 动态推导）。实时与离线共用；`OfflineParams.from_inference`
   全字段拷贝 + input/output 路径。
 - **`PARAM_GROUPS` 驱动的四处自动机**：`update_from`（`rvc/core/config.py`）、
@@ -47,6 +47,7 @@
 | formant | 滑条提交（松开）即自动停止转换，**不自动重启**，下次启动生效；启动时全量程预捕获图 |
 | buffer 三参数（block/crossfade/extra） | 拖动即自动停止转换（几何变了图签名全变），下次启动生效 |
 | 设备 / GPU / 采样率模式 / 模型路径 / 特征器 | 重启实时生效；运行中修改自动暂停实时（不弹窗），下次点「变声」应用新值 |
+| 上下文锚点 WAV（`anchor_path`） | 重启生效：启动/离线转换时提取 1.5s 稳定片段常驻 16k 窗最旧端；运行中修改自动暂停实时，下次启动应用；空路径 = 不启用 |
 
 ## 持久化规矩
 

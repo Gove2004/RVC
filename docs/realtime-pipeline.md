@@ -163,8 +163,27 @@ skip_head=250、return_length=11：
   setup 并发写共享 state；setup 持锁到开流完成，等它会卡住调用方。契约仍是
   「实时运行中不得调 `process_file`」——这条靠 GUI 守卫，不在引擎里判。
 - `reset_buffers()` 把 work 与 16k 双缓冲清零（warmup/预捕获后调用，避免静音污染）；
-  启动时窗口全零 ⇒ 静音前导（HuBERT 全窗注意力，窗口内历史内容参与当前帧特征计算，
-  见下文 HuBERT 条目）。
+  未配置锚点时窗口从头全零 ⇒ 静音前导（HuBERT 全窗注意力，窗口内历史内容参与当前帧
+  特征计算，见下文 HuBERT 条目）；配置锚点时清零后立刻把锚点写回 16k 窗最旧端前缀。
+
+### 上下文锚点（可选，`rvc/streaming/anchor.py`）
+
+连续重复输入（如反复说同一句话）在 16k 窗被填满后，HuBERT 全窗注意力只看到高度重复的
+token，容易退化；处理方式是在 16k 缓冲最旧端常驻一段固定的非重复语音前缀：
+
+- 来源：设备页选择的 WAV（`InferenceParams.anchor_path`，空 = 不启用；运行中修改由 GUI
+  自动暂停实时，下次启动生效）。
+- 提取：16k 单声道、去直流 → 10ms 帧能量判静音（阈值 = `max(p95 × 0.05, 1e-4)`）→
+  只在首尾活动区间内滑窗，取 1.5s 内活动帧占比 ≥80% 且帧能量变异系数最小的片段；
+  不足 1.5s 时补零；保守归一化（目标 RMS 0.03、峰值上限 0.5）；首尾 5ms 淡入淡出。
+- 注入：只写 `input_wav_16k` 最旧端前缀，每块 `_stage_preprocess` 写完当前块尾部后由
+  `_pin_anchor_prefix()` 写回固定锚点（`reset_buffers()` 清零后同样恢复），实时历史仍占
+  其余区域。**work 缓冲不碰**——它只有尾部、不含 extra 上下文，RMS 参考/重采样/SOLA/
+  infer 链路完全不变；16k 长度与 CUDA Graph 形状也不变。
+- 边界：锚点样本数上限 = `(skip_head - dec_context_left) × HUBERT_FRAME_SIZE`，保证只占
+  合成窗（含 decoder 左侧上下文）之前的纯上下文区；`extra_time` 过短时按上限截短或禁用。
+  RMVPE 会看到锚点但只消费当前帧附近的 F0；FCPE 只看尾部 0.6s，不受锚点影响。
+- 契约锁：`test_anchor.py::TestAnchorExtraction`、`test_streaming_buffers.py::TestAnchorPinning`。
 
 ### DSP 阶段契约
 

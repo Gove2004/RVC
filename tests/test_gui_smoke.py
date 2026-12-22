@@ -695,6 +695,9 @@ class TestWidgetsLiveOnTheRequestedTab(unittest.TestCase):
     def test_gpu_refresh_on_device_tab(self):
         self._assert_on("设备", "gpu_refresh_btn")
 
+    def test_anchor_picker_on_device_tab(self):
+        self._assert_on("设备", "anchor_path_btn")
+
     def test_no_progress_bar_anywhere(self):
         """进度已改为提示文本：不许再出现 QProgressBar（两个入口会自相矛盾）。"""
         from PySide6.QtWidgets import QProgressBar
