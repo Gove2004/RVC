@@ -35,6 +35,8 @@ RMVPE_PATH = ASSETS_ROOT / "rmvpe" / "rmvpe.pt"
 PRETRAINED_ROOT = ASSETS_ROOT / "pretrained"
 # 训练导出的可用模型
 MODELS_DIR = ASSETS_ROOT / "models"
+# 上下文锚点音频（设备页锚点文件对话框默认起始目录）
+ANCHORS_DIR = ASSETS_ROOT / "anchors"
 # 项目内的日志目录：训练命令行向导在「实验名确定前」的引导日志落在这里
 # （之后 reattach 到 <实验目录>/train_cli.log）。产物根目录缺省为项目根时，
 # 实验目录即本目录/<实验名>。基于项目根、与启动 cwd 无关。

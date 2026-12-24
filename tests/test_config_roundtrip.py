@@ -58,6 +58,7 @@ def _non_default() -> InferenceParams:
     p.model_path = "X:/model.pth"
     p.hubert = "chinese"
     p.anchor_path = "X:/anchor.wav"
+    p.anchor_duration = 1.5
     return p
 
 
@@ -131,6 +132,17 @@ class TestParamsCopy(unittest.TestCase):
         self.assertEqual(p2.hubert, "ktum")
         self.assertEqual(p2.audio.device_index, 3)
         self.assertIsInstance(p2.audio.device_index, int)
+
+    def test_from_dict_sanitizes_anchor_duration(self):
+        """锚点时长只接受 0.5/1.0/1.5/2.0/2.5；缺键/非法值回落默认 2.0。"""
+        self.assertEqual(params_from_dict({}).anchor_duration, 2.0)
+        self.assertEqual(
+            params_from_dict({"anchor_duration": 1.5}).anchor_duration, 1.5)
+        self.assertEqual(
+            params_from_dict({"anchor_duration": 1}).anchor_duration, 1.0)
+        for bad in (0.75, 3.0, "abc", None):
+            p = params_from_dict({"anchor_duration": bad})
+            self.assertEqual(p.anchor_duration, 2.0, f"非法值 {bad!r} 应回落默认")
 
     def test_to_dict_rounds_float_noise(self):
         """滑条物理值是 int×step 的浮点乘积，落盘前必须收敛长尾噪声。"""

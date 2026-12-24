@@ -22,6 +22,8 @@
 - 合成器模型：`assets/models/` 根目录放常用导出（`songyue40k.pth` 等），
   `assets/models/{songyue,ktum,mix}/` 按来源分组。**现役用哪个以
   `assets/configs/save_state.json` 为准，文档不存值。**
+- 上下文锚点 WAV：`assets/anchors/`（设备页锚点文件对话框默认起始目录，常量
+  `rvc.runtime.paths.ANCHORS_DIR`；目录内大文件按 assets 规则 git 忽略）。
 - **HuBERT 权重三变体都是 fp16 存盘**（原 `base` 与 `contentvec` 权重逐张量相同，
   已只保留 `contentvec`）。推理侧没有精度开关（`is_half` 已删除），
   模型加载后一律 `.half()`，所以 **fp32 存盘只是假的精度**：加载瞬间降下来，

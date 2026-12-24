@@ -69,6 +69,7 @@ _RESTART_PARAM_PATHS = frozenset({
     "model_path",
     "hubert",
     "anchor_path",
+    "anchor_duration",
 })
 
 
@@ -228,9 +229,9 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         self._connect_aux_param_signals()
 
     def _connect_binding_signals(self) -> None:
-        """连接 BINDINGS 表驱动的通用参数控件（FLOAT/COMBO/PATH/COMBO_F0/COMBO_SR）。"""
+        """连接 BINDINGS 表驱动的通用参数控件（FLOAT/COMBO/PATH/COMBO_F0/COMBO_SR/COMBO_FLOAT）。"""
         from gui.state.bindings import (
-            BINDINGS, FLOAT, COMBO, PATH, COMBO_F0, COMBO_SR, _set_nested,
+            BINDINGS, FLOAT, COMBO, PATH, COMBO_F0, COMBO_SR, COMBO_FLOAT, _set_nested,
         )
 
         for path, widget, kind in BINDINGS:
@@ -257,6 +258,15 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
                 w.currentIndexChanged.connect(lambda _: self._on_f0_method_changed())
             elif kind == COMBO_SR:
                 w.currentIndexChanged.connect(lambda _: self._on_sr_mode_changed())
+            elif kind == COMBO_FLOAT:
+                def _on_float(_idx, p=path, combo=w):
+                    data = combo.currentData()
+                    if data is None:
+                        return
+                    if p in _RESTART_PARAM_PATHS:
+                        self._auto_pause_for_param(p)
+                    _set_nested(self.runtime_params, p, float(data))
+                w.currentIndexChanged.connect(_on_float)
 
     def _connect_pitch_map_signals(self) -> None:
         """连接音域映射双端滑条（RangeSlider.rangeChanged）。"""

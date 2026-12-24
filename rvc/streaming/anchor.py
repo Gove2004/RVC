@@ -1,4 +1,4 @@
-"""上下文锚点：从 WAV 提取稳定的 1.5 秒 16k 片段，供实时/离线滚动窗最旧端常驻。
+"""上下文锚点：从 WAV 提取稳定的 2.0 秒 16k 片段，供实时/离线滚动窗最旧端常驻。
 
 目的：连续重复输入（如同一句话反复说）在 16k 窗填满后，HuBERT 全窗注意力只看到
 高度重复的 token，容易退化；保留一段固定的、非重复的语音前缀作为上下文锚点，
@@ -12,17 +12,31 @@ import os
 
 import numpy as np
 
-from rvc.core.constants import HUBERT_FRAME_SIZE, HUBERT_SAMPLE_RATE
+from rvc.core.constants import (
+    ANCHOR_DURATION_DEFAULT,
+    ANCHOR_DURATION_OPTIONS,
+    HUBERT_FRAME_SIZE,
+    HUBERT_SAMPLE_RATE,
+)
 from rvc.io.audio_file import load_audio
 
 logger = logging.getLogger(__name__)
 
-# 固定取 1.5 秒；16k 域下 24000 样本 = 150 个 10ms 帧
-ANCHOR_DURATION_SEC = 1.5
+# 默认取 2.0 秒；可选 0.5/1.0/1.5/2.0/2.5 秒。16k 域下 2.0s = 32000 样本 = 200 帧
+ANCHOR_DURATION_SEC = ANCHOR_DURATION_DEFAULT
 ANCHOR_SR = HUBERT_SAMPLE_RATE
 ANCHOR_FRAME_SAMPLES = HUBERT_FRAME_SIZE
 ANCHOR_SAMPLES = int(round(ANCHOR_DURATION_SEC * ANCHOR_SR))
 ANCHOR_WINDOW_FRAMES = ANCHOR_SAMPLES // ANCHOR_FRAME_SAMPLES
+
+
+def normalize_anchor_duration(value) -> float:
+    """把任意输入收敛到锚点时长白名单；非法/缺省回落默认 2.0s。"""
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return ANCHOR_DURATION_DEFAULT
+    return seconds if seconds in ANCHOR_DURATION_OPTIONS else ANCHOR_DURATION_DEFAULT
 
 # 活动帧判定阈值相对 95 分位帧能量取比例（避免被单个削顶尖峰拉高）
 _ACTIVE_P95_FRAC = 0.05
@@ -36,8 +50,9 @@ _MAX_PEAK = 0.5
 _EDGE_FADE_SAMPLES = 80
 
 
-def extract_stable_anchor(wav: np.ndarray, sr: int = ANCHOR_SR) -> np.ndarray:
-    """从 16k 单声道音频中取能量最稳定的连续 1.5 秒片段。
+def extract_stable_anchor(wav: np.ndarray, sr: int = ANCHOR_SR,
+                          duration: float = ANCHOR_DURATION_DEFAULT) -> np.ndarray:
+    """从 16k 单声道音频中取能量最稳定的连续 duration 秒片段（默认 2.0s）。
 
     步骤：去直流 → 10ms 帧能量判静音 → 只在首尾活动区间内滑窗，选活动帧占比
     达标且均方根能量变异系数最小的窗 → 保守归一化 → 首尾淡入淡出。
@@ -47,13 +62,16 @@ def extract_stable_anchor(wav: np.ndarray, sr: int = ANCHOR_SR) -> np.ndarray:
         sr: 采样率
 
     Returns:
-        长度恰为 ANCHOR_SAMPLES 的 float32 数组
+        长度恰为 duration × 16k 的 float32 数组
 
     Raises:
         ValueError: 音频为空、全静音或采样率不为 16k
     """
     if int(sr) != ANCHOR_SR:
         raise ValueError(f"锚点提取要求 {ANCHOR_SR}Hz，实际 {sr}")
+    duration = normalize_anchor_duration(duration)
+    samples = int(round(duration * ANCHOR_SR))
+    win = samples // ANCHOR_FRAME_SAMPLES
     wav = np.asarray(wav, dtype=np.float32).reshape(-1)
     if wav.size == 0:
         raise ValueError("锚点音频为空")
@@ -75,17 +93,16 @@ def extract_stable_anchor(wav: np.ndarray, sr: int = ANCHOR_SR) -> np.ndarray:
     if active_idx.size == 0:
         raise ValueError("锚点音频没有有效语音帧")
 
-    win = ANCHOR_WINDOW_FRAMES
     if n_frames < win:
-        # 有效音频不足 1.5s：从首个活动帧起取完整音频，末尾补零到 1.5s
+        # 有效音频不足所选时长：从首个活动帧起取完整音频，末尾补零
         start_sample = int(active_idx[0]) * ANCHOR_FRAME_SAMPLES
-        seg = np.zeros(ANCHOR_SAMPLES, dtype=np.float32)
-        tail = wav[start_sample:start_sample + ANCHOR_SAMPLES]
+        seg = np.zeros(samples, dtype=np.float32)
+        tail = wav[start_sample:start_sample + samples]
         seg[:tail.size] = tail
     else:
         first = int(active_idx[0])
         last = int(active_idx[-1]) + 1
-        # 只在首尾活动区间内取窗；若活动区间不足 1.5s，则退化为全片搜索
+        # 只在首尾活动区间内取窗；若活动区间不足所选时长，则退化为全片搜索
         st_lo = first if last - first >= win else 0
         st_hi = last - win if last - first >= win else n_frames - win
         st_hi = max(st_lo, st_hi)
@@ -113,9 +130,9 @@ def extract_stable_anchor(wav: np.ndarray, sr: int = ANCHOR_SR) -> np.ndarray:
         else:
             raise ValueError("锚点音频没有可用的语音窗口")
         start_sample = st * ANCHOR_FRAME_SAMPLES
-        seg = wav[start_sample:start_sample + ANCHOR_SAMPLES].astype(np.float32).copy()
-        if seg.size < ANCHOR_SAMPLES:
-            seg = np.pad(seg, (0, ANCHOR_SAMPLES - seg.size))
+        seg = wav[start_sample:start_sample + samples].astype(np.float32).copy()
+        if seg.size < samples:
+            seg = np.pad(seg, (0, samples - seg.size))
 
     # 保守音量归一化：不削顶，也不比常见干声输入明显更响
     seg_rms = float(np.sqrt(np.mean(seg.astype(np.float64) ** 2)))
@@ -132,17 +149,19 @@ def extract_stable_anchor(wav: np.ndarray, sr: int = ANCHOR_SR) -> np.ndarray:
     return np.ascontiguousarray(seg, dtype=np.float32)
 
 
-def load_anchor_16k(path: str) -> np.ndarray | None:
-    """读取 WAV 并提取 16k 稳定锚点；路径无效/读取失败返回 None（不打断启动）。"""
+def load_anchor_16k(path: str, duration: float = ANCHOR_DURATION_DEFAULT) -> np.ndarray | None:
+    """读取 WAV 并按 duration 提取 16k 稳定锚点；路径无效/读取失败返回 None（不打断启动）。"""
     if not path or not os.path.isfile(path):
         if path:
             logger.warning("锚点文件不存在，已禁用锚点: %s", path)
         return None
     try:
+        duration = normalize_anchor_duration(duration)
         wav, _ = load_audio(path, ANCHOR_SR)
-        anchor = extract_stable_anchor(wav, ANCHOR_SR)
-        logger.info("已加载上下文锚点: %s（%d 样本，RMS=%.4f）",
-                    path, anchor.size, float(np.sqrt(np.mean(anchor.astype(np.float64) ** 2))))
+        anchor = extract_stable_anchor(wav, ANCHOR_SR, duration)
+        logger.info("已加载上下文锚点: %s（%.1fs / %d 样本，RMS=%.4f）",
+                    path, anchor.size / ANCHOR_SR, anchor.size,
+                    float(np.sqrt(np.mean(anchor.astype(np.float64) ** 2))))
         return anchor
     except Exception:
         logger.warning("锚点提取失败，已禁用锚点: %s", path, exc_info=True)

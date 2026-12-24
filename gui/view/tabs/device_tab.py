@@ -5,7 +5,7 @@
     音频  [驱动]             [刷新]
     输入  [麦克风]   [采样率]
     输出  [主输出]        [副输出]
-    锚点  [选择 WAV 锚点 ...]（跨控件列 + 尾部列）
+    锚点  [选择 WAV 锚点 ...] [时长下拉]
 
 输入/输出设备两行是一对并排控件、这行又没有数值，所以跨「控件列 + 尾部列」铺满：
 尾部列留着只会变成一条无意义的空白。采样率那格给的比例更宽（它要显示
@@ -22,7 +22,9 @@ from PySide6.QtWidgets import QPushButton, QSizePolicy, QWidget
 from gui.styles import ButtonStyles
 from gui.view.widgets import (
     ComboBox, PathPickerButton, add_row, elide_contents, form_grid, pair, row_label,
+    value_width,
 )
+from rvc.core.constants import ANCHOR_DURATION_DEFAULT, ANCHOR_DURATION_OPTIONS
 
 
 # 采样率两条选项的初始文案（引擎启动后由 lifecycle 回写成带真实采样率的文本）
@@ -90,16 +92,29 @@ def build_device_tab(win):
     r = add_row(g, r, row_label("输出"),
                 pair(win.output_combo, win.output2_combo), span=2)
 
-    # ── 上下文锚点（选择 WAV；启动时提 1.5s 稳定片段常驻 16k 窗最旧端）──
+    # ── 上下文锚点（选择 WAV + 提取时长；启动时提稳定片段常驻 16k 窗最旧端）──
     win.anchor_path_btn = PathPickerButton(
         title="选择锚点 WAV",
         filter_str="WAV 音频 (*.wav)",
         placeholder="选择 WAV 锚点...",
+        base_dir=lambda: win.controller.anchors_dir,
     )
     win.anchor_path_btn.setToolTip(
-        "上下文锚点 WAV：启动时提取 1.5 秒稳定片段，常驻 16k 窗最旧端，"
+        "上下文锚点 WAV：启动时提取所选时长的稳定片段，常驻 16k 窗最旧端，"
         "缓解连续重复语音满窗后的 HuBERT 退化（下次启动生效）"
     )
-    r = add_row(g, r, row_label("锚点"), win.anchor_path_btn, span=2)
+    win.anchor_duration_combo = elide_contents(ComboBox())
+    # 尾部列契约：非按钮控件与数值标签同宽（右边界跨页签对齐）
+    win.anchor_duration_combo.setMinimumWidth(value_width())
+    for seconds in ANCHOR_DURATION_OPTIONS:
+        win.anchor_duration_combo.addItem(f"{seconds:.1f}s", seconds)
+    default_idx = win.anchor_duration_combo.findData(ANCHOR_DURATION_DEFAULT)
+    if default_idx >= 0:
+        win.anchor_duration_combo.setCurrentIndex(default_idx)
+    win.anchor_duration_combo.setToolTip(
+        "锚点提取时长（秒）：越长占用的固定上下文越多；\n"
+        "若额外推理时长不足，启动时会自动截短（下次启动生效）"
+    )
+    r = add_row(g, r, row_label("锚点"), win.anchor_path_btn, win.anchor_duration_combo)
 
     return w

@@ -1,9 +1,14 @@
-"""上下文锚点提取契约 — 固定 1.5s、跳过静音、优先稳定片段、保守归一化。"""
+"""上下文锚点提取契约 — 固定 2.0s、跳过静音、优先稳定片段、保守归一化。"""
 import unittest
 
 import numpy as np
 
-from rvc.streaming.anchor import ANCHOR_SAMPLES, ANCHOR_SR, extract_stable_anchor
+from rvc.streaming.anchor import (
+    ANCHOR_SAMPLES,
+    ANCHOR_SR,
+    extract_stable_anchor,
+    normalize_anchor_duration,
+)
 
 
 def _sine(seconds, *, freq=200.0, amp=0.1, sr=ANCHOR_SR):
@@ -51,7 +56,20 @@ class TestAnchorExtraction(unittest.TestCase):
         out = extract_stable_anchor(_sine(0.5, amp=0.1), ANCHOR_SR)
         self.assertEqual(out.shape, (ANCHOR_SAMPLES,))
         self.assertGreater(float(np.max(np.abs(out))), 0.0)
-        self.assertTrue(bool((out[ANCHOR_SR:] == 0).all()), "尾部应补零到 1.5s")
+        self.assertTrue(bool((out[ANCHOR_SR:] == 0).all()), "尾部应补零到 2.0s")
+
+    def test_duration_options(self):
+        """下拉五个时长都要能精确产出对应样本数；非法时长回落默认 2.0s。"""
+        wav = _sine(4.0)
+        for seconds in (0.5, 1.0, 1.5, 2.0, 2.5):
+            with self.subTest(seconds=seconds):
+                out = extract_stable_anchor(wav, ANCHOR_SR, seconds)
+                self.assertEqual(out.shape, (int(round(seconds * ANCHOR_SR)),))
+        self.assertEqual(normalize_anchor_duration(1.5), 1.5)
+        self.assertEqual(normalize_anchor_duration("1.0"), 1.0)
+        self.assertEqual(normalize_anchor_duration(0.75), 2.0)
+        self.assertEqual(normalize_anchor_duration("abc"), 2.0)
+        self.assertEqual(normalize_anchor_duration(None), 2.0)
 
     def test_invalid_input_raises(self):
         with self.assertRaises(ValueError):

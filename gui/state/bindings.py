@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from rvc.core.config import (
     HUBERT_DEFAULT, HUBERT_VARIANTS, PARAM_GROUPS, TOP_LEVEL_FIELDS, InferenceParams,
 )
+from rvc.core.constants import ANCHOR_DURATION_DEFAULT, ANCHOR_DURATION_OPTIONS
 
 if TYPE_CHECKING:
     from gui.view.contracts import InferWindowHost
@@ -28,6 +29,8 @@ PATH = "path"
 # COMBO_F0 切换时刷新阈值滑条，COMBO_SR 启动后回写带采样率的项文案。
 COMBO_F0 = "combo_f0"
 COMBO_SR = "combo_sr"
+# 下拉框值是数值（如锚点时长秒数），读写均走 userData 并转 float。
+COMBO_FLOAT = "combo_float"
 
 # 序列化分组名与派生字段（params_from_dict / params_to_dict / 测试共用单源）
 GROUP_NAMES = PARAM_GROUPS  # 单源：rvc.core.config
@@ -62,6 +65,7 @@ BINDINGS = [
     ("model_path", "model_path_btn", PATH),
     ("hubert", "hubert_combo", COMBO),
     ("anchor_path", "anchor_path_btn", PATH),
+    ("anchor_duration", "anchor_duration_combo", COMBO_FLOAT),
 ]
 
 
@@ -153,6 +157,14 @@ def params_from_dict(state: dict) -> InferenceParams:
     # 否则 pipeline 组装时会抛「未知 HuBERT 变体」，表现为打不开软件。
     if params.hubert not in HUBERT_VARIANTS:
         params.hubert = HUBERT_DEFAULT
+    # 锚点时长只接受下拉白名单值；缺键/非法值回落默认，数值字符串/整数转 float。
+    try:
+        anchor_duration = float(params.anchor_duration)
+    except (TypeError, ValueError):
+        anchor_duration = ANCHOR_DURATION_DEFAULT
+    if anchor_duration not in ANCHOR_DURATION_OPTIONS:
+        anchor_duration = ANCHOR_DURATION_DEFAULT
+    params.anchor_duration = anchor_duration
     return params
 
 
@@ -189,7 +201,7 @@ def _set(win: "InferWindowHost", widget, kind, value):
         slider.setValue(float(value))
         # 手动刷新标签：控件未显示时 setValue 可能不触发 valueChanged
         slider.update_label()
-    elif kind in (COMBO, COMBO_F0, COMBO_SR):
+    elif kind in (COMBO, COMBO_F0, COMBO_SR, COMBO_FLOAT):
         combo = getattr(win, widget)
         # 优先按 userData 匹配，无 userData 时回退到文本匹配
         idx = combo.findData(value)
@@ -256,10 +268,13 @@ def collect_params(win: "InferWindowHost") -> InferenceParams:
         w = getattr(win, widget)
         if kind == FLOAT:
             value = w.value()
-        elif kind in (COMBO, COMBO_F0, COMBO_SR):
+        elif kind in (COMBO, COMBO_F0, COMBO_SR, COMBO_FLOAT):
             # 优先取 userData，无则取文本
             data = w.currentData()
             value = data if data is not None else w.currentText()
+        elif kind == COMBO_FLOAT:
+            data = w.currentData()
+            value = float(data) if data is not None else float(w.currentText().rstrip("s"))
         elif kind == PATH:
             value = w.path()
         else:

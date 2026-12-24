@@ -213,9 +213,11 @@ class InferenceRunner:
         path = (getattr(self.runtime_params, "anchor_path", "") or "").strip()
         if not path:
             return
+        from rvc.core.constants import ANCHOR_DURATION_DEFAULT
         from rvc.streaming.anchor import load_anchor_16k
 
-        anchor = load_anchor_16k(path)
+        duration = getattr(self.runtime_params, "anchor_duration", ANCHOR_DURATION_DEFAULT)
+        anchor = load_anchor_16k(path, duration)
         if anchor is None:
             return
         state = self.state

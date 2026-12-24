@@ -23,6 +23,10 @@ TRAIN_FRAME_MAX = 900
 # 训练/预处理扫描的音频扩展名单源：预处理指纹核对（preprocess.py）与向导素材
 # 扫描（train/cli）必须同一口径，新增格式只改这里。
 AUDIO_EXTS = frozenset({".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac", ".wma", ".opus"})
+
+# 上下文锚点可选时长（秒）与默认值（唯一事实源）：GUI 下拉、配置清洗、提取器共用。
+ANCHOR_DURATION_OPTIONS = (0.5, 1.0, 1.5, 2.0, 2.5)
+ANCHOR_DURATION_DEFAULT = 2.0
 # 注意：项目已不依赖 libsndfile/soundfile —— 所有素材（含 wav）统一由 ffmpeg
 # 解码（rvc.io.audio_file.load_audio），训练体检因此无条件要求可用 ffmpeg，
 # 不存在「原生格式免 ffmpeg」的放行分支。

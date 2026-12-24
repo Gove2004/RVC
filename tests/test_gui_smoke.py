@@ -30,7 +30,8 @@ class _FullHost(QWidget):
 
     runtime_params = InferenceParams()
     controller = SimpleNamespace(
-        models_dir=".", hubert_variants=("contentvec", "chinese", "ktum"),
+        models_dir=".", anchors_dir=".",
+        hubert_variants=("contentvec", "chinese", "ktum"),
         formant_range=(-2.5, 2.5),
         is_running=False, passthrough_running=False,
     )
@@ -244,6 +245,32 @@ class TestDropdowns(unittest.TestCase):
                          ["model", "device"])
         self.assertIn("模型", combo.itemText(0))
         self.assertIn("设备", combo.itemText(1))
+
+    def test_anchor_picker_opens_assets_anchors_dir(self):
+        """锚点选择框默认起始目录走 controller.anchors_dir（与模型页签对称）。"""
+        from rvc.runtime.paths import ANCHORS_DIR
+        from gui.view.tabs.device_tab import build_device_tab
+
+        win = _FullHost()
+        win.model_tools = SimpleNamespace(inspect_model=lambda p: "")
+        win._page = build_device_tab(win)
+        self.assertEqual(win.anchor_path_btn._base_dir(), win.controller.anchors_dir)
+        self.assertEqual(win.controller.anchors_dir, ".")
+        self.assertEqual(ANCHORS_DIR.parent.name, "assets")
+        self.assertEqual(ANCHORS_DIR.name, "anchors")
+
+    def test_anchor_duration_combo_options_and_default(self):
+        """锚点行尾下拉：0.5/1.0/1.5/2.0/2.5 秒，userData 为数值，默认 2.0s。"""
+        from gui.view.window import _RESTART_PARAM_PATHS
+
+        win = self._device_win()
+        combo = win.anchor_duration_combo
+        self.assertEqual([combo.itemData(i) for i in range(combo.count())],
+                         [0.5, 1.0, 1.5, 2.0, 2.5])
+        self.assertEqual([combo.itemText(i) for i in range(combo.count())],
+                         ["0.5s", "1.0s", "1.5s", "2.0s", "2.5s"])
+        self.assertEqual(float(combo.currentData()), 2.0)
+        self.assertIn("anchor_duration", _RESTART_PARAM_PATHS)
 
     def test_f0_switch_slot_refreshes_threshold(self):
         from gui.view.window import MainWindow
@@ -846,7 +873,8 @@ class TestComboBoxes(unittest.TestCase):
 
         host, _pages = _build_all_pages()
         for name in ("gpu_combo", "hostapi_combo", "input_combo", "sr_combo",
-                     "output_combo", "output2_combo", "f0_combo", "hubert_combo"):
+                     "output_combo", "output2_combo", "f0_combo", "hubert_combo",
+                     "anchor_duration_combo"):
             self.assertIsInstance(getattr(host, name), ComboBox, name)
 
     def test_stylesheet_removes_the_dropdown_arrow(self):

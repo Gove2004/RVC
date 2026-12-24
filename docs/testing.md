@@ -27,9 +27,11 @@
 | 契约 | 测试 | owning 文档 |
 |---|---|---|
 | 16k 重采样只写当前块 | `test_streaming_buffers.py::TestRollingBuffers::test_16k_write_only_touches_current_block` | [realtime-pipeline.md](realtime-pipeline.md) |
-| 上下文锚点提取（1.5s / 跳静音 / 能量稳定 / 保守归一化） | `test_anchor.py::TestAnchorExtraction` | [realtime-pipeline.md](realtime-pipeline.md) |
+| 上下文锚点提取（可选 0.5–2.5s / 跳静音 / 能量稳定 / 保守归一化） | `test_anchor.py::TestAnchorExtraction` | [realtime-pipeline.md](realtime-pipeline.md) |
+| 锚点时长下拉选项与存档白名单清洗 | `test_gui_smoke.py::TestDropdowns::test_anchor_duration_combo_options_and_default`、`test_config_roundtrip.py::TestParamsCopy::test_from_dict_sanitizes_anchor_duration` | [parameters.md](parameters.md) |
 | 锚点常驻 16k 窗最旧端、不随滚动丢失 | `test_streaming_buffers.py::TestAnchorPinning` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 锚点 WAV 选择位于设备页 | `test_gui_smoke.py::TestWidgetsLiveOnTheRequestedTab::test_anchor_picker_on_device_tab` | [gui.md](gui.md) |
+| 锚点选择框默认打开 `assets/anchors/` | `test_gui_smoke.py::TestDropdowns::test_anchor_picker_opens_assets_anchors_dir` | [gui.md](gui.md) |
 | 移除键存档兼容（airflow） | `test_config_roundtrip.py::TestParamsCopy::test_from_dict_ignores_removed_airflow_key` | [parameters.md](parameters.md) |
 | 存档加载清洗（hubert 白名单 / device_index / 浮点收敛） | `test_config_roundtrip.py::TestParamsCopy::test_from_dict_sanitizes_runtime_fields`、`test_config_roundtrip.py::TestParamsCopy::test_to_dict_rounds_float_noise` | [parameters.md](parameters.md) |
 | WAV 读写/块跳过/ffmpeg 元信息解析 | `test_wav_file.py::TestWavRoundtrip`、`TestWavParsing`、`TestReadAudioMetadataFfmpeg` | [architecture.md](architecture.md) |

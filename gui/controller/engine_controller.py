@@ -84,6 +84,12 @@ class InferController:
         return MODELS_DIR
 
     @property
+    def anchors_dir(self):
+        """锚点 WAV 文件对话框的默认起始目录（View 层不直接 import rvc 路径常量）。"""
+        from rvc.runtime.paths import ANCHORS_DIR
+        return ANCHORS_DIR
+
+    @property
     def tray_icon_paths(self):
         """托盘三态图标路径 (idle红/active绿/passthrough蓝)，View 层经此取数（不直接 import rvc 路径常量）。"""
         from rvc.runtime.paths import (
