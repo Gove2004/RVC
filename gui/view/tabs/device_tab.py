@@ -24,7 +24,6 @@ from gui.view.widgets import (
     ComboBox, PathPickerButton, add_row, elide_contents, form_grid, pair, row_label,
     value_width,
 )
-from rvc.core.constants import ANCHOR_DURATION_DEFAULT, ANCHOR_DURATION_OPTIONS
 
 
 # 采样率两条选项的初始文案（引擎启动后由 lifecycle 回写成带真实采样率的文本）
@@ -106,9 +105,10 @@ def build_device_tab(win):
     win.anchor_duration_combo = elide_contents(ComboBox())
     # 尾部列契约：非按钮控件与数值标签同宽（右边界跨页签对齐）
     win.anchor_duration_combo.setMinimumWidth(value_width())
-    for seconds in ANCHOR_DURATION_OPTIONS:
+    for seconds in win.controller.anchor_duration_options:
         win.anchor_duration_combo.addItem(f"{seconds:.1f}s", seconds)
-    default_idx = win.anchor_duration_combo.findData(ANCHOR_DURATION_DEFAULT)
+    default_idx = win.anchor_duration_combo.findData(
+        win.controller.anchor_duration_default)
     if default_idx >= 0:
         win.anchor_duration_combo.setCurrentIndex(default_idx)
     win.anchor_duration_combo.setToolTip(

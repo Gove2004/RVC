@@ -31,6 +31,8 @@ class _FullHost(QWidget):
     runtime_params = InferenceParams()
     controller = SimpleNamespace(
         models_dir=".", anchors_dir=".",
+        anchor_duration_options=(0.5, 1.0, 1.5, 2.0, 2.5),
+        anchor_duration_default=2.0,
         hubert_variants=("contentvec", "chinese", "ktum"),
         formant_range=(-2.5, 2.5),
         is_running=False, passthrough_running=False,
@@ -223,6 +225,11 @@ class TestDropdowns(unittest.TestCase):
 
         class _DWin(QWidget):
             runtime_params = InferenceParams()
+            controller = SimpleNamespace(
+                anchors_dir=".",
+                anchor_duration_options=(0.5, 1.0, 1.5, 2.0, 2.5),
+                anchor_duration_default=2.0,
+            )
 
             def _ha_changed(self, *_a):
                 pass
@@ -840,6 +847,11 @@ class TestDeviceComboWidth(unittest.TestCase):
 
         class _DWin(QWidget):
             runtime_params = InferenceParams()
+            controller = SimpleNamespace(
+                anchors_dir=".",
+                anchor_duration_options=(0.5, 1.0, 1.5, 2.0, 2.5),
+                anchor_duration_default=2.0,
+            )
 
             def _ha_changed(self, *_a):
                 pass

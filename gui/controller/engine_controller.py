@@ -90,6 +90,18 @@ class InferController:
         return ANCHORS_DIR
 
     @property
+    def anchor_duration_options(self) -> tuple[float, ...]:
+        """锚点时长下拉可选项（秒），View 层经此取数（不直接 import rvc 常量）。"""
+        from rvc.core.constants import ANCHOR_DURATION_OPTIONS
+        return ANCHOR_DURATION_OPTIONS
+
+    @property
+    def anchor_duration_default(self) -> float:
+        """锚点时长默认值（秒）。"""
+        from rvc.core.constants import ANCHOR_DURATION_DEFAULT
+        return ANCHOR_DURATION_DEFAULT
+
+    @property
     def tray_icon_paths(self):
         """托盘三态图标路径 (idle红/active绿/passthrough蓝)，View 层经此取数（不直接 import rvc 路径常量）。"""
         from rvc.runtime.paths import (

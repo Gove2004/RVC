@@ -31,7 +31,7 @@
 | `gui/` | PySide6 推理界面：视图装配、控制器、参数绑定与状态展示 |
 | `tests/` | stdlib unittest 测试与静态质量门守卫 |
 | `docs/` | 契约、实测方法与维护知识库，入口见 [docs/README.md](docs/README.md) |
-| `assets/` | 模型权重、预训练底模与运行配置（本地资源说明见 [docs/assets.md](docs/assets.md)） |
+| `assets/` | 模型权重、上下文锚点、预训练底模与运行配置（本地资源说明见 [docs/assets.md](docs/assets.md)） |
 
 ## 系统要求
 
