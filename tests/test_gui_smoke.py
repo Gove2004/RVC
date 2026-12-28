@@ -153,7 +153,8 @@ class TestTimbreTabFormant(unittest.TestCase):
         win.controller = SimpleNamespace(is_running=True, passthrough_running=False)
         win.mode_toggle = SimpleNamespace(
             set_mode=lambda _m: None, set_convert_ready=lambda _r: None)
-        win.status_line = SimpleNamespace(set_passthrough=lambda _v: None)
+        win.status_line = SimpleNamespace(
+            set_passthrough=lambda _v: None, set_warming=lambda _v: None)
 
         def _boom(_v):
             raise AssertionError("变声运行中不许禁用性别因子滑条")
@@ -554,14 +555,18 @@ class TestStartupWarmupGate(unittest.TestCase):
         win._warming_up = True
         win.controller = SimpleNamespace(is_running=False, passthrough_running=False)
         win.mode_toggle = ModeToggle()
-        win.status_line = SimpleNamespace(set_passthrough=lambda _v: None)
+        win.status_line = StatusLine()
         win._refresh_mode()
         self.assertFalse(win.mode_toggle._buttons["convert"].isEnabled(),
                          "预热未完成时变声按钮必须禁用")
+        self.assertEqual(win.mode_toggle._buttons["convert"].text(), "载入")
+        self.assertEqual(win.status_line.text(), "引擎预热中...",
+                         "按钮显示载入时底部状态行不能误报就绪")
         win._on_warmup_finished()   # 主线程收到预热结束信号
         self.assertTrue(win.mode_toggle._buttons["convert"].isEnabled(),
                         "预热完成后变声按钮必须可点")
         self.assertEqual(win.mode_toggle._buttons["convert"].text(), "变声")
+        self.assertEqual(win.status_line.text(), "就绪")
 
     def test_convert_rejected_while_warming(self):
         from unittest import mock

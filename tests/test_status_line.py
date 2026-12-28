@@ -88,6 +88,23 @@ class TestStatusLinePriority(unittest.TestCase):
         self.line.set_offline("")
         self.assertEqual(self.line.text(), "加载模型...")
 
+    def test_warming_replaces_ready_until_finished(self):
+        """启动预热期间状态行不能显示就绪（变声按钮此刻正显示「载入」）。"""
+        self.line.set_warming(True)
+        self.assertEqual(self.line.text(), "引擎预热中...")
+        self.line.set_warming(False)
+        self.assertEqual(self.line.text(), "就绪")
+
+    def test_loading_beats_warming_and_reset_keeps_warming(self):
+        """手动加载高于启动预热；停止链路 reset 不清预热态，避免误报就绪。"""
+        self.line.set_warming(True)
+        self.line.set_loading(True)
+        self.assertEqual(self.line.text(), "加载模型...")
+        self.line.reset()
+        self.assertEqual(self.line.text(), "引擎预热中...")
+        self.line.set_offline("转换中  10%")
+        self.assertEqual(self.line.text(), "转换中  10%")
+
     def test_passthrough_reports_state_not_telemetry(self):
         """直通没有可测的延迟与音高，只报状态本身。"""
         self.line.set_passthrough(True)

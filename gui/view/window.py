@@ -96,7 +96,7 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("v26.12.21")
+        self.setWindowTitle("v26.12.28")
         # 初始尺寸交给布局：给一个小于最小尺寸的数，Qt 会把它顶到最小尺寸，
         # 于是窗口开在最紧凑的一档（离屏实测 290×252）。宽度地板是页签栏——
         # 五个页签关掉滚动按钮后要 270px，比任何一页的内容都宽（见 _build_ui）。
@@ -445,6 +445,8 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         self.mode_toggle.set_convert_ready(not getattr(self, "_warming_up", False))
         # 直通档遥测定时器不跑（没有音高/延迟可测），状态行靠这里同步
         self.status_line.set_passthrough(self.controller.passthrough_running)
+        # 启动预热门禁与底部状态行同源：预热未完成时不能显示「就绪」
+        self.status_line.set_warming(getattr(self, "_warming_up", False))
         # 性别因子不随运行状态禁用：运行中拖动只改配置值，松开滑条（提交）
         # 停止转换，新值下次启动生效（见 _on_formant_committed）。
 

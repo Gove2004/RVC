@@ -2,7 +2,7 @@
 
 窗口底部只有这一处在说话，按来源优先级选一个显示：
 
-    实时遥测  >  原声直通  >  离线转换 / 结果  >  模型融合 / 结果  >  加载中  >  就绪
+    实时遥测  >  原声直通  >  离线转换 / 结果  >  模型融合 / 结果  >  加载中  >  预热中  >  就绪
 
 实时优先：正在变声（或直通）时，用户此刻盯的是这一行的实时状态；此时离线与
 融合本来也开不了（它们要引擎空闲），真正被压住的是上一次任务留下的终态文本
@@ -38,7 +38,8 @@ class StatusLine(ElidedLabel):
     - 遥测（音高/延迟/错误）由 `_update_timer` 每 tick 写；
     - 离线进度由 `HostContractMixin` 的状态/百分比缓存写；
     - 融合进度由工具页写；
-    - 加载态由 `_mark_loading` / `_mark_running` 写。
+    - 加载态由 `_mark_loading` / `_mark_running` 写；启动预热态由 `_refresh_mode`
+      按 `_warming_up` 同步（`set_warming`），预热结束才允许回落到「就绪」。
 
     所以内部不能「谁后到谁覆盖」，必须按来源分别存再合成。
 
@@ -53,6 +54,7 @@ class StatusLine(ElidedLabel):
         self._running = False
         self._passthrough = False
         self._loading = False
+        self._warming = False
         self._pitch_hz = 0.0
         self._delay_ms = 0.0
         self._delay_detail = ""
@@ -85,6 +87,12 @@ class StatusLine(ElidedLabel):
             self._loading = loading
             self._refresh()
 
+    def set_warming(self, warming: bool) -> None:
+        """启动后台预热中：torch/上次模型/推理图尚未就绪，变声档被门禁禁用。"""
+        if warming != self._warming:
+            self._warming = warming
+            self._refresh()
+
     def set_pitch(self, hz: float) -> None:
         self._pitch_hz = hz or 0.0
         self._refresh()
@@ -115,7 +123,11 @@ class StatusLine(ElidedLabel):
     # ── 复位 ──
 
     def reset(self) -> None:
-        """回到就绪（停止实时链路时调用）：清遥测显示，保留离线/融合的终态。"""
+        """回到就绪（停止实时链路时调用）：清遥测显示，保留离线/融合的终态。
+
+        不动 `_warming`：启动预热仍在进行时，停止/取消实时链路不能把状态误报成就绪；
+        预热态由 `_refresh_mode → set_warming` 按真实生命周期同步。
+        """
         self._running = False
         self._passthrough = False
         self._loading = False
@@ -141,6 +153,8 @@ class StatusLine(ElidedLabel):
             return self._text[_MERGE], self._text[_MERGE]
         if self._loading:
             return "加载模型...", "正在读入模型并构建推理缓存，首次加载耗时较长"
+        if self._warming:
+            return "引擎预热中...", "正在后台加载 torch、上次模型并预捕获推理图；完成后即可点击「变声」秒开"
         return self._with_errors("就绪", "")
 
     def _with_errors(self, text: str, detail: str) -> tuple[str, str]:
