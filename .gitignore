@@ -30,12 +30,14 @@ assets/models/*
 assets/anchors/*
 assets/pretrained/*
 assets/rmvpe/*
+assets/astraf0/*
 assets/hubert/**
 !assets/ffmpeg/.gitkeep
 !assets/models/.gitkeep
 !assets/anchors/.gitkeep
 !assets/pretrained/.gitkeep
 !assets/rmvpe/.gitkeep
+!assets/astraf0/.gitkeep
 !assets/hubert/contentvec/
 !assets/hubert/chinese/
 !assets/hubert/ktum/

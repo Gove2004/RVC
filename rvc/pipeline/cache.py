@@ -1,4 +1,4 @@
-"""推理期共享缓存 — 显式管理 HuBERT / RMVPE / FCPE / Synthesizer 模型复用。
+"""推理期共享缓存 — 显式管理 HuBERT / RMVPE / FCPE / AstraF0 / Synthesizer 模型复用。
 
 与 `rvc/runtime/lru.py` 的分工：那边是**无业务语义**的通用 LRU 容器，这边是
 **带业务语义**的模型槽位管理（保留几个、淘汰谁、淘汰时怎么回收显存）。
@@ -35,12 +35,13 @@ class InferenceCache:
     def __init__(self):
         # 大对象少存：synthesizer 留最近 2 个（切模型时当前+上一个）；
         # hubert 的 key = 设备+variant（每个 variant 1 个），留 2 避免来回切换重载；
-        # rmvpe/fcpe 的 key 就是设备（各 1 个），留 1 即可。
+        # rmvpe/fcpe/astraf0 的 key 就是设备（各 1 个），留 1 即可。
         self._hubert = LRUCache(2)
         self._rmvpe = LRUCache(1)
         self._fcpe = LRUCache(1)
+        self._astraf0 = LRUCache(1)
         self._synthesizer = LRUCache(2)  # key: (device, pth_path, (mtime_ns, size))
-        # 当前活跃的 F0 方法（"rmvpe"/"fcpe"/None），用于避免每块重复调用 release
+        # 当前活跃的 F0 方法（"rmvpe"/"fcpe"/"astraf0"/None），用于避免每块重复调用 release
         self._active_f0_method = None
 
     def get_hubert(self, key):
@@ -64,6 +65,14 @@ class InferenceCache:
 
     def set_fcpe(self, key, value):
         evicted = self._fcpe.insert(key, value)
+        if evicted is not None:
+            evicted.release()
+
+    def get_astraf0(self, key):
+        return self._astraf0.get(key)
+
+    def set_astraf0(self, key, value):
+        evicted = self._astraf0.insert(key, value)
         if evicted is not None:
             evicted.release()
 
@@ -104,6 +113,12 @@ class InferenceCache:
             extractor.release()
         self._fcpe.clear()
 
+    def release_astraf0(self) -> None:
+        """释放缓存中的 AstraF0 提取器。"""
+        for extractor in self._astraf0.values():
+            extractor.release()
+        self._astraf0.clear()
+
     def switch_f0_method(self, method: str) -> None:
         """切换 F0 方法时释放旧方法的模型（仅在方法真正变化时执行）。
 
@@ -117,6 +132,8 @@ class InferenceCache:
             self.release_rmvpe()
         elif self._active_f0_method == "fcpe":
             self.release_fcpe()
+        elif self._active_f0_method == "astraf0":
+            self.release_astraf0()
         self._active_f0_method = method
 
 

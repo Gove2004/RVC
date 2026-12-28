@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 
 from rvc.core.constants import (
     ANCHOR_DURATION_DEFAULT,
+    ASTRAF0_CONFIDENCE_THRESHOLD_INFER,
     DEFAULT_TRAIN_SR,
     FCPE_CONFIDENCE_THRESHOLD_INFER,
     PITCH_MAP_TOP_HZ,
@@ -61,9 +62,10 @@ class F0Params:
 
     阈值默认值单源取自 rvc.core.constants（推理侧常量），本文件不写字面量。
     """
-    method: str = "rmvpe"  # rmvpe / fcpe
+    method: str = "rmvpe"  # rmvpe / fcpe / astraf0
     rmvpe_threshold: float = RMVPE_THRESHOLD_INFER
     fcpe_confidence_threshold: float = FCPE_CONFIDENCE_THRESHOLD_INFER
+    astraf0_confidence_threshold: float = ASTRAF0_CONFIDENCE_THRESHOLD_INFER
 
 
 @dataclass

@@ -31,6 +31,7 @@ TRAIN_CONFIG_FILES = {
 HUBERT_ROOT = ASSETS_ROOT / "hubert"
 # F0 提取
 RMVPE_PATH = ASSETS_ROOT / "rmvpe" / "rmvpe.pt"
+ASTRAF0_PATH = ASSETS_ROOT / "astraf0" / "astraf0.pt"
 # 预训练 G/D 底模：f0G/f0D{sr}k.pth
 PRETRAINED_ROOT = ASSETS_ROOT / "pretrained"
 # 训练导出的可用模型

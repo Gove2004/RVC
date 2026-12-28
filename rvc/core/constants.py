@@ -38,6 +38,7 @@ ANCHOR_DURATION_DEFAULT = 2.0
 RMVPE_THRESHOLD_TRAIN = 0.03
 RMVPE_THRESHOLD_INFER = 0.05
 FCPE_CONFIDENCE_THRESHOLD_INFER = 0.05
+ASTRAF0_CONFIDENCE_THRESHOLD_INFER = 0.06
 
 # F0 提取的尾部窗口（秒）。F0 的参考窗与 HuBERT 的上下文窗（extra_time）无关：
 # 最终只有 p_len 末尾的 return_length 帧进合成器，且 F0 网络是局部感受野、

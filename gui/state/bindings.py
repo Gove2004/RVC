@@ -89,7 +89,18 @@ def _set_nested(obj, path: str, value):
 OUTPUT2_NONE_TEXT = "不使用"
 
 # F0 阈值标签文案单源（apply_params / 窗口切换方法两处消费）
-F0_THRESHOLD_LABELS = {"rmvpe": "RMVPE 阈值", "fcpe": "FCPE 阈值"}
+F0_THRESHOLD_LABELS = {
+    "rmvpe": "RMVPE 阈值",
+    "fcpe": "FCPE 阈值",
+    "astraf0": "AstraF0 阈值",
+}
+
+# F0 方法 → 阈值字段名（active/store/collect 共用单源）
+_F0_THRESHOLD_FIELDS = {
+    "rmvpe": "rmvpe_threshold",
+    "fcpe": "fcpe_confidence_threshold",
+    "astraf0": "astraf0_confidence_threshold",
+}
 
 
 def f0_threshold_label(method: str) -> str:
@@ -107,17 +118,16 @@ def f0_threshold_tooltip(method: str) -> str:
 
 def f0_active_threshold(params: InferenceParams) -> float:
     """当前 F0 方法对应的阈值（滑条应展示的值）。"""
-    if params.f0.method == "rmvpe":
-        return params.f0.rmvpe_threshold
-    return params.f0.fcpe_confidence_threshold
+    field_name = _F0_THRESHOLD_FIELDS.get(
+        params.f0.method, _F0_THRESHOLD_FIELDS["fcpe"])
+    return getattr(params.f0, field_name)
 
 
 def f0_store_threshold(params: InferenceParams, value: float) -> None:
     """把阈值滑条值写入当前 F0 方法对应的字段。"""
-    if params.f0.method == "rmvpe":
-        params.f0.rmvpe_threshold = value
-    else:
-        params.f0.fcpe_confidence_threshold = value
+    field_name = _F0_THRESHOLD_FIELDS.get(
+        params.f0.method, _F0_THRESHOLD_FIELDS["fcpe"])
+    setattr(params.f0, field_name, value)
 
 
 def output2_enabled(output2_device: str) -> bool:
@@ -282,13 +292,14 @@ def collect_params(win: "InferWindowHost") -> InferenceParams:
         _set_nested(params, path, value)
 
     # F0 阈值：滑条只展示当前方法的阈值；非活动方法的阈值从 runtime_params
-    # 回填——若另一方法落回 dataclass 默认值，任何一次保存都会重置用户调好的值
+    # 回填——若其它方法落回 dataclass 默认值，任何一次保存都会重置用户调好的值
     val = float(win.f0_threshold_slider.value())
     f0_store_threshold(params, val)
-    if params.f0.method == "rmvpe":
-        params.f0.fcpe_confidence_threshold = win.runtime_params.f0.fcpe_confidence_threshold
-    else:
-        params.f0.rmvpe_threshold = win.runtime_params.f0.rmvpe_threshold
+    active_field = _F0_THRESHOLD_FIELDS.get(
+        params.f0.method, _F0_THRESHOLD_FIELDS["fcpe"])
+    for field_name in _F0_THRESHOLD_FIELDS.values():
+        if field_name != active_field:
+            setattr(params.f0, field_name, getattr(win.runtime_params.f0, field_name))
 
     params.voice.pitch_map_src_min = float(win.pitch_map_src_range.low())
     params.voice.pitch_map_src_max = float(win.pitch_map_src_range.high())

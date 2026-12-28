@@ -45,6 +45,7 @@ def _non_default() -> InferenceParams:
     p.f0.method = "fcpe"
     p.f0.rmvpe_threshold = 0.04
     p.f0.fcpe_confidence_threshold = 0.02
+    p.f0.astraf0_confidence_threshold = 0.08
     p.buffer.block_time = 0.1
     p.buffer.crossfade_time = 0.03
     p.buffer.extra_time = 1.5
@@ -159,27 +160,35 @@ class TestF0ThresholdHelpers(unittest.TestCase):
     与方法切换）共用同一逻辑，这里锁定行为防漂移。"""
 
     def test_active_threshold_follows_method(self):
-        p = _non_default()  # method=fcpe, rmvpe=0.04, fcpe=0.02
+        p = _non_default()  # method=fcpe, rmvpe=0.04, fcpe=0.02, astraf0=0.08
         self.assertEqual(f0_active_threshold(p), 0.02)
         p.f0.method = "rmvpe"
         self.assertEqual(f0_active_threshold(p), 0.04)
+        p.f0.method = "astraf0"
+        self.assertEqual(f0_active_threshold(p), 0.08)
 
     def test_store_threshold_targets_active_method_only(self):
         p = _non_default()
         f0_store_threshold(p, 0.09)
         self.assertEqual(p.f0.fcpe_confidence_threshold, 0.09)
         self.assertEqual(p.f0.rmvpe_threshold, 0.04)  # 非活动方法不受影响
+        self.assertEqual(p.f0.astraf0_confidence_threshold, 0.08)
         p.f0.method = "rmvpe"
         f0_store_threshold(p, 0.07)
         self.assertEqual(p.f0.rmvpe_threshold, 0.07)
         self.assertEqual(p.f0.fcpe_confidence_threshold, 0.09)
+        p.f0.method = "astraf0"
+        f0_store_threshold(p, 0.03)
+        self.assertEqual(p.f0.astraf0_confidence_threshold, 0.03)
+        self.assertEqual(p.f0.rmvpe_threshold, 0.07)
 
     def test_threshold_labels(self):
         self.assertEqual(f0_threshold_label("rmvpe"), "RMVPE 阈值")
         self.assertEqual(f0_threshold_label("fcpe"), "FCPE 阈值")
+        self.assertEqual(f0_threshold_label("astraf0"), "AstraF0 阈值")
 
     def test_threshold_tooltip_uses_active_label(self):
-        for method in ("rmvpe", "fcpe"):
+        for method in ("rmvpe", "fcpe", "astraf0"):
             tip = f0_threshold_tooltip(method)
             self.assertIn(f0_threshold_label(method), tip)
             self.assertIn("清音", tip)

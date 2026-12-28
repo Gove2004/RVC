@@ -26,7 +26,7 @@ from rvc.pipeline.pitch.postprocess import (
     normalize_f0_to_coarse,
 )
 from rvc.runtime.graph import clear_cuda_graph_cache, cuda_graph_enabled, run_cuda_graph
-from rvc.runtime.paths import RMVPE_PATH
+from rvc.runtime.paths import ASTRAF0_PATH, RMVPE_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -385,6 +385,75 @@ class FCPEExtractor(F0Extractor):
         self.local_offsets = None
 
 
+class AstraF0Extractor(F0Extractor):
+    """AstraF0 F0 提取器（纯 PyTorch 模型，上游官方 0.1.0 权重）。
+
+    清音帧保持 0：上游在提取器返回前会做 `np.interp` 补全清音段，本项目
+    沿用 F0_PIPELINE_VERSION=7 的不插值口径，这里直接返回模型阈值筛选后的
+    原始 F0（置信度 <= 阈值处为 0），不做任何插值。
+    """
+
+    def __init__(self, device: torch.device, config=None) -> None:
+        from rvc.models.astraf0 import AstraF0
+
+        mp = Path(ASTRAF0_PATH)
+        if not mp.exists():
+            raise F0ExtractionError(
+                f"AstraF0 权重文件不存在: {mp}\n"
+                f"请将 astraf0.pt 放到 {ASTRAF0_PATH.parent}/ 下"
+                f"（获取方式见 README.md「推理」一节的权重说明）。"
+            )
+        logger.info("加载 AstraF0")
+        self.device = device
+        self.model = AstraF0(str(mp)).to(device).eval()
+        self.config = config
+        self._threshold_value: float | None = None
+        self._threshold_t = torch.zeros(1, dtype=torch.float32, device=device)
+
+    def _threshold_tensor(self, value: float) -> torch.Tensor:
+        """阈值 → 常驻图输入张量（值变时原地 fill_，地址不变即不重捕获）。"""
+        if value != self._threshold_value:
+            self._threshold_t.fill_(float(value))
+            self._threshold_value = float(value)
+        return self._threshold_t
+
+    def extract_raw(self, audio: torch.Tensor, sr: int) -> tuple[torch.Tensor, torch.Tensor]:
+        """只提取原始 F0 和 confidence，不做后处理（清音帧保持 0，不插值）。
+
+        AstraF0 是非局部感受野，截尾窗会改变尾部帧的 F0（实测 1.0s 尾窗与
+        整段结果在消费区最大差数音分），且 CUDA Graph 下整段与尾窗回放耗时
+        基本相同（约 0.4ms），故直接把整段 16k 缓冲作为输入，与 RMVPE 同口径。
+        """
+        from rvc.core.config import InferenceParams
+
+        params = self.config or InferenceParams()
+        if sr != 16000:
+            import torchaudio
+            audio = torchaudio.functional.resample(audio.float(), sr, 16000)
+
+        wav = audio.to(self.device).reshape(1, -1).float()
+        # 模型多返回一个居中尾帧（floor(samples/160)+1），丢掉它让每帧对应一个完整 hop
+        frames = wav.shape[-1] // 160
+
+        def graphable(audio_t, threshold_t):
+            hz, conf = self.model(audio_t, sample_rate=16000, threshold=threshold_t)
+            return hz[..., :frames], conf[..., :frames]
+
+        threshold = self._threshold_tensor(params.f0.astraf0_confidence_threshold)
+        if cuda_graph_enabled(self.device):
+            f0, conf = run_cuda_graph(self.model, "astraf0", graphable, wav, threshold)
+        else:
+            f0, conf = graphable(wav, threshold)
+        return f0.squeeze(), conf.squeeze()
+
+    def clear_cuda_graph(self) -> None:
+        clear_cuda_graph_cache(self.model)
+
+    def _release_model(self) -> None:
+        self.model = None
+        self._threshold_t = None
+
+
 def create_f0_extractor(method: str, device: torch.device, inference_cache, config=None) -> F0Extractor:
     """F0 提取器工厂函数 — 支持缓存。
 
@@ -410,6 +479,14 @@ def create_f0_extractor(method: str, device: torch.device, inference_cache, conf
         if cached is None:
             cached = FCPEExtractor(device, config=config)
             inference_cache.set_fcpe(cache_key, cached)
+        return cached
+    elif method == "astraf0":
+        inference_cache.switch_f0_method("astraf0")
+        cache_key = device
+        cached = inference_cache.get_astraf0(cache_key)
+        if cached is None:
+            cached = AstraF0Extractor(device, config=config)
+            inference_cache.set_astraf0(cache_key, cached)
         return cached
     else:
         raise F0ExtractionError(f"未知的 F0 提取方法: {method}")
