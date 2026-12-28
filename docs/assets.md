@@ -71,6 +71,7 @@ git ls-files tools/                      # 跟踪的 tools 文件
 for f in "/e/Download/audio/凤凰.wav" "/e/Download/audio/ah_sweep_step1.wav"; do
   [ -e "$f" ] && echo "EXIST $f" || echo "GONE $f"; done
 ls assets/models/ assets/models/songyue/  # 权重布局
+ls assets/astraf0/                        # AstraF0 权重本地放置位置
 ```
 
 ## 存档文件位置（值不进文档）

@@ -153,7 +153,8 @@ skip_head=250、return_length=11：
   重写同一份 `pipeline.state`），预暖另持 `_offline_lock`（非阻塞，离线在跑则跳过）。
   几何不匹配只是签名不命中、setup 照常现场捕获，无回归。预暖参数由 view 层
   在主线程解析（`_collect_prewarm_args`）。
-  **启动门禁**：后台预热（含模型预加载与图预捕获）结束前 GUI 禁用「变声」档；
+  **启动门禁**：后台预热（含模型预加载与图预捕获）结束前 GUI 禁用「变声」档
+  （按钮显示「载入」）且底部状态行显示「引擎预热中...」；
   线程结束（成功或失败）经 `warmup_finished` 解除，成功时点击即命中预暖签名
   秒开，失败时点击走原报错/重试路径。
 - **离线转换的锁与报错口径**（`process_file`）：拿 `_offline_lock` 非阻塞，失败时按
@@ -229,7 +230,8 @@ token，容易退化；处理方式是在 16k 缓冲最旧端常驻一段固定�
     `return_length2 / return_length`。
   - 离散 `pitch`（喂 `enc_p`）：同一轨道离散化，清音帧落 bin 1（bin1 = f0<=0）。
   - **不做清音插值**：上游 realtime 的 `np.interp` 只作用于约 150–320ms 的
-    短尾窗；本项目滚动窗有 2.5s，照搬会把上一个音高平铺到整段悄悄话上，
+    短尾窗；本项目滚动窗（`extra_time` 量程 0.1–5.0s，见 `params_tab.py`）远长于它，
+    照搬会把上一个音高平铺到整段悄悄话上，
     让 `SineGen` 切到正弦激励，听感变成平调怪音（历史测量见
     [measurements.md](measurements.md)）。AstraF0 也遵循同一口径：模型按阈值把
     置信度不足的帧置 0 后直接返回，适配层不调用上游的 `interpolate_f0`。

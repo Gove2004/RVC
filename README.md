@@ -10,7 +10,8 @@
 - **上下文锚点**：设备页可选一段 WAV 与时长（0.5/1.0/1.5/2.0/2.5 秒，默认 2.0 秒），启动时提取稳定片段常驻 16k 窗最旧端，
   缓解连续重复语音把窗口填满后的 HuBERT 特征退化；只改上下文，不改推理/重采样/SOLA 链路。
 - **快速启动**：惰性导入，窗口秒开；torch、上次模型与推理图由后台线程预热/预暖，
-  完成前「变声」按钮禁用，就绪后点击即可秒开。
+  完成前「变声」按钮禁用（显示「载入」）、底部状态行同步显示「引擎预热中...」，
+  预热完成后才回到「就绪」，点击即可秒开。
 - **CUDA Graph 加速**：HuBERT / F0 / 合成器全链路图捕获，开流前静音预热完成。
 - **离线推理**：音频文件流式转换，复用实时全链路，显存封顶不随音频变长。
 - **模型训练**：命令行向导（环境体检 → 预处理 → F0/特征提取 → 训练 → 导出），支持 40k/48k、断点续训、按指纹跳过已完成阶段，Windows / Linux 同一套流程。
@@ -100,9 +101,10 @@ python -m venv .venv
 .venv\Scripts\python.exe -m unittest tests.test_xxx.TestClass.test_method
 ```
 
-stdlib unittest（不用 pytest），全部无需 GPU/模型；覆盖纯函数与数值契约、WAV/ffmpeg
+stdlib unittest（不用 pytest），无需 GPU；本地存在 `assets/astraf0/astraf0.pt` 时
+`test_astraf0.py` 会额外跑真实模型用例（缺失自动跳过）。覆盖纯函数与数值契约、WAV/ffmpeg
 元信息解析、设备直通校验、训练向导流程，以及八层依赖与未绑定全局名等静态质量门。
-全量耗时大头是真实 checkpoint 用例。用例总数不写死，现场取：
+用例总数不写死，现场取：
 `.venv/Scripts/python.exe -c "import unittest; print(unittest.defaultTestLoader.discover('tests').countTestCases())"`。
 质量门守卫、契约测试索引、覆盖边界与环境性失败签名见 [docs/testing.md](docs/testing.md)。
 

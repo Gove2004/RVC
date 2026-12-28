@@ -53,7 +53,7 @@
 | formant 按上游公式（ceil 帧数、upp_res 重采样、pitch 偏移/pitchf 缩放）与预捕获覆盖 | `test_pipeline_units.py::TestFormantPrewarmCoverage`、`TestFormantMatchesUpstream`、`test_streaming_buffers.py::TestFormantFrameRange` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 消费窗不超出特征帧数 | `test_streaming_buffers.py::TestWindowFitsInFeatureFrames` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 加载中可切原声 | `test_gui_smoke.py::TestModeToggleLoadingState`、`test_gui_smoke.py::TestPassthroughDuringLoading` | [gui.md](gui.md) |
-| 启动预热未完成禁点变声、完成后启用 | `test_gui_smoke.py::TestStartupWarmupGate` | [gui.md](gui.md) |
+| 启动预热未完成禁点变声、状态行显示预热中、完成后启用并回到就绪 | `test_gui_smoke.py::TestStartupWarmupGate`、`test_status_line.py::TestStatusLinePriority::test_warming_replaces_ready_until_finished` | [gui.md](gui.md) |
 | 改参数/切驱动/刷设备/离线操作自动暂停实时（不弹窗） | `test_gui_smoke.py::TestPauseRealtime`、`test_offline_controller.py::TestStartConversionGuards`、`test_offline_controller.py::TestPreviewGuard` | [gui.md](gui.md) |
 | 原声直通设备校验/采样率回退/通道映射 | `test_device_errors.py::TestPassthroughStream` | [gui.md](gui.md) |
 | 状态栏优先级与回落 | `test_status_line.py::TestStatusLinePriority` | [gui.md](gui.md) |
@@ -90,7 +90,8 @@
   `test_train_preprocess.py`、`test_train_reporter.py`
 
 新增用例放在 `tests/test_<模块>.py`，沿用 stdlib `unittest`（不引入 pytest/conftest），
-保持无需 GPU 与模型权重；提取出纯函数 helper 时优先补对应单测。
+保持无需 GPU；依赖模型权重的用例缺权重时必须 `skipUnless`（如 `test_astraf0.py`）。
+提取出纯函数 helper 时优先补对应单测。
 
 ## 覆盖边界（单测撞不到的层）
 
