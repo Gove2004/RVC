@@ -24,6 +24,12 @@
   `assets/configs/save_state.json` 为准，文档不存值。**
 - 上下文锚点 WAV：`assets/anchors/`（设备页锚点文件对话框默认起始目录，常量
   `rvc.runtime.paths.ANCHORS_DIR`；目录内大文件按 assets 规则 git 忽略）。
+- AstraF0 权重：`assets/astraf0/astraf0.pt`（常量 `rvc.runtime.paths.ASTRAF0_PATH`，git 忽略）。
+  代码在 `rvc/models/astraf0/`（MIT 许可，来自上游 `infer/astraf0/` 官方 0.1.0 wheel）。
+  仅推理侧选择 `f0.method=astraf0` 时需要；训练侧固定 RMVPE。官方 0.1.0 权重约 4.2MB：
+  `https://raw.githubusercontent.com/KdaiP/AstraF0/f1b4d62dc9e71cae825133b83aad1dfa58d81478/astraf0/astraf0.pt`
+  （直连慢时可用 jsDelivr 镜像：
+  `https://cdn.jsdelivr.net/gh/KdaiP/AstraF0@f1b4d62dc9e71cae825133b83aad1dfa58d81478/astraf0/astraf0.pt`）。
 - **HuBERT 权重三变体都是 fp16 存盘**（原 `base` 与 `contentvec` 权重逐张量相同，
   已只保留 `contentvec`）。推理侧没有精度开关（`is_half` 已删除），
   模型加载后一律 `.half()`，所以 **fp32 存盘只是假的精度**：加载瞬间降下来，

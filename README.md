@@ -6,7 +6,7 @@
 - **实时变声**：麦克风输入实时转换输出，延迟实时显示（含驱动层补偿，换输出设备需重新标定）。
   运行中修改需重启生效的参数（设备/驱动/采样率/模型/特征器/共振/缓冲）或启动离线转换/监听时，
   自动暂停实时而不弹窗，新值下次点「变声」生效；热生效参数（音域映射/F0 阈值/rms_mix/f0.method）继续实时生效。
-- **F0 双后端**：RMVPE（默认，更准）与 FCPE（更快）可切换——音质 vs 延迟的取舍。
+- **F0 三后端**：RMVPE（默认，更准）、FCPE（更快）与 AstraF0（上游统一算法，非局部感受野）可切换——音质 vs 延迟的取舍。
 - **上下文锚点**：设备页可选一段 WAV 与时长（0.5/1.0/1.5/2.0/2.5 秒，默认 2.0 秒），启动时提取稳定片段常驻 16k 窗最旧端，
   缓解连续重复语音把窗口填满后的 HuBERT 特征退化；只改上下文，不改推理/重采样/SOLA 链路。
 - **快速启动**：惰性导入，窗口秒开；torch、上次模型与推理图由后台线程预热/预暖，
@@ -56,7 +56,8 @@ python -m venv .venv
 
 训练所需预训练权重（放 `assets/` 对应目录）：
 
-- `assets/rmvpe/rmvpe.pt` — RMVPE F0 提取器
+- `assets/rmvpe/rmvpe.pt` — RMVPE F0 提取器（训练侧固定使用；推理侧可选）
+- `assets/astraf0/astraf0.pt` — AstraF0 F0 提取器（推理侧选用 AstraF0 档时需要；官方 0.1.0 权重下载地址见 [docs/assets.md](docs/assets.md)）
 - `assets/hubert/{contentvec,chinese,ktum}/` — HuBERT 特征器（装哪个用哪个；体检要求至少一个变体完整）
 - `assets/pretrained/f0G48k.pth` / `f0D48k.pth` — 预训练底模（可选，加速收敛）
 

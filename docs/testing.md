@@ -3,7 +3,8 @@
 ## 运行方式
 
 - 命令：`.venv/Scripts/python.exe -m unittest discover -s tests`
-- **stdlib unittest，不用 pytest，不写 conftest**。全部用例无需 GPU、无需模型权重。
+- **stdlib unittest，不用 pytest，不写 conftest**。全部用例无需 GPU、无需模型权重
+  （本地存在 `assets/astraf0/astraf0.pt` 时 `test_astraf0.py` 会额外跑真实模型用例，缺失自动跳过）。
 - 用例总数**不写死**，现场取：
   `.venv/Scripts/python.exe -c "import unittest; print(unittest.defaultTestLoader.discover('tests').countTestCases())"`
   （全量耗时大头是真实 checkpoint 用例 `test_state_dict_keys.py`、
@@ -48,6 +49,7 @@
 | 音域映射无效参数必须报错 | `test_pitch_map.py::TestPitchMap::test_invalid_params_raise` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 低端正帧钳制到 src_min、高端越界饱和不超限 | `test_pitch_map.py::TestPitchMap` 的 `test_below_src_min_clamps_to_src_min` / `test_output_never_exceeds_dst_max` / `test_above_src_max_saturates_monotonically` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 清音帧两路都不插值（pitchf=0、bin=1） | `test_pitch_map.py::TestPostprocessTwoOutputs` | [realtime-pipeline.md](realtime-pipeline.md) |
+| AstraF0 帧坐标/清音不插值/阈值清音/缓存接入 | `test_astraf0.py::TestFrameContractNoInterpolation`、`TestCacheSlot`、`TestRealModel`（缺权重跳过） | [realtime-pipeline.md](realtime-pipeline.md) |
 | formant 按上游公式（ceil 帧数、upp_res 重采样、pitch 偏移/pitchf 缩放）与预捕获覆盖 | `test_pipeline_units.py::TestFormantPrewarmCoverage`、`TestFormantMatchesUpstream`、`test_streaming_buffers.py::TestFormantFrameRange` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 消费窗不超出特征帧数 | `test_streaming_buffers.py::TestWindowFitsInFeatureFrames` | [realtime-pipeline.md](realtime-pipeline.md) |
 | 加载中可切原声 | `test_gui_smoke.py::TestModeToggleLoadingState`、`test_gui_smoke.py::TestPassthroughDuringLoading` | [gui.md](gui.md) |
@@ -79,7 +81,7 @@
 
 其余按模块分布的测试文件（不逐条列契约，改对应模块前先跑一遍）：
 
-- 核心/DSP/管线：`test_hz_midi.py`、`test_f0_frame_grid.py`、`test_rms.py`、
+- 核心/DSP/管线：`test_hz_midi.py`、`test_f0_frame_grid.py`、`test_astraf0.py`、`test_rms.py`、
   `test_synth_decoder_context.py`、`test_streaming_output.py`、`test_anchor.py`
 - IO/运行时/跨平台：`test_wav_file.py`、`test_device_errors.py`、
   `test_cross_platform.py`、`test_tool_queue.py`、`test_init_weights.py`

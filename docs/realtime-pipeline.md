@@ -128,7 +128,7 @@ skip_head=250、return_length=11：
   每换一个值就重捕获一次（~1s，发生在音频回调里就是一次断音）。
 - **F0 阈值走图输入张量**（`extractor.py` / `rmvpe/model.py`）：拒绝/接受阈值读自
   常驻的 1 元素张量，值变了原地 `fill_`（地址不变 → 图复用），拖滑条**不重捕获**。
-  key 里因此不再带阈值（`rmvpe-decode`、`fcpe-core-local_argmax`）。
+  key 里因此不再带阈值（`rmvpe-decode`、`fcpe-core-local_argmax`、`astraf0`）。
 - 捕获期间**禁止数据依赖形状操作**：布尔掩码索引、`.item()`、`if tensor` 都会让捕获失败。
 - **F0 side stream 的图回放不能与主流图回放并发**（各持私有显存池，PyTorch 要求
   同流同序）；F0 与 HuBERT 真并发实测挂死（见 pipeline.py 注释）。FCPE 的 mel 前端
@@ -183,7 +183,8 @@ token，容易退化；处理方式是在 16k 缓冲最旧端常驻一段固定�
   infer 链路完全不变；16k 长度与 CUDA Graph 形状也不变。
 - 边界：锚点样本数上限 = `(skip_head - dec_context_left) × HUBERT_FRAME_SIZE`，保证只占
   合成窗（含 decoder 左侧上下文）之前的纯上下文区；`extra_time` 过短时按上限截短或禁用。
-  RMVPE 会看到锚点但只消费当前帧附近的 F0；FCPE 只看尾部 0.6s，不受锚点影响。
+  RMVPE 与 AstraF0 输入整段 16k 缓冲，会看到锚点（非局部感受野，锚点作为最旧端上下文参与）；
+  FCPE 只看尾部 0.6s，不受锚点影响。
 - 契约锁：`test_anchor.py::TestAnchorExtraction`、`test_streaming_buffers.py::TestAnchorPinning`。
 
 ### DSP 阶段契约
@@ -230,7 +231,8 @@ token，容易退化；处理方式是在 16k 缓冲最旧端常驻一段固定�
   - **不做清音插值**：上游 realtime 的 `np.interp` 只作用于约 150–320ms 的
     短尾窗；本项目滚动窗有 2.5s，照搬会把上一个音高平铺到整段悄悄话上，
     让 `SineGen` 切到正弦激励，听感变成平调怪音（历史测量见
-    [measurements.md](measurements.md)）。
+    [measurements.md](measurements.md)）。AstraF0 也遵循同一口径：模型按阈值把
+    置信度不足的帧置 0 后直接返回，适配层不调用上游的 `interpolate_f0`。
   训练侧提取落盘的正是这两个量，规则一致（`F0_PIPELINE_VERSION` 管重算）。
 - **音域映射对两端越界的处理不对称**（`apply_pitch_map`）：映射是半音尺度的，
   `ratio ∈ [0,1]` 恰好等价于 `f0 ∈ [src_min, src_max]`，所以"撞目标边界"与
@@ -272,14 +274,16 @@ token，容易退化；处理方式是在 16k 缓冲最旧端常驻一段固定�
   `skip_head`/`return_length` 切尾，真正进网络的只有几十帧。
   `FLOW_CONTEXT_COMPENSATION_FRAMES` 是 flow 分支相对 decoder 必须多看的上下文帧数，
   动它会让 `dec_head` 处隐变量与整段推理不一致。
-- **F0 每块重提取，两条路径窗口不同**：RMVPE 走整段缓冲区取前 p_len 帧；FCPE 只算
-  尾部 0.6s 窗口（`FCPE_TAIL_WINDOW_SEC`，前段 F0 永远用不上）。两者返回的 F0 都
-  **左对齐**：下标 j 就是输入第 j 个 10ms 帧（FCPE 的尾窗起点落在帧栅格上，再用
+- **F0 每块重提取，窗口按算法分两类**：RMVPE 与 AstraF0 走整段缓冲区取前 p_len 帧；
+  FCPE 只算尾部 0.6s 窗口（`FCPE_TAIL_WINDOW_SEC`，前段 F0 永远用不上）。三者返回的
+  F0 都**左对齐**：下标 j 就是输入第 j 个 10ms 帧（FCPE 的尾窗起点落在帧栅格上，再用
   前导零补回原坐标，见 `_tail_window`），而特征帧 j 同样以缓冲起点为锚（HuBERT
   卷积栈 padding=0，100fps 帧 j 从第 160j 个样本起）。所以 `_sync_f0_parallel`
   在帧数不足 p_len 时把零补在**尾部**——补在头部等于把 F0 整体往后推几帧，音高与
-  内容错开 10~20ms，且这个偏移随缓冲长度每块变。RMVPE 感受野大且非因果，截尾窗
-  会改变被消费帧的 F0 值（不等价）；FCPE 能截尾是逐帧验证过的，不能套到 RMVPE。
+  内容错开 10~20ms，且这个偏移随缓冲长度每块变。RMVPE 与 AstraF0 感受野大且非因果，
+  截尾窗会改变被消费帧的 F0 值（不等价）；FCPE 能截尾是逐帧验证过的，不能套到
+  其它算法。AstraF0 实测（2026-12-28，见 [measurements.md](measurements.md)）：
+  1.0s 尾窗与整段在消费区最大差 3.60 音分，整段图回放仅约 1.6ms，故不截窗。
 - HuBERT 输入 N 帧 → 输出 **N−1 帧**（不是 N）。HuBERT 为纯 torch 复刻
   （`hubert_replica.py`），注意力**全窗非因果**：窗口内任何历史内容（含静音）都参与
   当前帧特征计算；卷积栈感受野仅 ~44ms（kernel/stride 推算 700 样本 @16k），跨秒级
