@@ -44,15 +44,17 @@ def build_params_tab(win: "InferWindowHost"):
     win.f0_combo = ComboBox()
     win.f0_combo.addItem("RMVPE", "rmvpe")
     win.f0_combo.addItem("FCPE", "fcpe")
+    win.f0_combo.addItem("AstraF0", "astraf0")
     win.f0_combo.setMinimumHeight(28)
     # 宽度 = 标签列宽（两字，24px）：它占的是标签列，不与其余行共用就会被算法名
     # 撑到 76px，整页左列跟着变宽、控件左边界也跟着跳。框里的算法名因此只剩
     # 省略号——全名在 tooltip 上，点开列表按最长算法名加宽。
     win.f0_combo.setFixedWidth(label_width())
     win.f0_combo.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-    win.f0_combo.setCurrentIndex(0 if params.f0.method == "rmvpe" else 1)
+    method_idx = win.f0_combo.findData(params.f0.method)
+    win.f0_combo.setCurrentIndex(method_idx if method_idx >= 0 else 0)
     win.f0_combo.setToolTip(
-        "音高提取算法（RMVPE / FCPE）。右侧阈值滑条始终作用于当前选中的算法。")
+        "音高提取算法（RMVPE / FCPE / AstraF0）。右侧阈值滑条始终作用于当前选中的算法。")
 
     # 阈值/标签文案统一走 bindings 单源 helper（与 apply_params/方法切换共用，防漂移）
     win.f0_threshold_slider, f0_threshold_label = create_slider_row(

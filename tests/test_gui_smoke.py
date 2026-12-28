@@ -242,7 +242,7 @@ class TestDropdowns(unittest.TestCase):
         win = self._params_win()
         combo = win.f0_combo
         items = [(combo.itemText(i), combo.itemData(i)) for i in range(combo.count())]
-        self.assertEqual(items, [("RMVPE", "rmvpe"), ("FCPE", "fcpe")])
+        self.assertEqual(items, [("RMVPE", "rmvpe"), ("FCPE", "fcpe"), ("AstraF0", "astraf0")])
 
     def test_sr_combo_semantic_userdata(self):
         """文案带真实采样率会变（「模型采样率：40000」），存档只认 userData。"""
@@ -301,6 +301,13 @@ class TestDropdowns(unittest.TestCase):
         self.assertIn("RMVPE", win.f0_threshold_slider.toolTip())
         self.assertAlmostEqual(win.f0_threshold_slider.value(),
                                win.runtime_params.f0.rmvpe_threshold, places=6)
+
+        win.f0_combo.setCurrentIndex(2)   # astraf0
+        win._on_f0_method_changed()
+        self.assertEqual(win.runtime_params.f0.method, "astraf0")
+        self.assertIn("AstraF0", win.f0_threshold_slider.toolTip())
+        self.assertAlmostEqual(win.f0_threshold_slider.value(),
+                               win.runtime_params.f0.astraf0_confidence_threshold, places=6)
 
     def test_sr_switch_slot_writes_userdata(self):
         from gui.view.window import MainWindow
