@@ -66,9 +66,7 @@ class VoiceEngine:
 
         # 性能统计（GUI 读取）
         self.infer_ms = 0.0
-        self.measure_ms = 0.0  # 端到端延迟（算法 + 驱动补偿）
-        self.driver_in_ms = 0.0  # 输入延迟（块收集 + 驱动补偿）
-        self.driver_out_ms = 0.0  # 输出延迟（块缓冲 + 驱动补偿）
+        self.measure_ms = 0.0  # 估算延迟（2×块时长 + 推理 + 驱动补偿）
         # 驱动层延迟补偿（毫秒）。默认取 _DRIVER_LATENCY_COMPENSATION_MS，
         # measure_ms = 2×块时长 + 推理 + 该项。取值依据见该常量。
         self._driver_latency_compensation_ms = _DRIVER_LATENCY_COMPENSATION_MS
@@ -381,19 +379,15 @@ class VoiceEngine:
             self.infer_ms = self._runner.state.infer_ms
             state = self._runner.state
 
-            # 端到端延迟 = 算法延迟 + 驱动延迟补偿
-            #   算法延迟 = 2×块时长 + 推理（输入块收集 + 输出块缓冲 + GPU推理）
-            #   驱动延迟 = WASAPI系统混音器 + 麦克风/声卡驱动缓冲，PortAudio 无法准确获取：
-            #     - times 硬件时间戳偏小（不含系统混音器完整缓冲）
-            #     - stream.latency 偏大（WASAPI共享模式下重复计算缓冲，可达500ms+）
-            #   故驱动延迟只用校准值补偿（见 _DRIVER_LATENCY_COMPENSATION_MS，当前 100ms）。
-            #   0.4 / 0.6 是「输入侧 / 输出侧」的分配比例。实测的 100ms 全在输出侧
-            #   （写入→读出虚拟线），这个比例是沿用旧约定的估计，不是测出来的。
+            # 估算延迟 = 2×块时长 + 推理 + 驱动补偿；不再人为拆输入/输出侧。
+            # 驱动补偿是固定校准值（见 _DRIVER_LATENCY_COMPENSATION_MS），覆盖
+            # WASAPI 共享混音/驱动这类 PortAudio 取不到的缓冲；PortAudio 的时间戳
+            # 偏小、stream.latency 偏大，都不能直接当真实值。该值只用于状态行显示，
+            # 不参与音频处理。
             block_ms = state.block_samples / state.work_sr * 1000.0 if state.work_sr else 0.0
-            drv_ms = self._driver_latency_compensation_ms
-            self.driver_in_ms = block_ms + drv_ms * 0.4
-            self.driver_out_ms = block_ms + drv_ms * 0.6
-            self.measure_ms = self.driver_in_ms + self.infer_ms + self.driver_out_ms
+            self.measure_ms = (
+                2.0 * block_ms + self.infer_ms + self._driver_latency_compensation_ms
+            )
 
             # 副输出路由
             if self._streams.enable_out2:

@@ -18,11 +18,9 @@ from rvc.streaming.passthrough import PassthroughStream
 class RuntimeTelemetry:
     """引擎运行状态的只读瞬时快照。"""
     running: bool
-    measure_ms: float   # 端到端延迟（毫秒，硬件时间戳+推理补偿，未运行为 0）
+    measure_ms: float   # 估算延迟（2×块时长 + 推理 + 驱动补偿，未运行为 0）
     input_pitch: float  # 当前输入音高（Hz，音域映射前；无声为 0）
     error_count: int = 0  # 实时链路音频回调累计错误数（0 = 无错误）
-    driver_in_ms: float = 0.0  # 输入驱动延迟（ADC→回调，含块缓冲）
-    driver_out_ms: float = 0.0  # 输出驱动延迟（回调→DAC，含系统混音器）
     infer_ms: float = 0.0  # 推理耗时（GPU 端到端）
 
 logger = logging.getLogger(__name__)
@@ -181,8 +179,6 @@ class InferController:
             measure_ms=eng.measure_ms,
             input_pitch=eng.input_pitch,
             error_count=eng.error_count,
-            driver_in_ms=eng.driver_in_ms,
-            driver_out_ms=eng.driver_out_ms,
             infer_ms=eng.infer_ms,
         )
 

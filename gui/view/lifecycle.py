@@ -186,11 +186,9 @@ class WindowLifecycle:
             # 悬停分解：只在状态行正显示遥测时才生效。文本与 tooltip 的重写
             # 判重都在 StatusLine 内部（这里是每 tick 重建一次字符串）。
             tooltip = (
-                f"端到端延迟 = 2×采样长度 + 推理 + 驱动补偿\n"
-                f"  输入侧: {snap.driver_in_ms:.0f}ms（块收集 + 补偿×0.4）\n"
+                f"估算延迟 = 2×块时长 + 推理 + 驱动补偿\n"
                 f"  推理耗时: {snap.infer_ms:.0f}ms（GPU 端到端）\n"
-                f"  输出侧: {snap.driver_out_ms:.0f}ms（块缓冲 + 补偿×0.6）\n"
-                f"  合计: {snap.measure_ms:.0f}ms\n"
+                f"  合计估算: {snap.measure_ms:.0f}ms\n"
                 f"注：驱动补偿是实测校准值，覆盖虚拟线/系统混音器这类 PortAudio 测不"
                 f"到的缓冲，换输出设备需重新标定。"
             )

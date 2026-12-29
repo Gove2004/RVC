@@ -523,6 +523,38 @@ class TestInputPitchTelemetry(unittest.TestCase):
         engine._runner = None
         self.assertEqual(engine.input_pitch, 0.0)
 
+    def test_uses_only_current_consumption_window(self):
+        """遥测音高只看当前消费窗，锚点/历史语音不能把静音显示成固定音高。"""
+        from rvc.core.config import InferenceParams
+        from rvc.pipeline.context import InferenceContext
+        from rvc.pipeline.pipeline import InferencePipeline
+        from rvc.pipeline.state import EngineState
+
+        pipe = InferencePipeline.__new__(InferencePipeline)
+        pipe.state = EngineState(device="cpu")
+        pipe.state.skip_head = 500
+        pipe.state.return_length = 11
+        pipe.state.formant_factor = 1.0
+        pipe.ctx = InferenceContext()
+        pipe.ctx.reset(InferenceParams())
+        pipe.ctx.return_length2 = 11
+
+        f0_raw = torch.zeros(1, 516)
+        f0_raw[0, :200] = 112.0  # 最旧端锚点
+        f0_raw[0, 500:511] = 220.0  # 当前消费窗
+        pipe.ctx.f0_raw = f0_raw
+        pipe._stage_postprocess_f0(pipe.ctx)
+        pitch_sum, pitch_count = pipe.state.last_input_pitch_gpu
+        self.assertEqual(int(pitch_count), 11)
+        self.assertAlmostEqual(float(pitch_sum / pitch_count), 220.0, places=3)
+
+        # 静音：只有锚点非零，消费窗全 0 → 应报无音高
+        f0_raw[0, 500:511] = 0.0
+        pipe.ctx.f0_raw = f0_raw
+        pipe._stage_postprocess_f0(pipe.ctx)
+        _, pitch_count = pipe.state.last_input_pitch_gpu
+        self.assertEqual(int(pitch_count), 0)
+
 
 class TestMelScaleBranches(unittest.TestCase):
     """mel 刻度：htk=True 与 htk=False **不等价**，各自对齐自己的调用方。

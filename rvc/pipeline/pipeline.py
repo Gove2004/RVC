@@ -250,12 +250,20 @@ class InferencePipeline:
         """
         state = self.state
 
-        # 输入音高统计（音域映射之前，非零帧平均，用于 GUI 显示）。全程定形
+        # 输入音高统计（音域映射之前，非零帧平均，用于 GUI 显示）。只统计当前
+        # 消费窗 [skip_head, skip_head + return_length)，不能统计整条 5s 滚动
+        # 缓冲：最旧端常驻的锚点/历史语音会让静音时音高仍停在旧均值。全程定形
         # GPU 算子（掩码乘法 + 求和），不做布尔索引 / .item()——那会输出数据
         # 依赖形状，每块强制同步 GPU 队列。
         f0_raw_flat = ctx.f0_raw.squeeze(0)
-        mask = f0_raw_flat > 0
-        state.last_input_pitch_gpu = ((f0_raw_flat * mask).sum(), mask.sum())
+        start = int(state.skip_head)
+        length = int(state.return_length)
+        if length > 0 and 0 <= start < f0_raw_flat.numel():
+            pitch_window = f0_raw_flat[start:min(start + length, f0_raw_flat.numel())]
+        else:
+            pitch_window = f0_raw_flat
+        mask = pitch_window > 0
+        state.last_input_pitch_gpu = ((pitch_window * mask).sum(), mask.sum())
 
         # confidence 刻意不传入：postprocess_f0 不消费它。
         # 音域映射五元组取块首快照（ctx.reset 已整体取好），不在这里活读
