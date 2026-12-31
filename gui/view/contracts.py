@@ -75,7 +75,6 @@ class InferWindowHost(Protocol):
     crossfade_slider: "DoubleSlider"
     rms_mix_slider: "DoubleSlider"
     f0_threshold_slider: "DoubleSlider"
-    f0_combo: "QComboBox"
 
     # ── 设备控件（device_tab / BINDINGS）──
     hostapi_combo: "QComboBox"

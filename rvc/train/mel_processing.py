@@ -4,8 +4,7 @@
 2e-6、mel 基用 librosa 默认的 Slaney 刻度）：现存模型都是上游训出来的，
 微调时的损失口径必须与它们一致，否则等于换了个目标函数。
 
-Mel 刻度与 RMVPE 那边**故意不同**：RMVPE 官方权重按 `htk=True` 训练，
-这里按 librosa 默认（Slaney）。别"顺手统一"。
+Mel 刻度按 librosa 默认（Slaney），别"顺手统一"。
 
 Hann 窗口和 Mel 滤波器按参数 key 缓存，避免每次重复构造。
 """
@@ -70,6 +69,7 @@ def spec_to_mel_torch(spec, n_fft, num_mels, sampling_rate, fmin, fmax):
     key = f"{sampling_rate}_{n_fft}_{num_mels}_{fmin}_{fmax}_{spec.dtype}_{spec.device}"
     if key not in mel_basis:
         # htk=False（Slaney）：上游训练侧用的就是 librosa 默认口径。
+
         mel = mel_filter_bank(sr=sampling_rate, n_fft=n_fft, n_mels=num_mels,
                               fmin=fmin, fmax=fmax, htk=False)
         mel_basis[key] = torch.from_numpy(mel).to(dtype=spec.dtype, device=spec.device)

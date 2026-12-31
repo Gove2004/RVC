@@ -30,7 +30,6 @@ TRAIN_CONFIG_FILES = {
 # HuBERT 特征器：assets/hubert/{contentvec,chinese,ktum}/ 各含三件套（config.json + preprocessor_config.json + pytorch_model.bin）
 HUBERT_ROOT = ASSETS_ROOT / "hubert"
 # F0 提取
-RMVPE_PATH = ASSETS_ROOT / "rmvpe" / "rmvpe.pt"
 ASTRAF0_PATH = ASSETS_ROOT / "astraf0" / "astraf0.pt"
 # 预训练 G/D 底模：f0G/f0D{sr}k.pth
 PRETRAINED_ROOT = ASSETS_ROOT / "pretrained"

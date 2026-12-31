@@ -1,7 +1,7 @@
 """通用 mel 频谱处理函数（numpy 版）
 
-只依赖 numpy，不依赖 torch。推理侧（RMVPE）与训练侧共用同一实现，
-避免两处独立滤波器导致的频谱口径漂移。
+只依赖 numpy，不依赖 torch。训练侧 mel 频谱与 F0 粗量化共用实现，
+避免多处独立滤波器导致的频谱口径漂移。
 """
 from typing import Any
 
@@ -18,7 +18,7 @@ MEL_SLANEY_MIN_LOG_HZ = 1000.0
 MEL_SLANEY_MIN_LOG_MEL = MEL_SLANEY_MIN_LOG_HZ / MEL_SLANEY_F_SP   # 15.0
 MEL_SLANEY_LOGSTEP = float(np.log(6.4) / 27.0)
 
-# 人声 F0 量程（RMVPE 的输出范围；F0 → mel 归一化边界共用同一公式）
+# 人声 F0 量程（F0 → mel 归一化边界共用同一公式）
 F0_MIN = 50.0   # Hz
 F0_MAX = 1100.0  # Hz
 F0_MEL_MIN = MEL_HTK_SLOPE * np.log(1.0 + F0_MIN / MEL_HTK_F0)
@@ -34,7 +34,7 @@ def _hz_to_mel(freq: np.ndarray | float, htk: bool = False) -> Any:
     """Hz → mel 刻度：htk=True 走 HTK，htk=False 走 Slaney（librosa 默认口径）。
 
     两个刻度**不等价**（1kHz 以下 Slaney 线性、HTK 对数），用途也因此分开：
-    - HTK：RMVPE 的 mel 前端（官方权重按 `librosa.filters.mel(..., htk=True)` 训练）；
+    - HTK：F0 粗量化边界与通用 HTK 刻度；
     - Slaney：训练侧 mel 损失（上游 `train/mel_processing.py` 用的是 librosa 默认）。
     """
     freq = np.asarray(freq, dtype=np.float64)
@@ -87,8 +87,7 @@ def mel_filter_bank(sr: float, n_fft: int, n_mels: int = 128,
     """生成 mel 滤波器矩阵，shape (n_mels, 1 + n_fft//2)。
 
     **不是 librosa 的通用实现**：
-    - `htk=True` 与 `librosa.filters.mel(..., htk=True)` 逐位一致（推理侧 RMVPE
-      走的正是这一支，官方权重按它训练）。
+    - `htk=True` 与 `librosa.filters.mel(..., htk=True)` 逐位一致。
     - `htk=False` **不是** librosa 默认的 Slaney 刻度（1kHz 以下线性、以上对数），
       而是 HTK 的另一写法，与 `htk=True` 数值等价到 1e-17。本仓训练侧也显式传
       `htk=True`，两侧口径自洽。

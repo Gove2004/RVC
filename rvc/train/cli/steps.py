@@ -98,7 +98,7 @@ def step_f0(log: TrainLogger, cfg: dict):
     from rvc.train.extract_f0 import TrainF0Extractor
     _run_extraction_step(
         log, cfg,
-        title="步骤 2/4 提取 F0（RMVPE）",
+        title="步骤 2/4 提取 F0（AstraF0）",
         label="F0",
         make_extractor=lambda c: TrainF0Extractor(c["device"], c["fp16"], ffmpeg_exe=c["ffmpeg"]),
     )

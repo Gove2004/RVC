@@ -185,12 +185,10 @@ class InferencePipeline:
         state = self.state
 
         # 确保 F0 提取器存在（懒加载）
-        method = ctx.config.f0.method
-        if state.f0_extractor is None or state.f0_extractor_method != method:
+        if state.f0_extractor is None:
             state.f0_extractor = create_f0_extractor(
-                method, state.device, state.inference_cache, config=ctx.config,
+                state.device, state.inference_cache, config=ctx.config,
             )
-            state.f0_extractor_method = method
 
         # 确保 side stream 存在
         if state.f0_stream is None:
@@ -222,11 +220,10 @@ class InferencePipeline:
         f0_raw = ctx._f0_raw_untruncated
         p_len = ctx.p_len
 
-        # 对齐到 p_len 帧。两个提取器的返回都是**左对齐**的：下标 j 就是输入第
-        # j 个 10ms 帧（FCPE 的尾窗已用前导零补回原坐标，见 extract_raw 的契约），
-        # 特征帧 j 同样以缓冲起点为锚（HuBERT 卷积栈 padding=0，100fps 帧 j 从
-        # 第 160j 个样本起）。所以缺的帧必须补在**尾部**：补在头部等于把 F0 整体
-        # 往后推 (p_len - n) 帧，音高与内容错开 10~20ms，且随缓冲长度每块变。
+        # 对齐到 p_len 帧。提取器返回是**左对齐**的：下标 j 就是输入第 j 个
+        # 10ms 帧，特征帧 j 同样以缓冲起点为锚（HuBERT 卷积栈 padding=0，100fps
+        # 帧 j 从第 160j 个样本起）。所以缺的帧必须补在**尾部**：补在头部等于把
+        # F0 整体往后推 (p_len - n) 帧，音高与内容错开 10~20ms，且随缓冲长度每块变。
         n = f0_raw.shape[0]
         if n >= p_len:
             f0 = f0_raw[:p_len]

@@ -7,18 +7,22 @@ import json
 from pathlib import Path
 
 import numpy as np
+import torch
 
-from rvc.core.constants import HUBERT_SAMPLE_RATE, RMVPE_THRESHOLD_TRAIN
+from rvc.core.config import InferenceParams
+from rvc.core.constants import (
+    ASTRAF0_CONFIDENCE_THRESHOLD_TRAIN,
+    HUBERT_SAMPLE_RATE,
+)
 from rvc.io.atomic import atomic_write_text
 from rvc.io.audio_file import load_audio
-from rvc.models.rmvpe import RMVPE
+from rvc.pipeline.pitch.extractor import AstraF0Extractor
 from rvc.pipeline.pitch.postprocess import normalize_f0_to_coarse
-from rvc.runtime.paths import RMVPE_PATH
 from rvc.train.atomic_save import save_npy_atomic
 
 # F0 产物语义版本：改动提取/后处理口径就 +1。版本不符时旧 npy 会被整体重算——
 # 不同口径的文件大小/形状完全相同，光看文件本身发现不了差异。
-F0_PIPELINE_VERSION = 7
+F0_PIPELINE_VERSION = 8
 _MARKER_NAME = "f0_pipeline.json"
 
 
@@ -37,15 +41,16 @@ def _marker_matches(exp: Path) -> bool:
 class TrainF0Extractor:
     """训练用 F0 提取器（批量处理切片 wav → 离散/连续 F0 npy）。
 
-    与推理侧 `rvc.pipeline.pitch.extractor.F0Extractor`（抽象基类，RMVPE/FCPE 二选一）
-    职责不同，名字刻意区分，避免混淆。
+    与推理侧 `rvc.pipeline.pitch.extractor.AstraF0Extractor` 职责不同，名字刻意区分，
+    避免混淆。
     """
 
     def __init__(self, device: str = "cuda:0", is_half: bool = True, ffmpeg_exe: str | None = None):
         self.device = device
-        self.is_half = is_half
         self.ffmpeg_exe = ffmpeg_exe
-        self.model = RMVPE(str(RMVPE_PATH), is_half=is_half, device=device)
+        config = InferenceParams()
+        config.f0.astraf0_confidence_threshold = ASTRAF0_CONFIDENCE_THRESHOLD_TRAIN
+        self.extractor = AstraF0Extractor(torch.device(device), config=config)
 
     def run(self, exp_dir: str, progress_callback=None, stop_check=None):
         exp = Path(exp_dir)
@@ -67,9 +72,9 @@ class TrainF0Extractor:
             if reuse and out_coarse.exists() and out_cont.exists():
                 continue
             wav, _ = load_audio(path, HUBERT_SAMPLE_RATE, ffmpeg_exe=self.ffmpeg_exe)
-            # 与推理侧完全相同的提取路径（infer_from_audio_with_confidence），
-            # 训练侧忽略 confidence，只取 f0。
-            f0, _ = self.model.infer_from_audio_with_confidence(wav, thred=RMVPE_THRESHOLD_TRAIN)
+            # 与推理侧完全相同的提取路径，训练侧忽略 confidence，只取 f0。
+            wav_t = torch.from_numpy(np.asarray(wav, dtype=np.float32))
+            f0, _ = self.extractor.extract_raw(wav_t, HUBERT_SAMPLE_RATE)
             # 推理侧解码已搬上 GPU，训练侧要落盘 npy 才转回 CPU
             f0 = f0.detach().float().cpu().numpy()
             # 与推理侧同一套后处理：清音帧保持 0，两个产物取自同一条轨道

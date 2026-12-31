@@ -27,7 +27,7 @@ class InferenceError(RVCError):
 
 
 class F0ExtractionError(InferenceError):
-    """F0 提取失败（RMVPE/FCPE 权重缺失/推理异常）。"""
+    """F0 提取失败（AstraF0 权重缺失/推理异常）。"""
 
 
 class FeatureExtractionError(InferenceError):

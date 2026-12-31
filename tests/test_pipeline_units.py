@@ -557,18 +557,15 @@ class TestInputPitchTelemetry(unittest.TestCase):
 
 
 class TestMelScaleBranches(unittest.TestCase):
-    """mel 刻度：htk=True 与 htk=False **不等价**，各自对齐自己的调用方。
+    """mel 刻度：htk=True 与 htk=False **不等价**。
 
-    - `htk=True` = HTK 刻度，RMVPE 官方权重按 `librosa.filters.mel(..., htk=True)` 训练；
+    - `htk=True` = HTK 刻度（F0 粗量化边界与通用 HTK 刻度）；
     - `htk=False` = Slaney 刻度（1kHz 以下线性），上游训练侧 `mel_processing.py`
       用的是 librosa **默认**口径。
-
-    所以两个调用点取不同刻度是有意的：训练侧对齐上游损失口径，推理侧对齐 RMVPE
-    权重。别"顺手统一"——统一任意一边都会让对应那一边失真。
     """
 
     def test_htk_true_matches_librosa(self):
-        """htk=True 必须与 librosa 一致（RMVPE 官方权重按此训练）。"""
+        """htk=True 必须与 librosa 一致。"""
         try:
             import librosa
         except ImportError:

@@ -27,7 +27,7 @@ def _configure_logging():
         handlers=[logging.StreamHandler(stream=sys.stdout)] if sys.stdout else [],
         force=True,
     )
-    for name in ("torchfcpe", "numba", "matplotlib"):
+    for name in ("numba", "matplotlib"):
         logging.getLogger(name).setLevel(logging.WARNING)
 
 

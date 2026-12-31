@@ -9,7 +9,7 @@
 rank 6   gui/                          # 推理 GUI（gui 内部子包互引不受 RANKS 约束）
 rank 5   rvc/streaming   rvc/train     # 引擎门面 / 训练管线（cli/ 并入 rvc.train）
 rank 4   rvc/pipeline                  # 推理管线
-rank 3   rvc/models                    # 网络模型（HuBERT / 合成器 / RMVPE / AstraF0）
+rank 3   rvc/models                    # 网络模型（HuBERT / 合成器 / AstraF0）
 rank 2   rvc/dsp   rvc/nn   rvc/io     # 纯信号处理 / 通用网络组件 / 音频 IO
 rank 1   rvc/runtime                   # 设备 / CUDA Graph / 路径 / 通用 LRU
 rank 0   rvc/core                      # 配置 / 常量 / 异常（最底层，无内部依赖）
@@ -43,10 +43,10 @@ rank 0   rvc/core                      # 配置 / 常量 / 异常（最底层，
 | `rvc/runtime/` | `device.py`（设备管理：CUDA 必需、无 CPU 回退）、`graph.py`（CUDA Graph 捕获/重放、图签名、LRU）、`lru.py`（通用 LRU，淘汰回交调用方回收）、`paths.py`（路径单源） |
 | `rvc/dsp/` | `sola.py`（SOLA 时长对齐拼接）、`rms.py`（RMS 音量混合）、`mel.py`（mel 频谱，numpy）、`hz_midi.py`（Hz↔MIDI，torch/numpy 双后端）——纯函数、无 IO 与模型依赖 |
 | `rvc/io/` | `audio_file.py`（ffmpeg 解码加载，`ffmpeg_exe` 显式传参；`locate_ffmpeg` 查找链单源）、`wav_file.py`（WAV 读写/元信息）、`devices.py`（音频设备查询）、`atomic.py`（原子写 + 坏 JSON 备份回退，全仓单源） |
-| `rvc/models/` | `synthesizer.py`（v2 合成器：HuBERT 768 + NSF）、`synthesizer_{encoder,decoder,flow}.py`、`hubert.py`（特征器加载入口）、`hubert_replica.py`（纯 torch HuBERT 复刻，不依赖 transformers）、`rmvpe/`、`astraf0/`（AstraF0 纯 torch 推理，MIT 许可，权重从外部加载） |
+| `rvc/models/` | `synthesizer.py`（v2 合成器：HuBERT 768 + NSF）、`synthesizer_{encoder,decoder,flow}.py`、`hubert.py`（特征器加载入口）、`hubert_replica.py`（纯 torch HuBERT 复刻，不依赖 transformers）、`astraf0/`（AstraF0 纯 torch 推理，MIT 许可，权重从外部加载） |
 | `rvc/nn/` | `attentions.py`/`modules.py`/`discriminator.py`（原版拷贝）、`vits_blocks.py`（VITS 通用数值块） |
 | `rvc/pipeline/` | `pipeline.py`（管线主体）、`state.py`（引擎状态，含两类按内容滚动的确定性噪声场）、`context.py`、`features.py`（HuBERT 特征）、`synthesis.py`（合成器调用/formant 重采样）、`sessions.py`、`cache.py`、`loader.py` |
-| `rvc/pipeline/pitch/` | `extractor.py`（F0 提取器抽象层，RMVPE/FCPE/AstraF0）、`postprocess.py`（音域映射/归一化；torch 与 numpy 共用**一份**数学实现，后端差异经 `_Ops` 注入） |
+| `rvc/pipeline/pitch/` | `extractor.py`（F0 提取器抽象层，AstraF0）、`postprocess.py`（音域映射/归一化；torch 与 numpy 共用**一份**数学实现，后端差异经 `_Ops` 注入） |
 | `rvc/streaming/` | `engine.py`（`VoiceEngine` 门面，实时/离线共用）、`runner.py`（推理循环五阶段）、`stream.py`（音频流）、`output.py`（主输出 + 副输出块队列 `Out2Queue`）、`effects.py`（RMS 响度混合 / SOLA）、`passthrough.py`（原声直通，不经模型）、`offline.py`（离线读/pad 切块/写，纯步骤可单测）、`buffers.py`（缓冲几何单源）、`anchor.py`（上下文锚点 WAV 提取：稳定 16k 片段，时长 0.5–2.5s 可选、默认 2.0s） |
 | `rvc/train/` | `trainer.py`、`preprocess.py`、`extract_f0.py`/`extract_feature.py`、`checkpoint.py`、`losses.py`、`dataset.py`（三级缓存 + 分桶采样 + collate）、`mel_processing.py`、`atomic_save.py` |
 | `rvc/train/cli/` | `run.py`（编排）、`envcheck.py`（体检）、`wizard.py`、`defaults.py`（存档）、`steps.py`、`logger.py`、`prompts.py` |
@@ -67,8 +67,8 @@ rank 0   rvc/core                      # 配置 / 常量 / 异常（最底层，
   缓存 key 含 `(device, pth_path, (mtime_ns, size))`：同名 pth 被覆盖后
   必须重新加载，否则「换了模型但声音没变」是无声故障。
 - **`load_model` 刻意不清 F0 提取器的 CUDA Graph**：F0 提取器与 pth 无关，图跨重启
-  复用安全；换 F0 方法走 `switch_f0_method→release` 自清，换模型走淘汰侧回收，
-  几何/形状变化经签名重捕获（阈值走图输入张量，不触发重捕获）。
+  复用安全；缓存淘汰/释放走 `release_astraf0()` 回收，几何/形状变化经签名重捕获
+  （阈值走图输入张量，不触发重捕获）。
 - **训练数据集用 `NamedTuple` 而非 dataclass**：DataLoader 的 `pin_memory=True` 只对
   namedtuple 逐元素重建并钉页（torch 内部按 `_fields` 识别）；dataclass 被原样返回，
   钉页**静默失效**，`non_blocking` 拷贝语义随之漂移。

@@ -31,8 +31,6 @@ VALUE_CHARS = 7
 _VALUE_METRIC = "0" * VALUE_CHARS
 
 # 标签列宽度，按汉字计：两个汉字（24px）—— 行标签一律只写两个字，列宽正好装下。
-# 参数页首行的算法下拉框也钉在这个宽度上（框里只剩省略号，全名在 tooltip 与展开
-# 列表里）：它要是按算法名撑开，整页左列跟着变宽，切页签时控件左边界会跳。
 LABEL_CHARS = 2
 _FILL = "\u3000"   # 全角空格：一个字符正好一个汉字宽
 
@@ -72,12 +70,7 @@ def value_text(text: str) -> str:
 
 
 def label_width() -> int:
-    """行标签列的定宽（px）——两个汉字。
-
-    也是「左列」的宽度：往标签列里放非文字控件时（参数页的算法下拉框），宽度取这
-    个值才能和各行标签共用同一条列宽，否则整页左列会被它撑开——那个下拉框要按文字
-    取宽就得 76px，是这一列的三倍。
-    """
+    """行标签列的定宽（px）——两个汉字。"""
     return QLabel().fontMetrics().horizontalAdvance(_FILL * LABEL_CHARS)
 
 

@@ -13,9 +13,7 @@ from rvc.core.constants import (
     ANCHOR_DURATION_DEFAULT,
     ASTRAF0_CONFIDENCE_THRESHOLD_INFER,
     DEFAULT_TRAIN_SR,
-    FCPE_CONFIDENCE_THRESHOLD_INFER,
     PITCH_MAP_TOP_HZ,
-    RMVPE_THRESHOLD_INFER,
 )
 
 # HuBERT 特征器变体清单（唯一事实源）。放在这里而不是 rvc.models.hubert，
@@ -58,13 +56,10 @@ class VoiceParams:
 
 @dataclass
 class F0Params:
-    """基频提取参数 — 方法 + 清浊判定阈值。
+    """基频提取参数 — AstraF0 清浊判定阈值。
 
     阈值默认值单源取自 rvc.core.constants（推理侧常量），本文件不写字面量。
     """
-    method: str = "rmvpe"  # rmvpe / fcpe / astraf0
-    rmvpe_threshold: float = RMVPE_THRESHOLD_INFER
-    fcpe_confidence_threshold: float = FCPE_CONFIDENCE_THRESHOLD_INFER
     astraf0_confidence_threshold: float = ASTRAF0_CONFIDENCE_THRESHOLD_INFER
 
 
@@ -99,7 +94,7 @@ class InferenceParams:
     """统一推理参数 — 同时承担持久化配置和运行时参数职责。
 
     滑动条直接绑定此对象的字段，valueChanged 时自动更新。
-    字段访问使用分组路径：params.voice.formant、params.f0.method 等。
+    字段访问使用分组路径：params.voice.formant、params.f0.astraf0_confidence_threshold 等。
     """
     voice: VoiceParams = field(default_factory=VoiceParams)
     f0: F0Params = field(default_factory=F0Params)

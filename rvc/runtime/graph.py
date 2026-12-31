@@ -1,6 +1,6 @@
 """CUDA Graph：显式开关 + 捕获/回放 + 按签名 LRU 缓存。
 
-为什么在 runtime 层：models（rmvpe/hubert/synthesizer）和 pipeline（features/
+为什么在 runtime 层：models（astraf0/hubert/synthesizer）和 pipeline（features/
 synthesis/pitch）都要用图加速，而依赖规则禁止它们互为依赖——唯一的共同
 下层是 runtime。
 
@@ -239,7 +239,7 @@ def _release_caches(caches: list["_GraphCache"]) -> None:
     语句之间，它会拿到 cache.lock、清空 entries（此时 run 手上那个 entry 已不在
     表内，故不会再对它取锁），于是 release 可能在 replay 真正开始前返回。触发
     条件是跨线程且命中几条字节码的调度间隙，而所有 purge 触发点（模型淘汰、
-    switch_f0_method、提取器 release）都在非回调线程；把 replay 也包进 cache.lock
+    release_astraf0、提取器 release）都在非回调线程；把 replay 也包进 cache.lock
     能消除窗口，但会让热路径的临界区拉长到整个回放时长，代价高于该窗口。
     """
     for cache in caches:
@@ -260,7 +260,7 @@ def _release_caches(caches: list["_GraphCache"]) -> None:
 def purge_cuda_graphs(*owners: Any) -> None:
     """单入口清理：摘下所有 owner 的图缓存，统一回收一次（gc+同步+empty_cache）。
 
-    多模型切换场景（合成器+HuBERT+RMVPE 各持缓存）请用本函数替代逐个
+    多模型切换场景（合成器+HuBERT+AstraF0 各持缓存）请用本函数替代逐个
     clear——回收序列只跑一遍，最终状态与逐个 clear 完全一致。
     """
     caches = [c for o in owners if (c := _detach_cache(o)) is not None]

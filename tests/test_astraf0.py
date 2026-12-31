@@ -1,4 +1,4 @@
-"""AstraF0 第三档 F0 — 帧坐标契约、清音不插值、缓存与权重接入。"""
+"""AstraF0 F0 提取 — 帧坐标契约、清音不插值、缓存与权重接入。"""
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -94,13 +94,12 @@ class _DummyExtractor:
 
 
 class TestCacheSlot(unittest.TestCase):
-    def test_switch_releases_astraf0_and_clears_slot(self):
+    def test_release_astraf0_clears_slot(self):
         cache = InferenceCache()
         a = _DummyExtractor()
         cache.set_astraf0("cpu", a)
         self.assertIs(cache.get_astraf0("cpu"), a)
-        cache.switch_f0_method("astraf0")
-        cache.switch_f0_method("fcpe")
+        cache.release_astraf0()
         self.assertEqual(a.released, 1)
         self.assertIsNone(cache.get_astraf0("cpu"))
 
@@ -135,10 +134,10 @@ class TestRealModel(unittest.TestCase):
     def test_factory_caches_astraf0_extractor(self):
         cache = InferenceCache()
         device = torch.device("cpu")
-        ext = create_f0_extractor("astraf0", device, cache, config=InferenceParams())
+        ext = create_f0_extractor(device, cache, config=InferenceParams())
         self.assertIsInstance(ext, AstraF0Extractor)
         self.assertIs(
-            create_f0_extractor("astraf0", device, cache, config=InferenceParams()),
+            create_f0_extractor(device, cache, config=InferenceParams()),
             ext,
         )
 

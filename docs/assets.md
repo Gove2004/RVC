@@ -26,7 +26,7 @@
   `rvc.runtime.paths.ANCHORS_DIR`；目录内大文件按 assets 规则 git 忽略）。
 - AstraF0 权重：`assets/astraf0/astraf0.pt`（常量 `rvc.runtime.paths.ASTRAF0_PATH`，git 忽略）。
   代码在 `rvc/models/astraf0/`（MIT 许可，来自上游 `infer/astraf0/` 官方 0.1.0 wheel）。
-  仅推理侧选择 `f0.method=astraf0` 时需要；训练侧固定 RMVPE。官方 0.1.0 权重约 4.2MB：
+  推理与训练统一使用该权重。官方 0.1.0 权重约 4.2MB：
   `https://raw.githubusercontent.com/KdaiP/AstraF0/f1b4d62dc9e71cae825133b83aad1dfa58d81478/astraf0/astraf0.pt`
   （直连慢时可用 jsDelivr 镜像：
   `https://cdn.jsdelivr.net/gh/KdaiP/AstraF0@f1b4d62dc9e71cae825133b83aad1dfa58d81478/astraf0/astraf0.pt`）。

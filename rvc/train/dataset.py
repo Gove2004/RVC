@@ -179,7 +179,7 @@ class TextAudioLoaderMultiNSFsid(Dataset):
 
         min_len = min(phone.shape[0], pitch.shape[0], pitchf.shape[0], spec.shape[1])
         max_len = max(phone.shape[0], pitch.shape[0], pitchf.shape[0], spec.shape[1])
-        # 帧数取整差异（HuBERT/RMVPE/STFT 各 ±1~2 帧）在 RVC 训练中属正常，截断量 <1% 无影响；
+        # 帧数取整差异（HuBERT/AstraF0/STFT 各 ±1~2 帧）在 RVC 训练中属正常，截断量 <1% 无影响；
         # 仅明显不对齐（>4 帧）才告警，避免正常训练刷屏
         if max_len - min_len > 4:
             logger.warning("特征长度不对齐 (phone=%d, pitch=%d, pitchf=%d, spec=%d)，截断至 %d", phone.shape[0], pitch.shape[0], pitchf.shape[0], spec.shape[1], min_len)

@@ -26,8 +26,7 @@ FLOAT = "float"
 COMBO = "combo"
 PATH = "path"
 # 下拉框但带专用信号槽（读 userData 而非信号文本，且有切换副作用）：
-# COMBO_F0 切换时刷新阈值滑条，COMBO_SR 启动后回写带采样率的项文案。
-COMBO_F0 = "combo_f0"
+# COMBO_SR 启动后回写带采样率的项文案。
 COMBO_SR = "combo_sr"
 # 下拉框值是数值（如锚点时长秒数），读写均走 userData 并转 float。
 COMBO_FLOAT = "combo_float"
@@ -45,8 +44,6 @@ BINDINGS = [
     ("voice.formant", "formant_slider", FLOAT),
     ("voice.pitch_map_top_hz", "pitch_map_top_slider", FLOAT),
     ("rms_mix", "rms_mix_slider", FLOAT),
-    # ── F0 参数（f0.*）──
-    ("f0.method", "f0_combo", COMBO_F0),
     # ── 缓冲区参数（buffer.*）──
     ("buffer.block_time", "block_time_slider", FLOAT),
     ("buffer.crossfade_time", "crossfade_slider", FLOAT),
@@ -88,46 +85,12 @@ def _set_nested(obj, path: str, value):
 # 副输出「不使用」是 output2_combo 的首项占位文本（重填见 MainWindow.device_populate）
 OUTPUT2_NONE_TEXT = "不使用"
 
-# F0 阈值标签文案单源（apply_params / 窗口切换方法两处消费）
-F0_THRESHOLD_LABELS = {
-    "rmvpe": "RMVPE 阈值",
-    "fcpe": "FCPE 阈值",
-    "astraf0": "AstraF0 阈值",
-}
-
-# F0 方法 → 阈值字段名（active/store/collect 共用单源）
-_F0_THRESHOLD_FIELDS = {
-    "rmvpe": "rmvpe_threshold",
-    "fcpe": "fcpe_confidence_threshold",
-    "astraf0": "astraf0_confidence_threshold",
-}
-
-
-def f0_threshold_label(method: str) -> str:
-    """当前 F0 方法对应的阈值滑条标签文案。"""
-    return F0_THRESHOLD_LABELS.get(method, F0_THRESHOLD_LABELS["fcpe"])
-
-
-def f0_threshold_tooltip(method: str) -> str:
-    """阈值滑条的提示文案（滑条与算法下拉框同排，名称只能落在 tooltip 上）。"""
-    return (
-        f"{f0_threshold_label(method)}：越大越保守（更多帧判为清音），"
-        "越小越容易把噪声当成音高。"
-    )
-
-
-def f0_active_threshold(params: InferenceParams) -> float:
-    """当前 F0 方法对应的阈值（滑条应展示的值）。"""
-    field_name = _F0_THRESHOLD_FIELDS.get(
-        params.f0.method, _F0_THRESHOLD_FIELDS["fcpe"])
-    return getattr(params.f0, field_name)
-
-
-def f0_store_threshold(params: InferenceParams, value: float) -> None:
-    """把阈值滑条值写入当前 F0 方法对应的字段。"""
-    field_name = _F0_THRESHOLD_FIELDS.get(
-        params.f0.method, _F0_THRESHOLD_FIELDS["fcpe"])
-    setattr(params.f0, field_name, value)
+# F0 阈值提示文案单源（apply_params / 滑条共用）
+F0_THRESHOLD_LABEL = "AstraF0 阈值"
+F0_THRESHOLD_TOOLTIP = (
+    f"{F0_THRESHOLD_LABEL}：越大越保守（更多帧判为清音），"
+    "越小越容易把噪声当成音高。"
+)
 
 
 def output2_enabled(output2_device: str) -> bool:
@@ -211,7 +174,7 @@ def _set(win: "InferWindowHost", widget, kind, value):
         slider.setValue(float(value))
         # 手动刷新标签：控件未显示时 setValue 可能不触发 valueChanged
         slider.update_label()
-    elif kind in (COMBO, COMBO_F0, COMBO_SR, COMBO_FLOAT):
+    elif kind in (COMBO, COMBO_SR, COMBO_FLOAT):
         combo = getattr(win, widget)
         # 优先按 userData 匹配，无 userData 时回退到文本匹配
         idx = combo.findData(value)
@@ -249,9 +212,9 @@ def apply_params(win: "InferWindowHost", params: InferenceParams) -> None:
 
     # F0 阈值滑动条
     slider = win.f0_threshold_slider
-    slider.setValue(f0_active_threshold(params))
+    slider.setValue(params.f0.astraf0_confidence_threshold)
     slider.update_label()
-    slider.setToolTip(f0_threshold_tooltip(params.f0.method))
+    slider.setToolTip(F0_THRESHOLD_TOOLTIP)
 
     # 音域映射 RangeSlider
     #
@@ -278,7 +241,7 @@ def collect_params(win: "InferWindowHost") -> InferenceParams:
         w = getattr(win, widget)
         if kind == FLOAT:
             value = w.value()
-        elif kind in (COMBO, COMBO_F0, COMBO_SR, COMBO_FLOAT):
+        elif kind in (COMBO, COMBO_SR, COMBO_FLOAT):
             # 优先取 userData，无则取文本
             data = w.currentData()
             value = data if data is not None else w.currentText()
@@ -291,15 +254,8 @@ def collect_params(win: "InferWindowHost") -> InferenceParams:
             raise ValueError(f"未知读写方式: {kind}")
         _set_nested(params, path, value)
 
-    # F0 阈值：滑条只展示当前方法的阈值；非活动方法的阈值从 runtime_params
-    # 回填——若其它方法落回 dataclass 默认值，任何一次保存都会重置用户调好的值
-    val = float(win.f0_threshold_slider.value())
-    f0_store_threshold(params, val)
-    active_field = _F0_THRESHOLD_FIELDS.get(
-        params.f0.method, _F0_THRESHOLD_FIELDS["fcpe"])
-    for field_name in _F0_THRESHOLD_FIELDS.values():
-        if field_name != active_field:
-            setattr(params.f0, field_name, getattr(win.runtime_params.f0, field_name))
+    # F0 阈值
+    params.f0.astraf0_confidence_threshold = float(win.f0_threshold_slider.value())
 
     params.voice.pitch_map_src_min = float(win.pitch_map_src_range.low())
     params.voice.pitch_map_src_max = float(win.pitch_map_src_range.high())

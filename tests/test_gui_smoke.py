@@ -210,7 +210,7 @@ class TestNoRealismSliderLeftover(unittest.TestCase):
 class TestDropdowns(unittest.TestCase):
     """toggle→下拉框：语义 userData、切换槽副作用。
 
-    下拉框的 userData（rmvpe/fcpe、model/device）是 collect/apply 的命中键，
+    下拉框的 userData（model/device 等）是 collect/apply 的命中键，
     改文案或漏挂 userData 会静默落空首项——这里把语义值钉死。
     """
 
@@ -238,12 +238,6 @@ class TestDropdowns(unittest.TestCase):
         win = _DWin()
         win._page = build_device_tab(win)
         return win
-
-    def test_f0_combo_semantic_userdata(self):
-        win = self._params_win()
-        combo = win.f0_combo
-        items = [(combo.itemText(i), combo.itemData(i)) for i in range(combo.count())]
-        self.assertEqual(items, [("RMVPE", "rmvpe"), ("FCPE", "fcpe"), ("AstraF0", "astraf0")])
 
     def test_sr_combo_semantic_userdata(self):
         """文案带真实采样率会变（「模型采样率：40000」），存档只认 userData。"""
@@ -279,36 +273,6 @@ class TestDropdowns(unittest.TestCase):
                          ["0.5s", "1.0s", "1.5s", "2.0s", "2.5s"])
         self.assertEqual(float(combo.currentData()), 2.0)
         self.assertIn("anchor_duration", _RESTART_PARAM_PATHS)
-
-    def test_f0_switch_slot_refreshes_threshold(self):
-        from gui.view.window import MainWindow
-
-        pw = self._params_win()
-        win = MainWindow.__new__(MainWindow)
-        win.runtime_params = InferenceParams()
-        win.f0_combo = pw.f0_combo
-        win.f0_threshold_slider = pw.f0_threshold_slider
-
-        win.f0_combo.setCurrentIndex(1)   # fcpe
-        win._on_f0_method_changed()
-        self.assertEqual(win.runtime_params.f0.method, "fcpe")
-        self.assertIn("FCPE", win.f0_threshold_slider.toolTip())
-        self.assertAlmostEqual(win.f0_threshold_slider.value(),
-                               win.runtime_params.f0.fcpe_confidence_threshold, places=6)
-
-        win.f0_combo.setCurrentIndex(0)   # rmvpe
-        win._on_f0_method_changed()
-        self.assertEqual(win.runtime_params.f0.method, "rmvpe")
-        self.assertIn("RMVPE", win.f0_threshold_slider.toolTip())
-        self.assertAlmostEqual(win.f0_threshold_slider.value(),
-                               win.runtime_params.f0.rmvpe_threshold, places=6)
-
-        win.f0_combo.setCurrentIndex(2)   # astraf0
-        win._on_f0_method_changed()
-        self.assertEqual(win.runtime_params.f0.method, "astraf0")
-        self.assertIn("AstraF0", win.f0_threshold_slider.toolTip())
-        self.assertAlmostEqual(win.f0_threshold_slider.value(),
-                               win.runtime_params.f0.astraf0_confidence_threshold, places=6)
 
     def test_sr_switch_slot_writes_userdata(self):
         from gui.view.window import MainWindow
@@ -897,7 +861,7 @@ class TestComboBoxes(unittest.TestCase):
 
         host, _pages = _build_all_pages()
         for name in ("gpu_combo", "hostapi_combo", "input_combo", "sr_combo",
-                     "output_combo", "output2_combo", "f0_combo", "hubert_combo",
+                     "output_combo", "output2_combo", "hubert_combo",
                      "anchor_duration_combo"):
             self.assertIsInstance(getattr(host, name), ComboBox, name)
 
@@ -1072,25 +1036,10 @@ class TestThreeColumnRhythm(unittest.TestCase):
         self.assertIn("Hz", self.host.pitch_map_src_range.toolTip())
         self.assertIn("Hz", self.host.pitch_map_dst_range.toolTip())
 
-    def test_params_first_row_combo_is_label_wide(self):
-        """首行的算法下拉框按标签列宽钉死，不按算法名撑开。
-
-        它占的是标签列，那一列的宽度就是整页所有行的控件左边界。按文字取宽会到
-        76px（RMVPE），比标签列宽三倍，切页签时控件左边界看得见地跳。框里的算法
-        名因此是省略号——全名在 tooltip 上，点开列表按最长条目加宽。
-        """
-        from PySide6.QtWidgets import QComboBox
-
-        from gui.view.widgets import label_width
-
-        g = self.pages["参数"].layout()
-        head = g.itemAtPosition(0, 0).widget()
-        self.assertIsInstance(head, QComboBox)
-        self.assertIs(head, self.host.f0_combo)
-        self.assertEqual(head.width(), label_width(),
-                         "下拉框没按列宽钉住，左列会被算法名撑开")
-        self.assertGreater(head.sizeHint().width(), label_width(),
-                           "下拉框的 sizeHint 应大于锁定宽度，否则说明它本来就装得下")
+    def test_params_first_row_has_astra_threshold(self):
+        """参数页首行是 AstraF0 阈值滑条。"""
+        self.assertIsNotNone(self.host.f0_threshold_slider)
+        self.assertIn("AstraF0", self.host.f0_threshold_slider.toolTip())
 
 
 class TestToolsTab(unittest.TestCase):
@@ -1324,7 +1273,7 @@ class TestRowAlignmentDetails(unittest.TestCase):
     - 行标签一律两字，列宽定死（= 两字宽），四个页签的控件列从同一条竖线开始
     - 「一对并排控件 + 没有数值」的行必须跨到尾部列，否则右侧留一条空白
     - 音色页的路径按钮占控件列、特征器占尾部列（与四行滑条/数值对齐）
-    - 参数页首行的算法下拉框占标签列，宽度钉成标签列宽（算法名只剩省略号）
+    - 参数页首行是「音高」标签 + 阈值滑条
     """
 
     @classmethod
@@ -1390,14 +1339,6 @@ class TestRowAlignmentDetails(unittest.TestCase):
                 cells["hubert"] = col
         self.assertEqual(cells.get("path"), 1)
         self.assertEqual(cells.get("hubert"), 2)
-
-    def test_algorithm_combo_fits_its_text(self):
-        """下拉框宽度贴合最长算法名，不能撑满标签列（否则看起来像输入框）。"""
-        combo = self.host.f0_combo
-        text_w = combo.fontMetrics().horizontalAdvance("RMVPE")
-        self.assertGreater(combo.sizeHint().width(), text_w)
-        self.assertLess(combo.sizeHint().width(), text_w + 60,
-                        "算法下拉框比文字宽太多，说明又按列宽撑开了")
 
     def test_sample_rate_items_are_explicit(self):
         """采样率两项要写明是哪一档的采样率，而不是「模型 / 设备」两个词。"""

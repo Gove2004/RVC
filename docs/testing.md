@@ -65,9 +65,8 @@
 | 上游 checkpoint 续训 | `test_train_resume.py`（键名 / iteration / 参数注册顺序） | [training.md](training.md) |
 | SineGen 可训练 | `test_train_pipeline_contracts.py::TestSineGenStaysTrainable` | [training.md](training.md) |
 | 正弦相位 fp32 精度 | `test_train_pipeline_contracts.py::TestSineGenPhasePrecision` | [realtime-pipeline.md](realtime-pipeline.md) |
-| F0 阈值走图输入张量 | `test_train_pipeline_contracts.py::TestThresholdAsGraphInput` | [realtime-pipeline.md](realtime-pipeline.md) |
+| F0 阈值走图输入张量 | `test_train_pipeline_contracts.py::TestThresholdAsGraphInput`、`test_astraf0.py` | [realtime-pipeline.md](realtime-pipeline.md) |
 | worker 恒 spawn | `test_train_dataset.py::TestTrainingDataLoaderOptions::test_workers_always_use_spawn` | [training.md](training.md) |
-| RMVPE 解码对齐上游 | `test_rmvpe_decode.py`（独立重写的 numpy 实现比对） | [measurements.md](measurements.md) |
 | HuBERT 复刻逐位等价 | `test_hubert_replica.py` | [assets.md](assets.md) |
 | 变体白名单/接线 | `test_hubert_variant.py` | [training.md](training.md) |
 | 推理侧无精度开关 | `test_half_precision_only.py`（源码里不许再出现 is_half） | [assets.md](assets.md) |
@@ -81,7 +80,7 @@
 
 其余按模块分布的测试文件（不逐条列契约，改对应模块前先跑一遍）：
 
-- 核心/DSP/管线：`test_hz_midi.py`、`test_f0_frame_grid.py`、`test_astraf0.py`、`test_rms.py`、
+- 核心/DSP/管线：`test_hz_midi.py`、`test_astraf0.py`、`test_rms.py`、
   `test_synth_decoder_context.py`、`test_streaming_output.py`、`test_anchor.py`
 - IO/运行时/跨平台：`test_wav_file.py`、`test_device_errors.py`、
   `test_cross_platform.py`、`test_tool_queue.py`、`test_init_weights.py`

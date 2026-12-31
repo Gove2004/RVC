@@ -3,7 +3,7 @@
 ModelSessions 是模型生命周期的唯一入口：查缓存 → 未命中调纯加载器 → 回填。
 加载器（load_hubert / SynthesizerLoader）保持无状态，只负责把文件变成对象。
 
-F0 提取器（RMVPE/FCPE）不在此层：它带阈值等运行时参数，由 pipeline 经
+F0 提取器（AstraF0）不在此层：它带阈值等运行时参数，由 pipeline 经
 create_f0_extractor 创建/复用。
 """
 import gc

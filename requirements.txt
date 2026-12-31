@@ -27,6 +27,5 @@ numpy>=2.0.0
 scipy>=1.14.0
 sounddevice>=0.5.0
 
-# 特征 / F0 模型运行时
-torchfcpe>=0.0.4
+# F0 使用纯 PyTorch 的 AstraF0（rvc/models/astraf0），无需额外运行时。
 # HuBERT 已改纯 torch 复刻（rvc/models/hubert_replica.py），不再需要 transformers。

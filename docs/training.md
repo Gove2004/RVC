@@ -70,13 +70,13 @@
     重采样（链路细节见 [realtime-pipeline.md](realtime-pipeline.md)）。
   上游 `np.interp` 清音插值在 2.5s 滚动窗下会把上一音高平铺到整段悄悄话，
   本项目**刻意不做**（历史测量见 [measurements.md](measurements.md)）。
-  改口径必须同步 `F0_PIPELINE_VERSION`（当前 7），旧 npy 会整体重算。
+  改口径必须同步 `F0_PIPELINE_VERSION`（当前 8），旧 npy 会整体重算。
 - **训练侧 mel/损失口径必须与上游逐字一致**：`train/mel_processing.py` 的 STFT
   epsilon 用 `2e-7`、log 下限 `2e-6`（上游常数），mel 基用 **librosa 默认的 Slaney
   刻度**（`mel_filter_bank(htk=False)`）；生成音频的 mel 在 **关闭 autocast** 下
   用 fp32 算完再落 half（上游 `y_hat_mel` 就是这么算的，fp16 matmul 会多一层舍入）。
   这三处都只影响损失，不影响推理——但微调上游模型时损失口径错了，等于换了目标函数。
-  注意与 RMVPE 刻意不同：RMVPE 官方权重按 `htk=True`（HTK 刻度）训练，别"顺手统一"。
+  F0 粗量化边界则使用 `htk=True` 的 HTK 刻度，两者口径不同，别"顺手统一"。
 - **模型配置与上游导出一致**：`build_model_config(40000, …)` 产出的 18 项列表与
   `assets/models/*.pth` 的 `config` 逐项相等（已对照验证），改配置字段会直接改变
   权重结构、使旧模型不可加载。
@@ -95,7 +95,7 @@
   不吸收精度开关。
 - **训练侧 fp32 回退不是死代码**：`rvc/train/cli/envcheck.py` 在算力 < 7.0
   （P40/1080Ti）时把 `use_fp16` 置 False，对 fp32 合成器权重提供真实 fp32 精度，
-  **别删**。同一开关也下发给 RMVPE/HuBERT 特征提取器——那里是为**速度**（Pascal 的
+  **别删**。同一开关也下发给 HuBERT 特征提取器——那里是为**速度**（Pascal 的
   fp16 算力只有 1:64，fp32 更快），不是精度：fp16 权重升 fp32 不增精度，见
   [assets.md](assets.md)。
 

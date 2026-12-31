@@ -25,13 +25,7 @@ from gui.controller.device_controller import DeviceCatalog
 from gui.controller.engine_controller import InferController
 from gui.controller.offline_controller import OfflineConversion
 from gui.controller.tool_controller import ModelToolController
-from gui.state.bindings import (
-    apply_params,
-    collect_params,
-    f0_active_threshold,
-    f0_store_threshold,
-    f0_threshold_tooltip,
-)
+from gui.state.bindings import apply_params, collect_params
 from gui.styles import Layout
 from gui.view.host_impl import HostContractMixin
 from gui.view.lifecycle import WindowLifecycle
@@ -59,8 +53,8 @@ logger = logging.getLogger(__name__)
 _TELEMETRY_INTERVAL_MS = 50
 
 # 修改后需重启实时流才生效的绑定路径：变更时自动暂停实时（不弹窗），
-# 新值下次点「变声」生效。热生效参数（pitch_map / F0 阈值 / rms_mix /
-# f0.method）不在此列，运行中照常实时生效。
+# 新值下次点「变声」生效。热生效参数（pitch_map / F0 阈值 / rms_mix）
+# 不在此列，运行中照常实时生效。
 _RESTART_PARAM_PATHS = frozenset({
     "audio.sr_mode",
     "audio.input_device",
@@ -229,9 +223,9 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         self._connect_aux_param_signals()
 
     def _connect_binding_signals(self) -> None:
-        """连接 BINDINGS 表驱动的通用参数控件（FLOAT/COMBO/PATH/COMBO_F0/COMBO_SR/COMBO_FLOAT）。"""
+        """连接 BINDINGS 表驱动的通用参数控件（FLOAT/COMBO/PATH/COMBO_SR/COMBO_FLOAT）。"""
         from gui.state.bindings import (
-            BINDINGS, FLOAT, COMBO, PATH, COMBO_F0, COMBO_SR, COMBO_FLOAT, _set_nested,
+            BINDINGS, FLOAT, COMBO, PATH, COMBO_SR, COMBO_FLOAT, _set_nested,
         )
 
         for path, widget, kind in BINDINGS:
@@ -254,8 +248,6 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
                         self._auto_pause_for_param(p)
                     _set_nested(self.runtime_params, p, new_path)
                 w.pathChanged.connect(_on_path)
-            elif kind == COMBO_F0:
-                w.currentIndexChanged.connect(lambda _: self._on_f0_method_changed())
             elif kind == COMBO_SR:
                 w.currentIndexChanged.connect(lambda _: self._on_sr_mode_changed())
             elif kind == COMBO_FLOAT:
@@ -281,9 +273,9 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         self.pitch_map_dst_range.rangeChanged.connect(_on_dst_range)
 
     def _connect_f0_threshold_signal(self) -> None:
-        """连接 F0 阈值滑条：按当前 F0 方法更新对应字段（同样读 slider.value()）。"""
+        """连接 F0 阈值滑条 → runtime_params（同样读 slider.value()）。"""
         def _on_f0_threshold(_v, slider=self.f0_threshold_slider):
-            f0_store_threshold(self.runtime_params, slider.value())
+            self.runtime_params.f0.astraf0_confidence_threshold = slider.value()
         self.f0_threshold_slider.valueChanged.connect(_on_f0_threshold)
 
     def _connect_buffer_param_signals(self) -> None:
@@ -361,13 +353,6 @@ class MainWindow(WindowLifecycle, HostContractMixin, QMainWindow):
         """采样率模式切换时，更新 runtime_params.audio.sr_mode（读 userData）。"""
         self._auto_pause_for_param("audio.sr_mode")
         self.runtime_params.audio.sr_mode = self.sr_combo.currentData()
-
-    def _on_f0_method_changed(self):
-        """F0 方法切换时，更新 runtime_params 和阈值滑动条（读 userData）。"""
-        self.runtime_params.f0.method = self.f0_combo.currentData()
-        self.f0_threshold_slider.setValue(f0_active_threshold(self.runtime_params))
-        self.f0_threshold_slider.setToolTip(
-            f0_threshold_tooltip(self.runtime_params.f0.method))
 
     # ── 设备/离线委托 ──
 

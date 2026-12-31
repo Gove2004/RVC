@@ -160,7 +160,7 @@ class VoiceEngine:
         刻意**不**清 F0 提取器的 CUDA Graph：
         F0 提取器与 pth 无关，其图跨重启复用是安全的——图失效的各类根因都已
         在源头处理掉（阈值等 Python 标量编进图缓存 key、inference_mode 污染隔离、
-        purge 取锁 + 同步）。各场景兜底：换 F0 方法走 switch_f0_method→release
+        purge 取锁 + 同步）。各场景兜底：显式释放走 release_astraf0→release
         自清；换模型时旧模型在 InferenceCache 被淘汰的那一刻回收图缓存；
         改阈值/块时长经签名 key 自动重捕获。
         注意「静音捕获会污染图」是错误认知：图只固化计算结构，数据经静态输入

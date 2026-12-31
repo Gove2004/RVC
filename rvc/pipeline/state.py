@@ -23,7 +23,6 @@ class EngineState:
     hubert_model: Any = None
     synthesizer: Any = None
     f0_extractor: Any = None
-    f0_extractor_method: str = ""
 
     # ── 采样率（work_sr / model_sr 语义各自独立，互不覆盖）──
     model_sr: int | None = None   # 模型原生采样率，load()/init_processing() 时设置

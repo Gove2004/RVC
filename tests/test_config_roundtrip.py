@@ -9,10 +9,6 @@ import unittest
 from gui.state.bindings import (
     GROUP_NAMES,
     TOP_LEVEL_FIELDS,
-    f0_active_threshold,
-    f0_store_threshold,
-    f0_threshold_label,
-    f0_threshold_tooltip,
     output2_enabled,
     params_from_dict,
     params_to_dict,
@@ -42,9 +38,6 @@ def _non_default() -> InferenceParams:
     p.voice.pitch_map_src_max = 640.0
     p.voice.pitch_map_dst_min = 120.0
     p.voice.pitch_map_dst_max = 720.0
-    p.f0.method = "fcpe"
-    p.f0.rmvpe_threshold = 0.04
-    p.f0.fcpe_confidence_threshold = 0.02
     p.f0.astraf0_confidence_threshold = 0.08
     p.buffer.block_time = 0.1
     p.buffer.crossfade_time = 0.03
@@ -107,7 +100,8 @@ class TestParamsCopy(unittest.TestCase):
         # 缺键（旧配置文件）回落默认值，不抛异常
         p = params_from_dict({})
         d = InferenceParams()
-        self.assertEqual(p.f0.method, d.f0.method)
+        self.assertEqual(p.f0.astraf0_confidence_threshold,
+                         d.f0.astraf0_confidence_threshold)
         self.assertEqual(p.buffer.block_time, d.buffer.block_time)
         self.assertEqual(p.hubert, d.hubert)
 
@@ -155,43 +149,24 @@ class TestParamsCopy(unittest.TestCase):
         self.assertNotIn("enable_out2", d["audio"])
 
 
-class TestF0ThresholdHelpers(unittest.TestCase):
-    """bindings 的 F0 阈值单源 helper —— 四处消费点（apply/collect/window 信号
-    与方法切换）共用同一逻辑，这里锁定行为防漂移。"""
+class TestLegacyF0Keys(unittest.TestCase):
+    """旧存档里的已移除 F0 字段：加载忽略、不再序列化，AstraF0 阈值保留。"""
 
-    def test_active_threshold_follows_method(self):
-        p = _non_default()  # method=fcpe, rmvpe=0.04, fcpe=0.02, astraf0=0.08
-        self.assertEqual(f0_active_threshold(p), 0.02)
-        p.f0.method = "rmvpe"
-        self.assertEqual(f0_active_threshold(p), 0.04)
-        p.f0.method = "astraf0"
-        self.assertEqual(f0_active_threshold(p), 0.08)
-
-    def test_store_threshold_targets_active_method_only(self):
-        p = _non_default()
-        f0_store_threshold(p, 0.09)
-        self.assertEqual(p.f0.fcpe_confidence_threshold, 0.09)
-        self.assertEqual(p.f0.rmvpe_threshold, 0.04)  # 非活动方法不受影响
+    def test_old_method_and_thresholds_ignored(self):
+        d = params_to_dict(InferenceParams())
+        d["f0"].update({
+            "method": "rmvpe",
+            "rmvpe_threshold": 0.04,
+            "fcpe_confidence_threshold": 0.02,
+            "astraf0_confidence_threshold": 0.08,
+        })
+        p = params_from_dict(d)
         self.assertEqual(p.f0.astraf0_confidence_threshold, 0.08)
-        p.f0.method = "rmvpe"
-        f0_store_threshold(p, 0.07)
-        self.assertEqual(p.f0.rmvpe_threshold, 0.07)
-        self.assertEqual(p.f0.fcpe_confidence_threshold, 0.09)
-        p.f0.method = "astraf0"
-        f0_store_threshold(p, 0.03)
-        self.assertEqual(p.f0.astraf0_confidence_threshold, 0.03)
-        self.assertEqual(p.f0.rmvpe_threshold, 0.07)
-
-    def test_threshold_labels(self):
-        self.assertEqual(f0_threshold_label("rmvpe"), "RMVPE 阈值")
-        self.assertEqual(f0_threshold_label("fcpe"), "FCPE 阈值")
-        self.assertEqual(f0_threshold_label("astraf0"), "AstraF0 阈值")
-
-    def test_threshold_tooltip_uses_active_label(self):
-        for method in ("rmvpe", "fcpe", "astraf0"):
-            tip = f0_threshold_tooltip(method)
-            self.assertIn(f0_threshold_label(method), tip)
-            self.assertIn("清音", tip)
+        self.assertFalse(hasattr(p.f0, "method"))
+        self.assertFalse(hasattr(p.f0, "rmvpe_threshold"))
+        self.assertFalse(hasattr(p.f0, "fcpe_confidence_threshold"))
+        self.assertEqual(set(params_to_dict(p)["f0"]),
+                         {"astraf0_confidence_threshold"})
 
     def test_output2_enabled(self):
         self.assertFalse(output2_enabled(""))

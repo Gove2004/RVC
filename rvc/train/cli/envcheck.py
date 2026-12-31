@@ -12,11 +12,11 @@ from rvc.core.config import HUBERT_VARIANTS
 from rvc.io import CREATE_NO_WINDOW
 from rvc.io.audio_file import locate_ffmpeg
 from rvc.runtime.paths import (
+    ASTRAF0_PATH,
     CONFIG_ROOT,
     HUBERT_ROOT,
     PRETRAINED_ROOT,
     PROJECT_ROOT,
-    RMVPE_PATH,
 )
 
 from rvc.train.cli import (
@@ -235,11 +235,11 @@ def _probe_assets(log: TrainLogger) -> dict:
             + " + ".join(_HUBERT_FILES) + "）"
         )
 
-    rmvpe = RMVPE_PATH
-    if not rmvpe.exists():
-        fatal.append("RMVPE 权重缺失: assets/rmvpe/rmvpe.pt")
+    astraf0 = ASTRAF0_PATH
+    if not astraf0.exists():
+        fatal.append("AstraF0 权重缺失: assets/astraf0/astraf0.pt")
     else:
-        log.log(f"  RMVPE  rmvpe.pt                {human_size(rmvpe.stat().st_size)}")
+        log.log(f"  AstraF0 astraf0.pt             {human_size(astraf0.stat().st_size)}")
 
     ready = {}
     for sr_k in (40, 48):
@@ -259,7 +259,7 @@ def _probe_assets(log: TrainLogger) -> dict:
         log.plain()
         log.log("以上权重都在 .gitignore 里，git clone 不会带下来，需要单独放置：", "ERROR")
         log.log("  · assets/hubert/{" + ",".join(HUBERT_VARIANTS) + "}/（装哪个用哪个；至少一个变体含 config.json + preprocessor_config.json + pytorch_model.bin）", "ERROR")
-        log.log("  · assets/rmvpe/rmvpe.pt", "ERROR")
+        log.log("  · assets/astraf0/astraf0.pt", "ERROR")
         log.log("  · assets/pretrained/f0G48k.pth + f0D48k.pth（可选，但强烈建议）", "ERROR")
         raise EnvFatal("模型权重缺失")
 

@@ -358,23 +358,14 @@ class TestThresholdAsGraphInput(unittest.TestCase):
         obj._threshold_t = torch.zeros(1, dtype=torch.float32)
         return obj
 
-    def test_fcpe_threshold_tensor_reused(self):
-        from rvc.pipeline.pitch.extractor import FCPEExtractor
+    def test_astraf0_threshold_tensor_reused(self):
+        from rvc.pipeline.pitch.extractor import AstraF0Extractor
 
-        obj = self._fake(FCPEExtractor)
+        obj = self._fake(AstraF0Extractor)
         t1 = obj._threshold_tensor(0.01)
         t2 = obj._threshold_tensor(0.90)
         self.assertIs(t1, t2, "阈值张量被重建了——地址一变图就会重捕获")
         self.assertAlmostEqual(float(t2.item()), 0.9, places=6)
-
-    def test_rmvpe_threshold_tensor_reused(self):
-        from rvc.models.rmvpe.model import RMVPE
-
-        obj = self._fake(RMVPE)
-        t1 = obj._threshold_tensor(0.03)
-        t2 = obj._threshold_tensor(0.30)
-        self.assertIs(t1, t2)
-        self.assertAlmostEqual(float(t2.item()), 0.3, places=6)
 
 
 class TestHubertCacheEviction(unittest.TestCase):

@@ -1,7 +1,7 @@
 """通用线程安全 LRU 缓存。
 
 为什么在 runtime 层：模型实例复用（pipeline 槽位策略）与图缓存都要 LRU，
-它是无业务语义的基础设施。槽位保留数（hubert=2 / rmvpe=1 / synthesizer=2）
+它是无业务语义的基础设施。槽位保留数（hubert=2 / astraf0=1 / synthesizer=2）
 属于 pipeline 组装层的策略，不在这里。
 """
 import threading
